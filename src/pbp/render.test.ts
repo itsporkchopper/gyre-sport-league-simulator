@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+import { gyreEngine } from "../engine/engine";
+import { MATCH_EVENT_KINDS, type MatchEvent } from "../engine/events";
+import { Rng } from "../rng/Rng";
+import { clockWord, mmss } from "./format";
+import { edgeWord, inferRole } from "./labels";
+import { renderPlayByPlay } from "./render";
+import { renderBoxScore, renderMatchSummary } from "./summary";
+import { fixtureRequest } from "../../tests/fixtures/teams";
+
+const opts = { homeName: "Home", awayName: "Away", nameOf: (id: string) => id.toUpperCase() };
+
+describe("play-by-play renderer", () => {
+	const result = gyreEngine.simulate(fixtureRequest(), new Rng("pbp"));
+	const events = result.events!;
+
+	it("is pure and deterministic", () => {
+		expect(renderPlayByPlay(events, opts)).toEqual(renderPlayByPlay(events, opts));
+	});
+
+	it("highlights are a subset of the full call", () => {
+		const full = new Set(renderPlayByPlay(events, opts));
+		const hl = renderPlayByPlay(events, { ...opts, mode: "highlights" });
+		expect(hl.length).toBeGreaterThan(10);
+		expect(hl.length).toBeLessThan(full.size);
+		for (const line of hl) expect(full.has(line), line).toBe(true);
+	});
+
+	it("renders every event kind without leaving a slot unfilled", () => {
+		const seen = new Set(events.map((e) => e.kind));
+		const lines = renderPlayByPlay(events, opts);
+		for (const line of lines) expect(line, line).not.toMatch(/\{\w+\}/);
+		// Kinds that never occur in this match are exercised by a synthetic stream.
+		const synthetic: MatchEvent[] = MATCH_EVENT_KINDS.filter((k) => !seen.has(k)).map((kind) => syntheticEvent(kind));
+		const extra = renderPlayByPlay(synthetic, opts);
+		for (const line of extra) expect(line, line).not.toMatch(/\{\w+\}/);
+	});
+
+	it("speaks in clock positions and edges", () => {
+		expect(clockWord(120)).toBe("four");
+		expect(clockWord(0)).toBe("twelve");
+		expect(mmss(754)).toBe("12:34");
+		expect(edgeWord(5)).toBe("dead centre of the cone");
+		expect(edgeWord(20)).toBe("on the leading edge");
+		expect(edgeWord(-20)).toBe("on the trailing edge");
+		expect(edgeWord(50)).toBe("outside the cone");
+		expect(inferRole(2.5, 0, 0)).toBe("warden");
+		expect(inferRole(13, 180, 0)).toBe("anchor");
+	});
+
+	it("prints a box score and a summary with the section 12.2 block", () => {
+		const box = renderBoxScore(result, opts.nameOf, (s) => (s === "home" ? "Home" : "Away"));
+		expect(box.length).toBeGreaterThan(20);
+		const summary = renderMatchSummary(result, (s) => (s === "home" ? "Home" : "Away"));
+		expect(summary.some((l) => l.includes("points per revolution"))).toBe(true);
+		expect(summary.some((l) => l.includes("spout retention"))).toBe(true);
+	});
+});
+
+const syntheticEvent = (kind: MatchEvent["kind"]): MatchEvent => {
+	const base = { t: 10, turn: 1 as const, clock: 890, heading: 60, score: [1, 0] as [number, number] };
+	const attempt = { side: "home" as const, player: "h1", value: 2, radiusM: 10, radiusBin: 10, offsetDeg: 5, offsetBin: 5, inCone: true, kicked: false };
+	switch (kind) {
+		case "turnStart":
+			return { ...base, kind, direction: "cw", durationSec: 900 };
+		case "turnEnd":
+			return { ...base, kind, lines: {} };
+		case "spin":
+			return { ...base, kind, spoutHeading: 180 };
+		case "spout":
+			return { ...base, kind, side: "home", player: "h1", contested: true, secondsLipToFirstTouch: 1.2, afterScoreBy: "away" };
+		case "pass":
+			return { ...base, kind, side: "home", from: "h1", to: "h2", distanceM: 8, complete: false };
+		case "wallPass":
+			return { ...base, kind, side: "home", from: "h1", to: "h2", distanceM: 14, complete: true, copingBearing: 90 };
+		case "catch":
+			return { ...base, kind, side: "home", player: "h1", radiusM: 9, bearing: 30, loose: true };
+		case "drop":
+			return { ...base, kind, side: "home", player: "h1" };
+		case "release":
+		case "recover":
+			return { ...base, kind, side: "home", player: "h1" };
+		case "carry":
+			return { ...base, kind, side: "home", player: "h1", steps: 3, seconds: 1.2, fromRadiusM: 10, toRadiusM: 9 };
+		case "shot":
+			return { ...base, kind, outcome: "rim", ...attempt };
+		case "score":
+			return { ...base, kind, points: 1, headingAtEntry: 60, deflected: true, ...attempt };
+		case "turnover":
+			return { ...base, kind, side: "home", player: "h1", cause: "coping_out" };
+		case "foul":
+			return { ...base, kind, side: "away", offender: "a1", victim: "h1", class: "major", type: "wardenContact", inCone: true, sanction: "stillShotExclusion" };
+		case "advantage":
+			return { ...base, kind, side: "home", lapsed: true };
+		case "freePass":
+			return { ...base, kind, side: "home", taker: "h1", radiusM: 9, bearing: 30 };
+		case "stillShot":
+			return { ...base, kind, side: "home", shooter: "h1", made: false, context: "shootout", bearing: 30 };
+		case "spoutRestart":
+			return { ...base, kind, contested: true };
+		case "clockStop":
+			return { ...base, kind, reason: "injury" };
+		case "clockStart":
+			return { ...base, kind };
+		case "band":
+			return { ...base, kind, side: "home", outgoing: "h1", incoming: "h2", botched: true };
+		case "sub":
+			return { ...base, kind, side: "home", out: "h1", in: "h9" };
+		case "exclusionStart":
+			return { ...base, kind, side: "home", player: "h1", untilT: 130 };
+		case "exclusionEnd":
+		case "dismissal":
+			return { ...base, kind, side: "home", player: "h1" };
+		case "injury":
+			return { ...base, kind, side: "home", player: "h1", severity: "knock" };
+		case "matchEnd":
+			return { ...base, kind, winner: "home", method: "shootout" };
+	}
+};

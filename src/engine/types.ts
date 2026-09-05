@@ -19,6 +19,9 @@ import type { GyreRuleset } from "./ruleset";
 import type { MatchTelemetry } from "./telemetry";
 
 export type { Side, TurnNumber, OutcomeMethod, RotationDirection } from "./events";
+
+/** Emergent roles, TDD section 10.1: a lineup hint and a renderer label, never a law. */
+export type Role = "warden" | "pivot" | "shelf" | "anchor" | "runner";
 export type { MatchStats, PlayerStatLine, TeamStatLine } from "../stats/types";
 
 export interface PlayerTraits {

@@ -181,12 +181,13 @@ export const MATCH_EVENT_KINDS: readonly MatchEventKind[] = [
 	"matchEnd",
 ];
 
-export const round2 = (v: number): number => Math.round(v * 100) / 100;
-export const round1 = (v: number): number => Math.round(v * 10) / 10;
+const noNegZero = (v: number): number => (v === 0 ? 0 : v);
+export const round2 = (v: number): number => noNegZero(Math.round(v * 100) / 100);
+export const round1 = (v: number): number => noNegZero(Math.round(v * 10) / 10);
 
 /** TDD 12.1 bins: shooter radius in 0.5 m bins, angular offset in signed 5 deg bins. */
-export const radiusBin = (r: number): number => Math.floor(r / 0.5) * 0.5;
-export const offsetBin = (deg: number): number => Math.round(deg / 5) * 5;
+export const radiusBin = (r: number): number => noNegZero(Math.floor(r / 0.5) * 0.5);
+export const offsetBin = (deg: number): number => noNegZero(Math.round(deg / 5) * 5);
 
 /**
  * The emitter. The loop keeps the cursor fields current; `emit` stamps the

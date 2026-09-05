@@ -1,0 +1,247 @@
+/**
+ * Live match state for the positional engine.
+ *
+ * Every mutable field has exactly one writing module (see scheduler.ts).
+ * Positions are Cartesian for the integrator (12 o'clock is +y, 3 o'clock is
+ * +x) and polarised on demand; the Keep heading is a scalar advanced only by
+ * the clock integrator in loop.ts. Attributes are frozen at match start;
+ * fatigue reaches the resolvers only through multipliers.
+ */
+
+import type { GyreAttributes } from "../../attributes/derive";
+import { toPolar, toVec, type Polar, type RotationDir, type Vec2 } from "../../geometry/angles";
+import { emptyZoneSeconds } from "../../geometry/zones";
+import type { CoachProfile } from "../../tactics/coachProfile";
+import type { MatchIntel } from "../../tactics/intel";
+import type { NightForm } from "../../tactics/nightForm";
+import type { MatchPlan } from "../../tactics/adjust";
+import type { PlayCall, PlayId } from "../../tactics/playbook";
+import type { SlotId } from "../../team/types";
+import type { ClockStopReason, Side, TurnLine, TurnNumber } from "../events";
+import type { ResolvedRuleset } from "../ruleset";
+
+export type { Vec2, Polar };
+
+export type PlayerMode = "formation" | "ball" | "carry" | "gate" | "procedure" | "off";
+
+export interface PlayerLive {
+	id: string;
+	name: string;
+	side: Side;
+	slot: SlotId | null;
+	onPitch: boolean;
+	pos: Vec2;
+	vel: Vec2;
+	target: Vec2 | null;
+	mode: PlayerMode;
+	attrs: GyreAttributes;
+	fatigue: number;
+	orbitLoadRevs: number;
+	orbitLoadTotalRevs: number;
+	isWarden: boolean;
+	excludedUntilT: number | null;
+	foulsMinor: number;
+	foulsMajor: number;
+	dissent: number;
+	dismissed: boolean;
+	line: TurnLine;
+	/** The carrier may not decide before this instant (reaction after a catch). */
+	reactUntilT: number;
+	/** Heading and own bearing at the previous tick, for orbit integration while Warden. */
+	lastHeading: number;
+	lastBearing: number;
+	/** Seconds since this player last touched the ball; drives sub priority noise-free. */
+	secsPlayedMatch: number;
+}
+
+export interface SubProcedure {
+	out: string;
+	in: string;
+	slot: SlotId;
+	phase: "walking" | "entering";
+	startedT: number;
+}
+
+export interface BandProcedure {
+	out: string;
+	in: string;
+	phase: "waiting" | "stepOut" | "handoff" | "stepIn";
+	startedT: number;
+	phaseT: number;
+	reason: "load" | "fatigue" | "tactical" | "exclusion";
+}
+
+export interface TeamLive {
+	side: Side;
+	teamId: string;
+	name: string;
+	profile: CoachProfile;
+	roster: string[];
+	onPitch: string[];
+	bench: string[];
+	slots: Record<SlotId, string | null>;
+	bandHolder: string | null;
+	attackCall: PlayCall;
+	defenceCall: PlayCall;
+	/** True once the formation has started to move to meet the cone this possession. */
+	rushing: boolean;
+	/** Heading at possession start: hold-mode targets are anchored to it. */
+	holdHeading: number;
+	possessionIndex: number;
+	currentPlay: PlayId;
+	pointsThisPossession: number;
+	intel?: MatchIntel;
+	nightForm?: NightForm;
+	plan?: MatchPlan;
+	attrs: Record<string, GyreAttributes>;
+	sub: SubProcedure | null;
+	band: BandProcedure | null;
+	nextSubCheckT: number;
+	subsMade: number;
+	bandsMade: number;
+	occupancySuspendedUntilT: number;
+	/** Set after a free pass until the first pass: the taker may not shoot (9.1). */
+	freePassPending: boolean;
+	gateBearing: number;
+	stillShotOrder: string[];
+	closingSeven: string[] | null;
+	unansweredAgainst: number;
+	sharpenedUntilPossession: number;
+	lastEntryT: Record<string, number>;
+	lastBandT: number;
+}
+
+export type BallState =
+	| { kind: "held"; by: string; heldSinceT: number; steps: number; releaseUsed: boolean; actionEndT: number | null; action: HeldAction | null }
+	| {
+			kind: "flight";
+			by: string;
+			side: Side;
+			purpose: "pass" | "wallPass" | "shot";
+			from: Vec2;
+			to: Vec2;
+			releaseT: number;
+			arriveT: number;
+			intended: string | null;
+			copingBearing: number | null;
+			resolution: FlightResolution;
+	  }
+	| { kind: "ground"; pos: Vec2; vel: Vec2; lastTouch: string; lastTouchSide: Side; sinceT: number; fromSpout: Side | null; decel: number; origin: GroundOrigin }
+	| { kind: "transit"; enteredT: number; exitT: number; entryHeading: number; scoredBy: Side }
+	| { kind: "dead"; reason: ClockStopReason };
+
+export type GroundOrigin = "spin" | "spout" | "drop" | "miss" | "block" | "stillMiss" | "loose";
+
+export type HeldAction =
+	| { kind: "hold"; untilT: number }
+	| { kind: "carry"; target: Vec2; stepsBudget: number; startPos: Vec2 }
+	| { kind: "releaseRecover"; recoverT: number };
+
+export type FlightResolution =
+	| { kind: "catch"; receiver: string }
+	| { kind: "intercept"; by: string }
+	| { kind: "drop" }
+	| { kind: "copingOut" }
+	| {
+			kind: "shot";
+			outcome: "score" | "miss_wide" | "miss_short" | "rim" | "blocked_warden" | "blocked_other";
+			blocker: string | null;
+			deflected: boolean;
+			tipped: boolean;
+			releaseRadiusM: number;
+			offsetDeg: number;
+			value: number;
+			assist: string | null;
+			wall: boolean;
+			overCoping: boolean;
+			landing: Vec2;
+	  };
+
+export interface Stoppage {
+	reason: ClockStopReason;
+	procedure: "stillShot" | "spoutRestart" | "contestedSpout" | "freePass" | "none";
+	/** Pending Still Shot details. */
+	stillShot?: { side: Side; shooter: string; context: "major" | "shootout" };
+	freePass?: { side: Side; taker: string; at: Vec2 };
+	restartHeading?: number;
+}
+
+export interface Advantage {
+	side: Side;
+	sinceT: number;
+	offender: string;
+	victim: string;
+	type: "holding" | "pushing" | "crowding";
+	inCone: boolean;
+}
+
+export interface MatchState {
+	rs: ResolvedRuleset;
+	t: number;
+	turn: TurnNumber;
+	clock: number;
+	turnLength: number;
+	turnStartT: number;
+	dir: RotationDir;
+	heading: number;
+	omega: number;
+	keepStopped: boolean;
+	ball: BallState;
+	players: Map<string, PlayerLive>;
+	teams: Record<Side, TeamLive>;
+	possession: { side: Side | null; startT: number; startHeading: number; index: number; shots: number; passes: number; openSec: number };
+	stoppage: Stoppage | null;
+	advantage: Advantage | null;
+	score: [number, number];
+	ticksThisTurn: number;
+	ticks: number;
+	/** Seconds the clock has been stopped (wall time of procedures), for telemetry. */
+	stoppedSec: number;
+	lastPasser: { id: string; t: number; wall: boolean } | null;
+	sudden: boolean;
+	matchSeconds: number;
+}
+
+export const polarOf = (v: Vec2): Polar => toPolar(v);
+export const vecOf = (p: Polar): Vec2 => toVec(p);
+export const radiusOf = (v: Vec2): number => Math.hypot(v.x, v.y);
+export const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
+
+export const emptyTurnLine = (): TurnLine => ({
+	secondsPlayed: 0,
+	secondsAsWarden: 0,
+	distanceM: 0,
+	wardenOrbitDeg: 0,
+	zoneSec: emptyZoneSeconds(),
+	wardenOnAxisShotsFaced: 0,
+	wardenOnAxisBlocks: 0,
+});
+
+export const otherSide = (s: Side): Side => (s === "home" ? "away" : "home");
+
+export const player = (state: MatchState, id: string): PlayerLive => {
+	const p = state.players.get(id);
+	if (!p) throw new Error(`unknown player ${id}`);
+	return p;
+};
+
+export const onPitchPlayers = (state: MatchState, side: Side): PlayerLive[] =>
+	state.teams[side].onPitch.map((id) => player(state, id));
+
+export const wardenOf = (state: MatchState, side: Side): PlayerLive | null => {
+	const id = state.teams[side].bandHolder;
+	if (!id) return null;
+	const p = player(state, id);
+	return p.onPitch && p.isWarden ? p : null;
+};
+
+export const carrier = (state: MatchState): PlayerLive | null => (state.ball.kind === "held" ? player(state, state.ball.by) : null);
+
+export const secondsLeftMatch = (state: MatchState): number => {
+	const regulation = state.rs.turns * state.rs.turnSeconds;
+	if (state.turn <= state.rs.turns) return regulation - state.t;
+	return Math.max(0, state.clock);
+};
+
+export const isClutch = (state: MatchState, clutchSec: number, clutchMargin: number): boolean =>
+	state.sudden || (state.turn === state.rs.turns && state.clock <= clutchSec && Math.abs(state.score[0] - state.score[1]) <= clutchMargin);

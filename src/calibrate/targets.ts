@@ -1,0 +1,142 @@
+/**
+ * The single source of truth for every calibration band.
+ *
+ * Every number here is a TDD design target (section 9.1 expected scoring
+ * rate, section 12.2 derived statistics, section 14 open questions with their
+ * adjustment triggers) or a structural sanity band. The harness, the vitest
+ * gate and the README table all read from this file; nothing else in the
+ * repo states a target. Band primitives are copied from mma-sim's harness.
+ */
+
+export type Band = readonly [lo: number, hi: number];
+
+export const band = (center: number, tolerance: number): Band => [center - tolerance, center + tolerance];
+
+export const inBand = (x: number, [lo, hi]: Band): boolean => x >= lo && x <= hi;
+
+export type BandStatus = "PASS" | "FAIL" | "PENDING";
+
+export interface BandResult {
+	label: string;
+	value: number | null;
+	band: Band;
+	status: BandStatus;
+	unit: string;
+	/** TDD section or rationale. */
+	source: string;
+}
+
+export const evaluateBand = (label: string, value: number | null, target: Band, unit = "", source = ""): BandResult => ({
+	label,
+	value,
+	band: target,
+	unit,
+	source,
+	status: value === null ? "PENDING" : inBand(value, target) ? "PASS" : "FAIL",
+});
+
+export interface CalibrationReport {
+	name: string;
+	seed: string;
+	sampleSize: number;
+	results: BandResult[];
+	notes: string[];
+}
+
+export const overallStatus = (report: CalibrationReport): BandStatus => {
+	let pending = false;
+	for (const r of report.results) {
+		if (r.status === "FAIL") return "FAIL";
+		if (r.status === "PENDING") pending = true;
+	}
+	return pending ? "PENDING" : "PASS";
+};
+
+const fmt = (v: number | null, unit: string): string => {
+	if (v === null) return "n/a";
+	if (unit === "%") return `${(v * 100).toFixed(1)}%`;
+	return Number.isInteger(v) ? String(v) : v.toFixed(2);
+};
+
+export const summarizeReport = (report: CalibrationReport): string => {
+	const lines: string[] = [];
+	lines.push(`${report.name}  seed=${report.seed}  n=${report.sampleSize}  => ${overallStatus(report)}`);
+	const w = Math.max(...report.results.map((r) => r.label.length));
+	for (const r of report.results) {
+		const lo = fmt(r.band[0], r.unit);
+		const hi = fmt(r.band[1], r.unit);
+		lines.push(`  ${r.status.padEnd(7)} ${r.label.padEnd(w)}  ${fmt(r.value, r.unit).padStart(8)}   [${lo}, ${hi}]  ${r.source}`);
+	}
+	for (const n of report.notes) lines.push(`  note: ${n}`);
+	return lines.join("\n");
+};
+
+export interface MatchTargets {
+	scoresPerMatch: Band;
+	totalPoints: Band;
+	pointsPerScore: Band;
+	conversion2: Band;
+	conversion1: Band;
+	spoutRetention: Band;
+	stepsSecondsTurnoverShare: Band;
+	overTheTopPerMatch: Band;
+	wallPassCompletion: Band;
+	meanPossessionRevs: Band;
+	wardenOrbitRevsPerTurn: Band;
+	twoPointShareOfPoints: Band;
+	wardenContactMajorsPerMatch: Band;
+	majorsPerMatch: Band;
+	coneOpenShare: Band;
+	homeWinShare: Band;
+	marginSd: Band;
+	strongerRosterWinShare: Band;
+	suddenTurnRate: Band;
+	terminationTurns: Band;
+}
+
+export const GYRE_TARGETS: { match: MatchTargets; loose: MatchTargets } = {
+	match: {
+		scoresPerMatch: [15, 25], // 9.1 targets for Rev 1.0
+		totalPoints: [24, 36], // 9.1
+		pointsPerScore: band(1.4, 0.2), // 9.1 "about 1.4"
+		conversion2: [0.15, 0.4], // 14 Throat depth triggers
+		conversion1: [0.25, 1.0], // 14 Cinder occupancy trigger
+		spoutRetention: [0.4, 0.65], // 12.2 (>50% anchoring well) and 14 Spout speed (>65% raise it)
+		stepsSecondsTurnoverShare: [0.05, 1.0], // 14 Four-and-four trigger
+		overTheTopPerMatch: [0, 3], // 14 Coping height
+		wallPassCompletion: [0, 0.9], // 14 Coping height
+		meanPossessionRevs: [0, 1.5], // 14 Rotation speed
+		wardenOrbitRevsPerTurn: [0, 15], // 14 Match length
+		twoPointShareOfPoints: [0, 0.8], // 14 Score value ratio
+		wardenContactMajorsPerMatch: [0, 1], // 14 Warden protection
+		majorsPerMatch: [0, 4], // sanity: exclusions are the sport's heaviest sanction
+		coneOpenShare: band(0.3, 0.15), // 8.5 gives 0.18 for a FIXED point; the carrier moves to meet the cone, so higher
+		homeWinShare: band(0.5, 0.08), // 1 "no home end"; mirrored pairings
+		marginSd: [3, 10], // PLACEHOLDER to recentre from the first measured run
+		strongerRosterWinShare: [0.6, 0.95], // talent respect at a one-band strength gap
+		suddenTurnRate: [0.0, 0.2], // ties happen but rarely
+		terminationTurns: [3, 5], // every match ends
+	},
+	loose: {
+		scoresPerMatch: [12, 30],
+		totalPoints: [18, 44],
+		pointsPerScore: band(1.4, 0.3),
+		conversion2: [0.1, 0.5],
+		conversion1: [0.2, 1.0],
+		spoutRetention: [0.3, 0.75],
+		stepsSecondsTurnoverShare: [0.03, 1.0],
+		overTheTopPerMatch: [0, 4],
+		wallPassCompletion: [0, 0.95],
+		meanPossessionRevs: [0, 2],
+		wardenOrbitRevsPerTurn: [0, 17],
+		twoPointShareOfPoints: [0, 0.85],
+		wardenContactMajorsPerMatch: [0, 1.5],
+		majorsPerMatch: [0, 6],
+		coneOpenShare: band(0.3, 0.25),
+		homeWinShare: band(0.5, 0.15),
+		marginSd: [2, 12],
+		strongerRosterWinShare: [0.55, 1.0],
+		suddenTurnRate: [0, 0.3],
+		terminationTurns: [3, 5],
+	},
+};

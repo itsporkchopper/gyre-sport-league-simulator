@@ -1,0 +1,103 @@
+/**
+ * In-match intelligence: the rolling memory basketball's gameIntel.ts showed
+ * is the keystone of adaptivity. Deterministic and RNG-free: it only changes
+ * the WEIGHTS other draws use. Presence-gated: absent, every consumer treats
+ * the bandit as 1 and the tendencies as neutral.
+ *
+ * The hot hand is a defensive fact only: the defence reads it to mark, the
+ * offence never feeds it, so a hot night cannot decouple outcome from talent.
+ */
+
+import { PPR_ANCHOR } from "../engine/positional/constants";
+import type { PlayId } from "./playbook";
+
+export interface Tally {
+	pts: number;
+	poss: number;
+}
+
+export interface MatchIntel {
+	ownPpr: Map<PlayId, Tally>;
+	oppShots: { leading: number; trailing: number; shelf: number; pivot: number; warden: number };
+	oppSpoutPress: { pressed: number; scores: number };
+	oppConcededByPlay: Map<PlayId, Tally>;
+	hot: Map<string, number>;
+}
+
+export const BANDIT_GAIN = 0.35;
+export const BANDIT_SHRINK_K = 4;
+export const BANDIT_CLAMP = 1.3;
+export const HOT_ALPHA = 0.3;
+
+export const createMatchIntel = (): MatchIntel => ({
+	ownPpr: new Map(),
+	oppShots: { leading: 0, trailing: 0, shelf: 0, pivot: 0, warden: 0 },
+	oppSpoutPress: { pressed: 0, scores: 0 },
+	oppConcededByPlay: new Map(),
+	hot: new Map(),
+});
+
+export const recordPossession = (intel: MatchIntel, play: PlayId, pts: number): void => {
+	const t = intel.ownPpr.get(play) ?? { pts: 0, poss: 0 };
+	t.pts += pts;
+	t.poss += 1;
+	intel.ownPpr.set(play, t);
+};
+
+export const recordConceded = (intel: MatchIntel, play: PlayId, pts: number): void => {
+	const t = intel.oppConcededByPlay.get(play) ?? { pts: 0, poss: 0 };
+	t.pts += pts;
+	t.poss += 1;
+	intel.oppConcededByPlay.set(play, t);
+};
+
+export const recordOppShot = (intel: MatchIntel, offsetDeg: number, radiusM: number): void => {
+	if (offsetDeg >= 0) intel.oppShots.leading += 1;
+	else intel.oppShots.trailing += 1;
+	if (radiusM <= 3) intel.oppShots.warden += 1;
+	else if (radiusM <= 8) intel.oppShots.pivot += 1;
+	else intel.oppShots.shelf += 1;
+};
+
+export const recordOppSpout = (intel: MatchIntel, pressed: boolean): void => {
+	intel.oppSpoutPress.scores += 1;
+	if (pressed) intel.oppSpoutPress.pressed += 1;
+};
+
+export const recordShotResult = (intel: MatchIntel, playerId: string, made: boolean): void => {
+	const prev = intel.hot.get(playerId) ?? 0;
+	intel.hot.set(playerId, prev * (1 - HOT_ALPHA) + (made ? 1 : -1) * HOT_ALPHA);
+};
+
+/** Shrunk multiplier on a play's weight from its own observed points per possession. */
+export const playBandit = (intel: MatchIntel | undefined, play: PlayId): number => {
+	if (!intel) return 1;
+	const t = intel.ownPpr.get(play);
+	if (!t || t.poss === 0) return 1;
+	const shrink = t.poss / (t.poss + BANDIT_SHRINK_K);
+	const ppr = t.pts / t.poss;
+	const m = 1 + BANDIT_GAIN * shrink * (ppr - PPR_ANCHOR);
+	return Math.max(1 / BANDIT_CLAMP, Math.min(BANDIT_CLAMP, m));
+};
+
+export const oppEdgeRatio = (intel: MatchIntel | undefined): number => {
+	if (!intel) return 1;
+	const { leading, trailing } = intel.oppShots;
+	if (leading + trailing < 4) return 1;
+	return leading / Math.max(1, trailing);
+};
+
+export const oppShelfShare = (intel: MatchIntel | undefined): number => {
+	if (!intel) return 0.5;
+	const { shelf, pivot, warden } = intel.oppShots;
+	const n = shelf + pivot + warden;
+	return n < 4 ? 0.5 : shelf / n;
+};
+
+export const oppSpoutPressRate = (intel: MatchIntel | undefined): number => {
+	if (!intel) return 0;
+	const { pressed, scores } = intel.oppSpoutPress;
+	return scores < 3 ? 0 : pressed / scores;
+};
+
+export const hotHand = (intel: MatchIntel | undefined, playerId: string): number => intel?.hot.get(playerId) ?? 0;

@@ -1,0 +1,136 @@
+/**
+ * probe:attributes [--games N] [--shift SD] [--only k1,k2]
+ *
+ * The paired-arm wiring test from basketball-league-simulator. For each raw
+ * attribute, shift it up and down by 1.5 sd across a subject roster, play
+ * both arms against the same opponent on common random numbers (identical
+ * forks), and report paired t statistics on the margin and on the metric
+ * the attribute's name promises (attributes/claims.ts). An attribute that
+ * moves margin but not its claim is laundered through the wrong composite;
+ * one that moves its claim the wrong way is a bug; one that moves nothing
+ * is dead.
+ */
+
+import { CLAIMS, type ClaimMetric } from "../attributes/claims";
+import { ATTRIBUTE_KEYS, PROBE_SHIFT, type RawKey } from "../attributes/keys";
+import { gyreEngine } from "../engine/engine";
+import type { MatchResult } from "../engine/types";
+import { buildRequest } from "../demo/request";
+import { Rng } from "../rng/Rng";
+import { labels } from "../rng/labels";
+import { buildTeam, generateTeam } from "../team/generate";
+import type { Player } from "../player/types";
+import type { Team } from "../team/types";
+import { pairedT, sd } from "./stats";
+
+const argv = process.argv.slice(2);
+const opt = (f: string, d: string): string => {
+	const i = argv.indexOf(f);
+	return i >= 0 && argv[i + 1] ? argv[i + 1]! : d;
+};
+const games = Number(opt("--games", "60"));
+const shift = Number(opt("--shift", String(PROBE_SHIFT)));
+const only = opt("--only", "").split(",").filter(Boolean) as RawKey[];
+const keys = only.length > 0 ? only : ATTRIBUTE_KEYS;
+
+const rng = new Rng("probe");
+const subjectBase = generateTeam(rng.fork(labels.genTeam("subject")), { id: "subject", name: "Subject" });
+const opponent = generateTeam(rng.fork(labels.genTeam("opponent")), { id: "opponent", name: "Opponent" });
+
+const shifted = (team: Team, key: RawKey, delta: number): Team => {
+	const players: Player[] = team.players.map((p) => ({ ...p, raw: { ...p.raw, [key]: Math.max(0, Math.min(100, p.raw[key] + delta)) } }));
+	return buildTeam(team.id, team.name, team.abbrev, players, team.quality);
+};
+
+type Metrics = Record<ClaimMetric | "margin", number>;
+
+const metricsOf = (r: MatchResult, side: "home" | "away"): Metrics => {
+	const me = r[side];
+	const opp = r[side === "home" ? "away" : "home"];
+	const events = r.events ?? [];
+	const receptions = events.filter((e) => (e.kind === "pass" || e.kind === "wallPass") && e.side === side).length;
+	const drops = me.drops;
+	const shotsDeep = events.filter((e) => (e.kind === "shot" || e.kind === "score") && e.side === side && e.radiusM >= 12).length;
+	const scoresDeep = events.filter((e) => e.kind === "score" && e.side === side && e.radiusM >= 12).length;
+	const oppTouches = Math.max(1, opp.passes);
+	const oppAxis = events.filter((e) => (e.kind === "shot" || e.kind === "score") && e.side !== side && Math.abs(e.offsetDeg) <= 10).length;
+	const firstShotSecs: number[] = [];
+	let possStart: number | null = null;
+	for (const e of events) {
+		if ((e.kind === "spout" || e.kind === "freePass") && e.side === side) possStart = e.t;
+		if ((e.kind === "shot" || e.kind === "score") && e.side === side && possStart !== null) {
+			firstShotSecs.push(e.t - possStart);
+			possStart = null;
+		}
+		if (e.kind === "turnover" && e.side === side) possStart = null;
+	}
+	const turn3 = events.filter((e) => (e.kind === "shot" || e.kind === "score") && e.side === side && e.turn === 3 && e.inCone);
+	const turn1 = events.filter((e) => (e.kind === "shot" || e.kind === "score") && e.side === side && e.turn === 1 && e.inCone);
+	const conv = (xs: typeof turn3): number => (xs.length ? xs.filter((e) => e.kind === "score").length / xs.length : 0);
+	const r1 = (num: number, den: number): number => (den > 0 ? num / den : 0);
+	return {
+		margin: me.points - opp.points,
+		coneConversion: r1(me.scoresInCone, me.shotsInCone),
+		deepTwoRate: r1(scoresDeep, Math.max(1, shotsDeep)) + shotsDeep * 0.01,
+		conversion1: r1(me.scores1, me.shots1),
+		wallPassCompletion: r1(me.wallPassesComplete, me.wallPasses),
+		dropRate: r1(drops, Math.max(1, receptions)),
+		stripsConceded: opp.strips,
+		spoutRetention: r1(me.ownSpoutsCollected, me.ownScores),
+		secondsToFirstShot: firstShotSecs.length ? firstShotSecs.reduce((a, b) => a + b, 0) / firstShotSecs.length : 0,
+		wardenBlockRateLate: r1(me.wardenOnAxisBlocks, me.wardenOnAxisShotsFaced),
+		coneConversionTurn3Delta: conv(turn3) - conv(turn1),
+		wardenBlockRate: r1(me.wardenOnAxisBlocks, me.wardenOnAxisShotsFaced),
+		oppConeConversion: r1(opp.scoresInCone, opp.shotsInCone),
+		stripsForced: me.strips,
+		interceptRate: r1(me.intercepts, oppTouches),
+		oppAxisShots: oppAxis,
+		edgeRatio: r1(me.shotsLeading, Math.max(1, me.shotsTrailing)),
+		assistedShare: r1(me.assists, Math.max(1, me.scores)),
+		stepsSecondsRate: r1(me.turnoversBy.steps + me.turnoversBy.seconds, Math.max(1, me.possessions)),
+		stillShotConversion: r1(me.stillShotMade, me.stillShotAttempts),
+		coneFoulRate: r1(me.foulsInCone, Math.max(1, me.fouls)),
+		foulsCommitted: me.fouls,
+		spoutSteal: r1(me.oppSpoutsCollected, me.oppScores),
+		coneConversionSd: r1(me.scoresInCone, me.shotsInCone),
+		groundBallWinRate: r1(me.spoutsCollected, Math.max(1, me.ownScores + me.oppScores)),
+		distanceM: r.players.filter((p) => p.side === side).reduce((s, p) => s + p.distanceM, 0),
+	};
+};
+
+console.log(`probe:attributes  games/arm=${games} shift=+-${shift}`);
+console.log(`${"attribute".padEnd(16)} ${"margin t".padStart(9)}  ${"claim".padEnd(26)} ${"claim t".padStart(8)}  verdict`);
+for (const key of keys) {
+	const plus = shifted(subjectBase, key, shift);
+	const minus = shifted(subjectBase, key, -shift);
+	const dMargin: number[] = [];
+	const dClaim: Record<string, number[]> = {};
+	const claimSds: Record<string, number[]> = {};
+	for (let g = 0; g < games; g++) {
+		const home = g % 2 === 0;
+		const seedFor = (): Rng => new Rng("probe-arm").fork(labels.probe(key, g));
+		const rp = gyreEngine.simulate(home ? buildRequest(`p${g}`, plus, opponent) : buildRequest(`p${g}`, opponent, plus), seedFor());
+		const rm = gyreEngine.simulate(home ? buildRequest(`p${g}`, minus, opponent) : buildRequest(`p${g}`, opponent, minus), seedFor());
+		const side = home ? "home" : "away";
+		const mp = metricsOf(rp, side);
+		const mm = metricsOf(rm, side);
+		dMargin.push(mp.margin - mm.margin);
+		for (const c of CLAIMS[key]) {
+			(dClaim[c.metric] ??= []).push((mp[c.metric] - mm[c.metric]) * c.sign);
+			(claimSds[c.metric] ??= []).push(mp[c.metric], mm[c.metric]);
+		}
+	}
+	const tMargin = pairedT(dMargin);
+	for (const c of CLAIMS[key]) {
+		let tClaim: number;
+		if (c.metric === "coneConversionSd") {
+			// Consistency claims a smaller between-match spread, not a mean shift.
+			const half = claimSds[c.metric]!.length / 2;
+			const plusVals = claimSds[c.metric]!.filter((_, i) => i % 2 === 0).slice(0, half);
+			const minusVals = claimSds[c.metric]!.filter((_, i) => i % 2 === 1).slice(0, half);
+			tClaim = (sd(minusVals) - sd(plusVals)) / Math.max(1e-9, (sd(plusVals) + sd(minusVals)) / 2);
+		} else tClaim = pairedT(dClaim[c.metric] ?? []);
+		const verdict = Math.abs(tClaim) >= 2 && tClaim > 0 ? "LIVE" : tClaim <= -2 ? "WRONG-SIGN" : Math.abs(tMargin) >= 2 ? "OFF-CHANNEL" : "DEAD";
+		console.log(`${key.padEnd(16)} ${tMargin.toFixed(2).padStart(9)}  ${c.metric.padEnd(26)} ${tClaim.toFixed(2).padStart(8)}  ${verdict}`);
+	}
+}

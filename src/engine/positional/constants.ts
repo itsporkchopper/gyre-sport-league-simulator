@@ -1,0 +1,216 @@
+/**
+ * Positional engine calibration knobs.
+ *
+ * One flat file, banner-organised, every value with the TDD section or the
+ * measurement that motivated it. Anchors flagged MEASURED false are the first
+ * numbers `calibrate:match` re-centres. Geometry constants live in
+ * geometry/constants.ts and are never duplicated here.
+ */
+
+// --- Clock and loop structure -------------------------------------------------
+/** Smallest and largest tick, s. The loop advances to the next instant of interest, clamped to these. */
+export const DT_MIN = 0.05;
+export const DT_MAX = 0.5;
+/** Hard guard per Turn: a livelock throws with diagnostics rather than spinning. */
+export const MAX_TICKS_PER_TURN = 40_000;
+
+// --- Movement ---------------------------------------------------------------------
+/** Sprint speed of a fresh player with speed 100, m/s. */
+export const SPRINT_SPEED = 7.5;
+/** vmax = SPRINT_SPEED * speedCap(fatigue) * (SPEED_FLOOR + (1 - SPEED_FLOOR) * speed/100). */
+export const SPEED_FLOOR = 0.55;
+/** amax = ACCEL_BASE + ACCEL_GAIN * acceleration/100, m/s^2. */
+export const ACCEL_BASE = 3;
+export const ACCEL_GAIN = 4;
+/** Lateral cap inside the Ring, m/s: RING_SPEED_BASE + RING_SPEED_GAIN * lateral/100. */
+export const RING_SPEED_BASE = 2.5;
+export const RING_SPEED_GAIN = 2.0;
+/** Arrival tolerance, m. */
+export const ARRIVE_TOL = 0.3;
+/** Carrier walking speed while in possession (steps are a resource, 3.3), m/s. */
+export const CARRY_SPEED_MULT = 0.75;
+/** Metres per step for the four-step count (3.3). */
+export const STEP_LENGTH = 0.9;
+/** Players never enter the Collar; the movement integrator clamps at this radius. */
+export const COLLAR_CLEARANCE = 0.08;
+
+// --- Decision ----------------------------------------------------------------------
+/** Reaction delay before the first decision after a catch, s: base minus decision. */
+export const REACT_BASE = 0.55;
+export const REACT_GAIN = 0.3;
+/** Softmax temperature terms (design 12.4). */
+export const TEMP_BASE = 0.16;
+export const TEMP_COMPOSURE = 0.3;
+export const TEMP_FATIGUE = 0.25;
+export const TEMP_CLOCK = 0.6;
+export const TEMP_DEFICIT = 0.22;
+export const TEMP_MIN = 0.12;
+export const TEMP_MAX = 1.8;
+/** Subjective probability noise sd at windowTiming 0. */
+export const P_EST_NOISE = 0.2;
+/** Openness of a location decays from 1 (open now) to this at OPENNESS_HORIZON seconds. */
+export const OPENNESS_FLOOR = 0.35;
+export const OPENNESS_HORIZON = 20;
+/** Cost of a turnover in EV units: minus the measured opponent points per possession. */
+export const PPR_ANCHOR = 0.8; // MEASURED: false
+/** Hold duration when the carrier waits for the cone, s. */
+export const HOLD_STEP = 0.8;
+/** Below this many seconds left in the possession only releasing actions remain. */
+export const FORCED_RELEASE_SEC = 0.35;
+/** Value scale of a shot in EV units per point. */
+export const EV_PER_POINT = 1.0;
+/** EV penalty per unit of risk at riskPosture 1. */
+export const RISK_UNIT = 0.35;
+/** Bias toward releasing early so possessions do not all run to the four-second limit. */
+export const HOLD_EV_PENALTY = 0.06;
+/** Probability a carrier at the forced-release point freezes and takes the seconds violation, at decision centre. */
+export const FREEZE_P = 0.12;
+/** Chance a defender within a metre takes a released ball before its owner recovers it (3.4). */
+export const RELEASE_STEAL_P = 0.2;
+/** Fixed EV cost of any pass: a pass is a risk and a beat, not free. */
+export const PASS_EV_COST = 0.35;
+/** Ground-contest pushing foul probability at discipline centre. */
+export const GROUND_FOUL_P = 0.01;
+/** EV penalty on a wall pass outside a Wall-and-go call. */
+export const WALL_PASS_EV_PENALTY = 0.15;
+
+// --- Shot model (design 12.5) ------------------------------------------------------
+/** Aim error grows by this extra fraction per metre beyond 12 m (the lob gets wild). */
+export const AIM_SD_DISTANCE_GROWTH = 0.04;
+/** Fraction of the required lead a shooter compensates at windowTiming 0 and 100. */
+export const LEAD_COMP_FLOOR = 0.5;
+/** Vertical gate logit terms. */
+export const VERT_BASE = 2.2;
+export const VERT_SKILL = 0.03;
+export const VERT_RANGE_PENALTY = 0.25;
+/** Comfortable range, m: RANGE_BASE + RANGE_GAIN * shotRange/100. */
+export const RANGE_BASE = 8;
+export const RANGE_GAIN = 8;
+/** Warden block logit terms. */
+export const BLOCK_BASE = -0.8;
+export const BLOCK_SKILL = 0.04;
+export const BLOCK_GAP = 2.0;
+export const BLOCK_EARLY = 0.8;
+/** Warden reach over the Collar, m: REACH_BASE + REACH_GAIN * reach/100. */
+export const REACH_BASE = 0.9;
+export const REACH_GAIN = 0.5;
+/** Other-blocker logit terms (a defender within BLOCK_OTHER_RANGE m of the shot line near the shooter). */
+export const BLOCK_OTHER_BASE = -2.4;
+export const BLOCK_OTHER_SKILL = 0.04;
+export const BLOCK_OTHER_RANGE = 1.5;
+/** Probability a wide miss from >= 12 m clears the coping (3.8; section 14 wants <= 3 per match). */
+export const OVER_COPING_P = 0.04;
+/** A Warden palm that redirects the ball into the Window (4.4, B.2). */
+export const DEFLECT_IN_P = 0.05;
+/** A fingertip touch that does not redirect (4.3, B.1). */
+export const TIP_P = 0.08;
+/** Rebound of a missed ball off the matte drum lands this far out, m. */
+export const MISS_REBOUND_MIN = 1.8;
+export const MISS_REBOUND_MAX = 3.6;
+/** The defending Warden rests when the carrier is further than this from the heading (the accordion, 10.2). */
+export const WARDEN_REST_OFFSET_DEG = 70;
+/** The defending Warden retargets only when the wanted bearing moves by more than this. */
+export const WARDEN_TARGET_HYSTERESIS_DEG = 6;
+/** A shot below this make probability is not considered unless the carrier must release. */
+export const SHOT_MIN_P = 0.12;
+/** Shot decisions consider only positions this far inside the limit cone. */
+export const SHOT_CONE_MARGIN_DEG = 4;
+
+// --- Pass model --------------------------------------------------------------------
+export const PASS_BASE = 3.8;
+export const PASS_ACC = 0.04;
+export const PASS_CATCH = 0.02;
+export const PASS_DISTANCE = 0.14;
+export const PASS_DISTANCE_FREE = 6;
+export const PASS_MOVING = 0.5;
+export const PASS_WALL_PENALTY = 0.4;
+/** Interception logit terms per defender in the lane corridor. */
+export const INT_BASE = -4.2;
+export const INT_SKILL = 0.04;
+export const INT_PERP = 1.6;
+export const INT_ANTICIPATION = 0.5;
+/** Lane corridor half-width, m. */
+export const LANE_HALF_WIDTH = 1.6;
+/** Long passes that fail may clear the coping. */
+export const PASS_OVER_COPING_P = 0.02;
+export const PASS_LONG_M = 12;
+/** Passes longer than this are not considered (a throw across the pitch is a turnover waiting to happen). */
+export const PASS_MAX_M = 16;
+/** A lane passing closer than this to the axis hits the drum (4.1: 2 m tall, no lob over it). */
+export const KEEP_LANE_CLEARANCE = 1.1;
+/** Wall-pass landing error, m: WALL_ERR_BASE - WALL_ERR_SKILL * z50(wallPass). */
+export const WALL_ERR_BASE = 0.9;
+export const WALL_ERR_SKILL = 0.5;
+/** Pass release speed, m/s. */
+export const PASS_SPEED = 12;
+
+// --- Contests ----------------------------------------------------------------------
+/** Strip hazard per second while a defender is within STRIP_RANGE of the carrier. */
+export const STRIP_RATE = 0.06;
+export const STRIP_RANGE = 1.0;
+export const STRIP_SKILL = 0.04;
+/** Share of strip attempts that come away with the ball (the rest are pure contact). */
+export const STRIP_SUCCESS = 0.4;
+/** Foul probability per strip attempt at discipline centre. */
+export const STRIP_FOUL_P = 0.08;
+/** Ground-ball pickup radius, m, and reaction delay at anticipation 0. */
+export const PICKUP_RADIUS = 0.7;
+export const GROUND_REACTION = 0.3;
+/** Contested Spout: an opponent within this distance of the collector at pickup. */
+export const SPOUT_CONTEST_RANGE = 1.5;
+/** Ground-ball rolling deceleration for dropped balls, m/s^2 (the Spout roll uses SPOUT_DECEL). */
+export const GROUND_DECEL = 1.5;
+/** Spout roll deceleration so the ball stops about 3.5 m out (section 5 requires >= 3 m). */
+export const SPOUT_DECEL = 0.32;
+/** Dead rebound off the drum exterior retains this fraction of speed (4.1 matte finish). */
+export const DRUM_REBOUND = 0.25;
+
+// --- Fouls -------------------------------------------------------------------------
+/** Marking hazard per second while within MARK_FOUL_RANGE of an attacker inside the cone. */
+export const MARK_FOUL_RATE = 0.0007;
+export const MARK_FOUL_RANGE = 1.0;
+/** Warden-contact hazard per second while an opponent is within WARDEN_CONTACT_RANGE of the Warden. */
+export const WARDEN_CONTACT_RATE = 0.002;
+export const WARDEN_CONTACT_RANGE = 0.6;
+/** Plugging probability per Warden reach-block at discipline centre. */
+export const PLUG_P = 0.03;
+/** Crowding: probability a rushed player crosses an over-occupied line at discipline centre. */
+export const CROWD_CROSS_P = 0.04;
+/** High contact per strip attempt. */
+export const HIGH_CONTACT_P = 0.002;
+/** Discipline swing on every foul probability. */
+export const FOUL_DISCIPLINE_SWING = 1.0;
+/** Aggression multiplier range on contest fouls. */
+export const FOUL_AGGRESSION_GAIN = 0.5;
+
+// --- Spout and restarts ------------------------------------------------------------
+export const TRANSIT_SD = 0.12;
+/** Free pass: opponents at least this far away (9.1). */
+export const FREE_PASS_CLEARANCE = 3.0;
+/** Occupancy suspension after a Still Shot or contested Spout, s (9.3, 9.4). */
+export const OCCUPANCY_SUSPENSION = 3.0;
+/** Still Shot make logit at stillShot centre (about 0.75). */
+export const STILL_BASE = 1.1;
+export const STILL_SKILL = 0.04;
+/** Still Shot procedure wall-clock cost, s (does not advance the match clock). */
+export const STILL_SHOT_WALL_SEC = 20;
+/** Advantage window, s (8.2). */
+export const ADVANTAGE_SEC = 4;
+/** Clutch composure swing on shot logits in the last 3 minutes within 3 points. */
+export const CLUTCH_SWING = 0.25;
+export const CLUTCH_SECONDS = 180;
+export const CLUTCH_MARGIN = 3;
+
+// --- Restart geometry --------------------------------------------------------------
+/** Spin lineup radius (2.2: on or outside the Verge line). */
+export const SPIN_RADIUS = 15.5;
+/** Substitution gate arc half-angle, deg, at the coping (3.1: 4 m arc at 18 m). */
+export const GATE_HALF_ANGLE = 6.4;
+/** Seconds after a botched hand-off or sub before the state machine gives up. */
+export const PROCEDURE_TIMEOUT = 8;
+
+// --- Calibration anchors (design 12.5) -----------------------------------------------
+/** Reference make probabilities the shot model is tuned to; MEASURED: false. */
+export const ANCHOR_P_9M_OPEN = 0.45;
+export const ANCHOR_P_9M_WARDEN = 0.3;
+export const ANCHOR_P_4M_JAB = 0.4;

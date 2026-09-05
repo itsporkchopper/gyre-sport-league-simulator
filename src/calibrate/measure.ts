@@ -1,0 +1,90 @@
+/**
+ * Fold match samples into a calibration report. Pure: the vitest gate and the
+ * CLI call the same function on the same samples.
+ */
+
+import { GYRE_TARGETS, evaluateBand, type CalibrationReport, type MatchTargets } from "./targets";
+import type { MatchSample } from "./sample";
+import { mean, ratio, sd } from "./stats";
+
+export interface Descriptives {
+	shotsPerMatch: number;
+	possessionsPerMatch: number;
+	turnoversPerMatch: number;
+	foulsPerMatch: number;
+	subsPerMatch: number;
+	bandsPerMatch: number;
+	passCompletion: number | null;
+	passesPerMatch: number;
+	coneConversion: number | null;
+	edgeRatio: number | null;
+	interceptsPerMatch: number;
+	stripsPerMatch: number;
+	wardenBlocksPerMatch: number;
+	stillShotConversion: number | null;
+	dismissalsPerMatch: number;
+	ticksPerMatch: number;
+	methods: Record<string, number>;
+}
+
+export const describe = (samples: readonly MatchSample[]): Descriptives => {
+	const m = samples.length || 1;
+	const sum = (f: (s: MatchSample) => number): number => samples.reduce((acc, s) => acc + f(s), 0);
+	const methods: Record<string, number> = {};
+	for (const s of samples) methods[s.method] = (methods[s.method] ?? 0) + 1;
+	return {
+		shotsPerMatch: sum((s) => s.shots1 + s.shots2) / m,
+		possessionsPerMatch: sum((s) => s.possessions) / m,
+		turnoversPerMatch: sum((s) => s.turnovers) / m,
+		foulsPerMatch: sum((s) => s.fouls) / m,
+		subsPerMatch: sum((s) => s.subs) / m,
+		bandsPerMatch: sum((s) => s.bands) / m,
+		passCompletion: ratio(sum((s) => s.passesComplete), sum((s) => s.passes)),
+		passesPerMatch: sum((s) => s.passes) / m,
+		coneConversion: ratio(sum((s) => s.scoresInCone), sum((s) => s.shotsInCone)),
+		edgeRatio: ratio(sum((s) => s.shotsLeading), sum((s) => s.shotsTrailing)),
+		interceptsPerMatch: sum((s) => s.intercepts) / m,
+		stripsPerMatch: sum((s) => s.strips) / m,
+		wardenBlocksPerMatch: sum((s) => s.wardenBlocks) / m,
+		stillShotConversion: ratio(sum((s) => s.stillShotMade), sum((s) => s.stillShotAttempts)),
+		dismissalsPerMatch: sum((s) => s.dismissals) / m,
+		ticksPerMatch: sum((s) => s.ticks) / m,
+		methods,
+	};
+};
+
+export const measure = (samples: readonly MatchSample[], targets: MatchTargets = GYRE_TARGETS.match, seed = "", name = "match"): CalibrationReport => {
+	const n = samples.length;
+	const m = n || 1;
+	const sum = (f: (s: MatchSample) => number): number => samples.reduce((acc, s) => acc + f(s), 0);
+	const points = sum((s) => s.homePts + s.awayPts);
+	const scores = sum((s) => s.scores);
+	const margins = samples.map((s) => s.homePts - s.awayPts);
+	const gapped = samples.filter((s) => Math.abs(s.homeStrength - s.awayStrength) >= 5);
+	const strongerWins = gapped.filter((s) => (s.homeStrength > s.awayStrength ? s.homePts > s.awayPts : s.awayPts > s.homePts)).length;
+	const results = [
+		evaluateBand("scores per match", n ? scores / m : null, targets.scoresPerMatch, "", "9.1"),
+		evaluateBand("total points per match", n ? points / m : null, targets.totalPoints, "", "9.1"),
+		evaluateBand("points per score", ratio(points, scores), targets.pointsPerScore, "", "9.1"),
+		evaluateBand("two-point conversion", ratio(sum((s) => s.scores2), sum((s) => s.shots2)), targets.conversion2, "%", "14 throat depth"),
+		evaluateBand("one-point conversion", ratio(sum((s) => s.scores1), sum((s) => s.shots1)), targets.conversion1, "%", "14 cinder occupancy"),
+		evaluateBand("spout retention", ratio(sum((s) => s.ownSpoutsCollected), sum((s) => s.ownScores)), targets.spoutRetention, "%", "12.2, 14 spout speed"),
+		evaluateBand("steps/seconds turnover share", ratio(sum((s) => s.turnoversStepsSeconds), sum((s) => s.turnovers)), targets.stepsSecondsTurnoverShare, "%", "14 four-and-four"),
+		evaluateBand("balls over the coping per match", n ? sum((s) => s.overTheTop) / m : null, targets.overTheTopPerMatch, "", "14 coping height"),
+		evaluateBand("wall-pass completion", ratio(sum((s) => s.wallPassComp), sum((s) => s.wallPassAtt)), targets.wallPassCompletion, "%", "14 coping height"),
+		evaluateBand("mean possession revolutions", ratio(sum((s) => s.possessionRevs), sum((s) => s.possessions)), targets.meanPossessionRevs, "", "14 rotation speed"),
+		evaluateBand("warden orbit revs per Turn (max)", n ? sum((s) => s.wardenOrbitRevsPerTurnMax) / m : null, targets.wardenOrbitRevsPerTurn, "", "14 match length"),
+		evaluateBand("two-point share of points", ratio(points - sum((s) => s.scores1), points), targets.twoPointShareOfPoints, "%", "14 score value ratio"),
+		evaluateBand("warden-contact majors per match", n ? sum((s) => s.wardenContactMajors) / m : null, targets.wardenContactMajorsPerMatch, "", "14 warden protection"),
+		evaluateBand("majors per match", n ? sum((s) => s.majors) / m : null, targets.majorsPerMatch, "", "sanity"),
+		evaluateBand("cone-open share", ratio(sum((s) => s.coneOpenSec), sum((s) => s.runningSec)), targets.coneOpenShare, "%", "8.5"),
+		evaluateBand("home win share", n ? samples.filter((s) => s.homePts > s.awayPts).length / m : null, targets.homeWinShare, "%", "1 no home end"),
+		evaluateBand("margin sd", n > 1 ? sd(margins) : null, targets.marginSd, "", "placeholder"),
+		evaluateBand("stronger roster win share", ratio(strongerWins, gapped.length), targets.strongerRosterWinShare, "%", "talent respect"),
+		evaluateBand("sudden turn rate", n ? samples.filter((s) => s.method !== "regulation").length / m : null, targets.suddenTurnRate, "%", "sanity"),
+		evaluateBand("turns per match (max)", n ? Math.max(...samples.map((s) => s.turns)) : null, targets.terminationTurns, "", "termination"),
+	];
+	const notes: string[] = [];
+	if (n) notes.push(`mean margin ${mean(margins).toFixed(2)}; strength-gapped pairs ${gapped.length}`);
+	return { name, seed, sampleSize: n, results, notes };
+};

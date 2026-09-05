@@ -79,6 +79,7 @@ describe("foldEvents", () => {
 		expect(stats.home.ownScores).toBe(2);
 		expect(stats.home.ownSpoutsCollected).toBe(1);
 		expect(stats.away.oppSpoutsCollected).toBe(1);
+		expect(stats.home.oppSpoutsCollected).toBe(1);
 		expect(spoutRetention(stats.home)).toBe(0.5);
 		expect(stats.home.possessions).toBe(3);
 		expect(stats.away.possessions).toBe(1);

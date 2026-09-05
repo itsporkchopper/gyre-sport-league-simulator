@@ -1,0 +1,35 @@
+# gyre-sport-league-simulator
+
+A deterministic, headless match engine for Gyre: seven-a-side, hands-only, played around one rotating central goal (the Keep). The sport is defined by `docs/gyre-technical-design-document.html` (Rev 1.0). Sections 7 (laws), 8 (scoring geometry), 12 (statistics) and 14 (calibration targets) are normative for the engine, the stats and the calibration bands respectively. The three design documents under `docs/design/` explain the architecture.
+
+## Commands
+
+- `node --run typecheck` / `node --run test` (vitest; `npx vitest run tests/scenarios.test.ts -t "B.6"` for one case)
+- `node --run demo:match -- --seed x [--highlights] [--n 20] [--json]`
+- `node --run calibrate:match -- gyre 400 [--shards=k]` (exit 1 on any FAIL)
+- `node --run probe:attributes -- --games 60 [--only throwAccuracy]` (paired-arm wiring test)
+- `node --run probe:centers` (measured population centres for `src/attributes/centers.ts`)
+- `node --run probe:fingerprint` (golden value for `tests/golden.test.ts`)
+
+## Invariants (load-bearing)
+
+1. Determinism: every stochastic function takes an explicit `Rng` first; `Math.random`, `Date.now`, `new Date` are forbidden in `src/` (a test greps for them). Fork labels (`src/rng/labels.ts`) key on ids, never indices.
+2. The seam (`src/engine/types.ts`) is frozen and value-only. Only `src/index.ts` and the CLIs name `gyreEngine`.
+3. Events are the single source of truth: never add a stat that `foldEvents` cannot derive from the stream; add the event instead. The engine folds its own stream.
+4. Observation never draws: events, telemetry and the play-by-play renderer read resolved state only. `simulateDetailed` is bit-identical to `simulate`.
+5. Presence-gated additive layers: an absent optional key is the off state and is byte-identical to the baseline (`tests/gates.test.ts`); the golden fingerprint guards it.
+6. Zero runtime dependencies.
+7. Every TDD number lives in `src/geometry/constants.ts`, `src/engine/ruleset.ts` or `src/calibrate/targets.ts` with its section cited beside it. Engine knobs live in `src/engine/positional/constants.ts`, banner-organised, each with its rationale.
+8. Levers are mean-zero against MEASURED centres (`src/attributes/centers.ts`), never against 50.
+9. A golden update is a reviewed act: run `probe:fingerprint`, paste, explain in the commit.
+
+## Conventions
+
+- Tabs, double quotes, `import type` (`verbatimModuleSyntax`), `noUncheckedIndexedAccess` (guard or assert with a real invariant).
+- Module headers state what was wrong or missing before the module existed, not just what it contains.
+- No emojis in code. Local-only git, no remote, never push.
+- Scratch scripts at the repo root (`scratch_*.ts`) are gitignored: promote into `src/` or delete.
+
+## Layer map
+
+`rng` (sfc32) -> `geometry` (pure trig, TDD 3/4/8) -> `attributes` (raw -> composite seam -> derived vocabulary, centres, claims) -> `player`/`team` (generator, role fit, depth chart) -> `rules/rulings.ts` (laws as pure functions) -> `engine/positional` (state, movement, shot/pass/contest models, decision softmax, restarts, fouls, roster procedures, loop) -> `tactics` (coach profile, formations, playbook, play selection, fatigue, intel, night form, adaptive plan) -> `engine/events`/`telemetry` -> `stats` (fold, derived, invariants) -> `pbp` (renderer, box score) -> `replay` -> `calibrate` (bands, harness, probes) -> `demo`.

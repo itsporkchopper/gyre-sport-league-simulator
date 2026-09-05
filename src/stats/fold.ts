@@ -248,7 +248,7 @@ export const foldEvents = (events: readonly MatchEvent[], ctx: FoldContext): Mat
 					tl.ownSpoutsCollected += 1;
 				} else {
 					line.spoutsCollectedOpp += 1;
-					T(other(e.side)).oppSpoutsCollected += 1;
+					tl.oppSpoutsCollected += 1;
 				}
 				if (e.contested) tl.spoutsContested += 1;
 				tl.spoutLipToTouchSec += e.secondsLipToFirstTouch;
