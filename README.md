@@ -56,7 +56,7 @@ gyre match calibration  seed=gyre  n=400  => PASS
   note: mean margin 0.20; strength-gapped pairs 60
 ```
 
-`node --run probe:attributes` is the wiring check: for each raw attribute it plays paired arms shifted by 1.5 sd on common random numbers and reports whether the attribute moves the channel its name promises (`src/attributes/claims.ts`).
+`node --run probe:attributes` is the wiring check: for each raw attribute it plays paired arms shifted by 1.5 sd on common random numbers and reports whether the attribute moves the channel its name promises (`src/attributes/claims.ts`). At 150 games per arm (5 Sep 2026): 20 of 28 claims are LIVE (throwAccuracy, throwTouch, wallPass, catching, groundBall, speed, acceleration, orbitEndurance, blocking, shadowing, stripping, anticipation, windowReading, composure, discipline, aggression on both its claims, workRate, strength, decision). Off-channel (moves the margin, claim below t = 2): throwPower, ballSecurity, agility, vision. Dead: endurance and durability on distance, positioning on opponent conversion, consistency on the per-match spread of cone conversion, which is dominated by binomial noise at ten shots a match and needs a per-player, many-match measure. Raw attributes reach the engine through the composite seam at a tenth to a quarter of their shift, which is why engine-side swings are large; treat this list as the open wiring backlog.
 
 ## Documents
 
