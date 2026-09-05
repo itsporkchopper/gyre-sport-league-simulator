@@ -40,7 +40,7 @@ export const stripHazard = (state: MatchState, c: PlayerLive, dt: number, rng: R
 	// Don't foul in the cone (10.4): defenders pull their hands back where a foul is a major.
 	const coneDamp = inCone ? 0.15 * (1 - 0.5 * foulDiscipline) : 1;
 	const rate =
-		STRIP_RATE * sigmoid(STRIP_SKILL * (nearest.attrs.stripping - c.attrs.security)) * (0.7 + 0.6 * (nearest.attrs.aggression / 100)) * fx.mistakeGain * (1 - 0.5 * foulDiscipline) * coneDamp;
+		STRIP_RATE * sigmoid(STRIP_SKILL * (nearest.attrs.stripping - c.attrs.security)) * (0.3 + 1.4 * (nearest.attrs.aggression / 100)) * fx.mistakeGain * (1 - 0.5 * foulDiscipline) * coneDamp;
 	if (!rng.chance(Math.min(0.95, rate * dt))) return { kind: "none" };
 	if (rng.chance(HIGH_CONTACT_P)) return { kind: "foul", defender: nearest, type: "highContact" };
 	if (rng.chance(contestFoulP(STRIP_FOUL_P, nearest) * (inCone ? 0.5 : 1))) return { kind: "foul", defender: nearest, type: rng.chance(0.6) ? "holding" : "pushing" };
@@ -64,7 +64,7 @@ export const groundContest = (state: MatchState, pos: { x: number; y: number }, 
 	}
 	if (near.length === 0) return null;
 	if (near.length === 1) return { picker: near[0]!, contested: false, contestants: near };
-	const weights = near.map((p) => Math.exp(0.04 * (p.attrs.groundBall + 0.5 * p.attrs.strength - 75)));
+	const weights = near.map((p) => Math.exp(0.06 * (p.attrs.groundBall + p.attrs.strength - 100)));
 	const picker = rng.weightedPick(near, weights);
 	const contested = near.some((p) => p.side !== picker.side);
 	return { picker, contested, contestants: near };

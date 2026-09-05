@@ -79,7 +79,7 @@ export const measure = (samples: readonly MatchSample[], targets: MatchTargets =
 		evaluateBand("majors per match", n ? sum((s) => s.majors) / m : null, targets.majorsPerMatch, "", "sanity"),
 		evaluateBand("cone-open share", ratio(sum((s) => s.coneOpenSec), sum((s) => s.runningSec)), targets.coneOpenShare, "%", "8.5"),
 		evaluateBand("home win share", n ? samples.filter((s) => s.homePts > s.awayPts).length / m : null, targets.homeWinShare, "%", "1 no home end"),
-		evaluateBand("margin sd", n > 1 ? sd(margins) : null, targets.marginSd, "", "placeholder"),
+		evaluateBand("margin sd", n > 1 ? sd(margins) : null, targets.marginSd, "", "measured"),
 		evaluateBand("stronger roster win share", ratio(strongerWins, gapped.length), targets.strongerRosterWinShare, "%", "talent respect"),
 		evaluateBand("sudden turn rate", n ? samples.filter((s) => s.method !== "regulation").length / m : null, targets.suddenTurnRate, "%", "sanity"),
 		evaluateBand("turns per match (max)", n ? Math.max(...samples.map((s) => s.turns)) : null, targets.terminationTurns, "", "termination"),

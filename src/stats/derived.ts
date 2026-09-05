@@ -26,8 +26,8 @@ export const orbitLoad = (t: TeamStatLine): number[] => t.wardenOrbitDegByTurn.m
 export const coneFoulRate = (t: TeamStatLine | PlayerStatLine): number | null => ratio(t.foulsInCone, t.fouls);
 export const conversion1 = (t: TeamStatLine | PlayerStatLine): number | null => ratio(t.scores1, t.shots1);
 export const conversion2 = (t: TeamStatLine | PlayerStatLine): number | null => ratio(t.scores2, t.shots2);
-/** Share of points from two-pointers (section 14 score-value trigger). */
-export const twoPointShare = (t: TeamStatLine): number | null => ratio(t.points - t.scores1, t.points);
+/** Share of points from two-pointers (section 14 score-value trigger): makes by nominal value net of deflected ones. */
+export const twoPointShare = (t: TeamStatLine): number | null => ratio(2 * (t.scores2 - t.deflectedScores), t.points);
 export const passCompletion = (t: TeamStatLine | PlayerStatLine): number | null => ratio(t.passesComplete, t.passes);
 export const wallPassCompletion = (t: TeamStatLine | PlayerStatLine): number | null =>
 	ratio(t.wallPassesComplete, t.wallPasses);

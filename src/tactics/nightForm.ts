@@ -9,9 +9,9 @@
 import type { GyreAttributes } from "../attributes/derive";
 import type { Rng } from "../rng/Rng";
 
-export const NF_SD_HI = 0.045;
-export const NF_SD_LO = 0.012;
-export const NF_MAX = 0.09;
+export const NF_SD_HI = 0.12;
+export const NF_SD_LO = 0.02;
+export const NF_MAX = 0.25;
 
 export type NightForm = Map<string, number>;
 

@@ -33,6 +33,7 @@ import {
 	RANGE_GAIN,
 	REACH_BASE,
 	REACH_GAIN,
+	SHADOW_SKILL,
 	TIP_P,
 	VERT_BASE,
 	VERT_RANGE_PENALTY,
@@ -139,7 +140,12 @@ export const shotProbabilities = (
 	}
 	let pBlockOther = 0;
 	if (g.otherBlocker && g.otherBlocker.perpM <= BLOCK_OTHER_RANGE) {
-		pBlockOther = sigmoid(BLOCK_OTHER_BASE + BLOCK_OTHER_SKILL * (g.otherBlocker.attrs.reach - shooter.quickRelease) - 1.2 * (g.otherBlocker.perpM / BLOCK_OTHER_RANGE));
+		pBlockOther = sigmoid(
+			BLOCK_OTHER_BASE +
+				BLOCK_OTHER_SKILL * (g.otherBlocker.attrs.reach - shooter.quickRelease) +
+				SHADOW_SKILL * (g.otherBlocker.attrs.shadowing - 50) -
+				1.2 * (g.otherBlocker.perpM / BLOCK_OTHER_RANGE),
+		);
 	}
 	const pScore = (1 - pBlockWarden) * (1 - pBlockOther) * pLateral * pVertical;
 	return { pBlockWarden, pBlockOther, pLateral, pRim, pVertical, pScore, arrivalOffsetDeg: arrival, sigmaM: sigma, wardenInReach };

@@ -17,6 +17,9 @@ import {
 	INT_PERP,
 	INT_SKILL,
 	LANE_HALF_WIDTH,
+	MARKED_RANGE,
+	PASS_MARKED,
+	SHADOW_SKILL,
 	PASS_ACC,
 	PASS_BASE,
 	PASS_CATCH,
@@ -79,6 +82,17 @@ export const passProbabilities = (
 		PASS_DISTANCE * Math.max(0, d - PASS_DISTANCE_FREE) -
 		PASS_MOVING * moving;
 	if (opts.wall) logit -= PASS_WALL_PENALTY + 0.05 * (50 - passer.attrs.wallPass);
+	// A marked receiver is a harder catch; the marker's shadowing sets how hard (denial).
+	let marker: PlayerLive | null = null;
+	let md = MARKED_RANGE;
+	for (const d of defenders) {
+		const x = Math.hypot(d.pos.x - to.x, d.pos.y - to.y);
+		if (x <= md) {
+			md = x;
+			marker = d;
+		}
+	}
+	if (marker) logit -= PASS_MARKED * (1 - md / MARKED_RANGE) * (1 + SHADOW_SKILL * (marker.attrs.shadowing - 50));
 	logit -= 0.5 * (opts.mistakeGain - 1);
 	const pComplete = sigmoid(logit);
 	const interceptors = laneDefenders(from, to, defenders).map((ld) => ({

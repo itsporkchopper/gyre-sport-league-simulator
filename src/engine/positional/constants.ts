@@ -65,8 +65,23 @@ export const RISK_UNIT = 0.35;
 export const HOLD_EV_PENALTY = 0.06;
 /** Probability a carrier at the forced-release point freezes and takes the seconds violation, at decision centre. */
 export const FREEZE_P = 0.12;
-/** Chance a defender within a metre takes a released ball before its owner recovers it (3.4). */
+/** Chance a defender within a metre takes a released ball before its owner recovers it (3.4), at security centre. */
 export const RELEASE_STEAL_P = 0.2;
+/** Logit penalty on a pass to a receiver with a defender within MARKED_RANGE, scaled by that defender's shadowing. */
+export const PASS_MARKED = 0.5;
+export const MARKED_RANGE = 1.8;
+/** Shadowing swing on marking and blocking logits, per rating point. */
+export const SHADOW_SKILL = 0.04;
+/** Window-reading swing on the shot EV by edge: readers shoot early into the cone (8.3). */
+export const READ_EDGE_EV = 0.3;
+/** Vision bonus on pass EV per unit z50: playmakers see the pass. */
+export const VISION_EV = 0.02;
+/** Vision lowers the perceived risk of a pass (the playmaker sees the lane), per unit z50. */
+export const VISION_RISK = 0.6;
+/** Work-rate swing on chase speed. */
+export const WORKRATE_CHASE = 0.3;
+/** Ground-ball skill swing on chase speed. */
+export const GROUNDBALL_CHASE = 2.0;
 /** Fixed EV cost of any pass: a pass is a risk and a beat, not free. */
 export const PASS_EV_COST = 0.35;
 /** Ground-contest pushing foul probability at discipline centre. */
@@ -148,14 +163,14 @@ export const PASS_SPEED = 12;
 /** Strip hazard per second while a defender is within STRIP_RANGE of the carrier. */
 export const STRIP_RATE = 0.06;
 export const STRIP_RANGE = 1.0;
-export const STRIP_SKILL = 0.04;
+export const STRIP_SKILL = 0.12;
 /** Share of strip attempts that come away with the ball (the rest are pure contact). */
 export const STRIP_SUCCESS = 0.4;
 /** Foul probability per strip attempt at discipline centre. */
 export const STRIP_FOUL_P = 0.08;
 /** Ground-ball pickup radius, m, at groundBall centre, plus its skill swing. */
 export const PICKUP_RADIUS = 0.7;
-export const PICKUP_RADIUS_SWING = 0.25;
+export const PICKUP_RADIUS_SWING = 1.5;
 export const GROUND_REACTION = 0.3;
 /** Contested Spout: an opponent within this distance of the collector at pickup. */
 export const SPOUT_CONTEST_RANGE = 1.5;
@@ -180,9 +195,9 @@ export const CROWD_CROSS_P = 0.04;
 /** High contact per strip attempt. */
 export const HIGH_CONTACT_P = 0.002;
 /** Discipline swing on every foul probability. */
-export const FOUL_DISCIPLINE_SWING = 1.0;
+export const FOUL_DISCIPLINE_SWING = 2.0;
 /** Aggression multiplier range on contest fouls. */
-export const FOUL_AGGRESSION_GAIN = 0.5;
+export const FOUL_AGGRESSION_GAIN = 1.0;
 
 // --- Spout and restarts ------------------------------------------------------------
 export const TRANSIT_SD = 0.12;
@@ -192,7 +207,7 @@ export const FREE_PASS_CLEARANCE = 3.0;
 export const OCCUPANCY_SUSPENSION = 3.0;
 /** Still Shot make logit at stillShot centre (about 0.75). */
 export const STILL_BASE = 1.1;
-export const STILL_SKILL = 0.04;
+export const STILL_SKILL = 0.08;
 /** Still Shot procedure wall-clock cost, s (does not advance the match clock). */
 export const STILL_SHOT_WALL_SEC = 20;
 /** Advantage window, s (8.2). */

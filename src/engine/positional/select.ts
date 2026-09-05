@@ -31,6 +31,7 @@ import {
 	PASS_MAX_M,
 	P_EST_NOISE,
 	PPR_ANCHOR,
+	READ_EDGE_EV,
 	RISK_UNIT,
 	SHOT_CONE_MARGIN_DEG,
 	SHOT_MIN_P,
@@ -43,6 +44,8 @@ import {
 	TEMP_FATIGUE,
 	TEMP_MAX,
 	TEMP_MIN,
+	VISION_EV,
+	VISION_RISK,
 	WALL_PASS_EV_PENALTY,
 } from "./constants";
 import { dist, onPitchPlayers, otherSide, polarOf, radiusOf, secondsLeftMatch, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
@@ -93,6 +96,8 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 	const bias = (k: ActionKind): number => call.evBias[k] ?? 0;
 	const receiverBias = (m: PlayerLive): number => (m.slot ? (call.receiverBias[m.slot] ?? 0) : 0);
 	const cands: Candidate[] = [];
+	const visionEv = VISION_EV * z50(c.attrs.vision, centerOf("vision"));
+	const visionRisk = Math.max(0.3, 1 - VISION_RISK * z50(c.attrs.vision, centerOf("vision")));
 
 	// Shot.
 	if (!team.freePassPending && Math.abs(offset) <= state.rs.limitHalfAngleDeg - SHOT_CONE_MARGIN_DEG + (mustRelease ? 6 : 0)) {
@@ -101,7 +106,9 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		const kind: ActionKind = offset < -10 ? "shotTrail" : pts > state.rs.insidePoints ? "shot2" : "shot1";
 		const missCost = 0.5 * PPR_ANCHOR;
 		const ev = p * pts * EV_PER_POINT - (1 - p) * missCost + bias(kind) + (kind === "shotTrail" ? bias("shot2") * 0.5 : 0);
-		if (p >= SHOT_MIN_P || mustRelease) cands.push({ decision: { kind: "shot", action: kind }, ev, risk: 0.2 });
+		// Readers shoot early into the cone; poor readers are as happy on the trailing edge (8.3).
+		const readEv = READ_EDGE_EV * z50(c.attrs.windowTiming, centerOf("windowTiming")) * Math.max(-1, Math.min(1, offset / state.rs.practicalHalfAngleDeg));
+		if (p >= SHOT_MIN_P || mustRelease) cands.push({ decision: { kind: "shot", action: kind }, ev: ev + readEv, risk: 0.2 });
 	}
 
 	// Passes.
@@ -114,8 +121,8 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		const pC = probs.pComplete * (1 - pInt);
 		const value = locationValue(state, m, to);
 		const kind: ActionKind = m.isWarden ? "dumpToWarden" : "pass";
-		const ev = pC * value - pInt * PPR_ANCHOR - (1 - probs.pComplete) * 0.4 * PPR_ANCHOR + bias(kind) + receiverBias(m) - PASS_EV_COST;
-		cands.push({ decision: { kind: "pass", to: m, wall: null, action: kind }, ev, risk: pInt + 0.3 * (1 - probs.pComplete) });
+		const ev = pC * value - pInt * PPR_ANCHOR - (1 - probs.pComplete) * 0.4 * PPR_ANCHOR + bias(kind) + receiverBias(m) - PASS_EV_COST + visionEv;
+		cands.push({ decision: { kind: "pass", to: m, wall: null, action: kind }, ev, risk: (pInt + 0.3 * (1 - probs.pComplete)) * visionRisk });
 		// Wall pass for a receiver on the move (10.3 Wall and go).
 		const moving = Math.hypot(m.vel.x, m.vel.y) > 2.0;
 		if (moving && !team.freePassPending) {
@@ -182,7 +189,7 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		return { kind: "hold", untilT: state.t + Math.max(0.1, secondsLeft), action: "hold" };
 	}
 	// At the forced-release point a carrier can freeze and take the violation (3.3).
-	if (mustRelease && rng.chance(Math.max(0, FREEZE_P * fx.mistakeGain * (1 - 0.6 * z50(c.attrs.decision, centerOf("decision")))))) {
+	if (mustRelease && rng.chance(Math.max(0, FREEZE_P * fx.mistakeGain * (1 - 0.6 * z50((c.attrs.decision + c.attrs.composure) / 2, centerOf("decision")))))) {
 		return { kind: "hold", untilT: state.t + Math.max(0.1, secondsLeft + 0.05), action: "hold" };
 	}
 

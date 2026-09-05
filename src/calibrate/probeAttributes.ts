@@ -95,6 +95,7 @@ const metricsOf = (r: MatchResult, side: "home" | "away"): Metrics => {
 		coneConversionSd: r1(me.scoresInCone, me.shotsInCone),
 		groundBallWinRate: r1(me.spoutsCollected, Math.max(1, me.ownScores + me.oppScores)),
 		distanceM: r.players.filter((p) => p.side === side).reduce((s, p) => s + p.distanceM, 0),
+		bandSwitches: me.bandSwitches,
 	};
 };
 
@@ -109,26 +110,29 @@ for (const key of keys) {
 	for (let g = 0; g < games; g++) {
 		const home = g % 2 === 0;
 		const seedFor = (): Rng => new Rng("probe-arm").fork(labels.probe(key, g));
-		const rp = gyreEngine.simulate(home ? buildRequest(`p${g}`, plus, opponent) : buildRequest(`p${g}`, opponent, plus), seedFor());
-		const rm = gyreEngine.simulate(home ? buildRequest(`p${g}`, minus, opponent) : buildRequest(`p${g}`, opponent, minus), seedFor());
+		// Night form is on so consistency has a channel; every other layer stays at its default.
+		const cfg = { tacticsConfig: { nightForm: true as const } };
+		const req = (h: Team, a: Team) => buildRequest(`p${g}`, h, a, { home: cfg, away: cfg });
+		const rp = gyreEngine.simulate(home ? req(plus, opponent) : req(opponent, plus), seedFor());
+		const rm = gyreEngine.simulate(home ? req(minus, opponent) : req(opponent, minus), seedFor());
 		const side = home ? "home" : "away";
 		const mp = metricsOf(rp, side);
 		const mm = metricsOf(rm, side);
 		dMargin.push(mp.margin - mm.margin);
 		for (const c of CLAIMS[key]) {
 			(dClaim[c.metric] ??= []).push((mp[c.metric] - mm[c.metric]) * c.sign);
-			(claimSds[c.metric] ??= []).push(mp[c.metric], mm[c.metric]);
+			(claimSds[`${c.metric}+`] ??= []).push(mp[c.metric]);
+			(claimSds[`${c.metric}-`] ??= []).push(mm[c.metric]);
 		}
 	}
 	const tMargin = pairedT(dMargin);
 	for (const c of CLAIMS[key]) {
 		let tClaim: number;
 		if (c.metric === "coneConversionSd") {
-			// Consistency claims a smaller between-match spread, not a mean shift.
-			const half = claimSds[c.metric]!.length / 2;
-			const plusVals = claimSds[c.metric]!.filter((_, i) => i % 2 === 0).slice(0, half);
-			const minusVals = claimSds[c.metric]!.filter((_, i) => i % 2 === 1).slice(0, half);
-			tClaim = (sd(minusVals) - sd(plusVals)) / Math.max(1e-9, (sd(plusVals) + sd(minusVals)) / 2);
+			// Consistency claims a smaller between-match spread, not a mean shift: report the relative sd gap times sqrt(n).
+			const plusVals = claimSds[`${c.metric}+`] ?? [];
+			const minusVals = claimSds[`${c.metric}-`] ?? [];
+			tClaim = ((sd(minusVals) - sd(plusVals)) / Math.max(1e-9, (sd(plusVals) + sd(minusVals)) / 2)) * Math.sqrt(plusVals.length / 2);
 		} else tClaim = pairedT(dClaim[c.metric] ?? []);
 		const verdict = Math.abs(tClaim) >= 2 && tClaim > 0 ? "LIVE" : tClaim <= -2 ? "WRONG-SIGN" : Math.abs(tMargin) >= 2 ? "OFF-CHANNEL" : "DEAD";
 		console.log(`${key.padEnd(16)} ${tMargin.toFixed(2).padStart(9)}  ${c.metric.padEnd(26)} ${tClaim.toFixed(2).padStart(8)}  ${verdict}`);

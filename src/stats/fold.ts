@@ -312,12 +312,14 @@ export const foldEvents = (events: readonly MatchEvent[], ctx: FoldContext): Mat
 				const line = P(e.player);
 				const tl = T(e.side);
 				creditAttempt(line, tl, e);
-				const isOne = e.points === ctx.ruleset.insidePoints;
+				// Makes are counted by the NOMINAL value of the attempt (4.2), so conversion rates pair with attempts;
+				// a two-point throw a defender palms in (4.4) is a made two-point attempt worth one point.
+				const nominal2 = e.value === ctx.ruleset.outsidePoints && ctx.ruleset.outsidePoints !== ctx.ruleset.insidePoints;
 				for (const x of [line, tl]) {
 					x.points += e.points;
 					x.scores += 1;
-					if (isOne) x.scores1 += 1;
-					else x.scores2 += 1;
+					if (nominal2) x.scores2 += 1;
+					else x.scores1 += 1;
 					if (e.inCone) x.scoresInCone += 1;
 					if (e.kicked) x.kickedScores += 1;
 					if (e.deflected) x.deflectedScores += 1;

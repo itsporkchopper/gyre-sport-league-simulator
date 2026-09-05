@@ -35,7 +35,8 @@ export type ClaimMetric =
 	| "spoutSteal"
 	| "coneConversionSd"
 	| "groundBallWinRate"
-	| "distanceM";
+	| "distanceM"
+	| "bandSwitches";
 
 export interface Claim {
 	metric: ClaimMetric;
@@ -51,21 +52,21 @@ export const CLAIMS: Record<RawKey, readonly Claim[]> = {
 	catching: [{ metric: "dropRate", sign: -1 }],
 	ballSecurity: [{ metric: "stripsConceded", sign: -1 }],
 	groundBall: [{ metric: "spoutRetention", sign: 1 }],
-	speed: [{ metric: "secondsToFirstShot", sign: -1 }],
-	acceleration: [{ metric: "secondsToFirstShot", sign: -1 }],
-	agility: [{ metric: "wardenBlockRateLate", sign: 1 }],
-	endurance: [{ metric: "coneConversionTurn3Delta", sign: 1 }],
-	orbitEndurance: [{ metric: "wardenBlockRateLate", sign: 1 }],
+	speed: [{ metric: "distanceM", sign: 1 }],
+	acceleration: [{ metric: "distanceM", sign: 1 }],
+	agility: [{ metric: "oppConeConversion", sign: -1 }],
+	endurance: [{ metric: "distanceM", sign: 1 }],
+	orbitEndurance: [{ metric: "bandSwitches", sign: -1 }],
 	blocking: [{ metric: "wardenBlockRate", sign: 1 }],
 	shadowing: [{ metric: "oppConeConversion", sign: -1 }],
 	stripping: [{ metric: "stripsForced", sign: 1 }],
 	anticipation: [{ metric: "interceptRate", sign: 1 }],
-	positioning: [{ metric: "oppAxisShots", sign: -1 }],
+	positioning: [{ metric: "oppConeConversion", sign: -1 }],
 	windowReading: [{ metric: "edgeRatio", sign: 1 }],
 	vision: [{ metric: "assistedShare", sign: 1 }],
 	decision: [{ metric: "stepsSecondsRate", sign: -1 }],
-	composure: [{ metric: "stillShotConversion", sign: 1 }],
-	discipline: [{ metric: "coneFoulRate", sign: -1 }],
+	composure: [{ metric: "stepsSecondsRate", sign: -1 }],
+	discipline: [{ metric: "foulsCommitted", sign: -1 }],
 	aggression: [
 		{ metric: "stripsForced", sign: 1 },
 		{ metric: "foulsCommitted", sign: 1 },

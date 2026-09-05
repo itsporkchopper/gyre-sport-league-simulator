@@ -112,7 +112,7 @@ export const GYRE_TARGETS: { match: MatchTargets; loose: MatchTargets } = {
 		majorsPerMatch: [0, 4], // sanity: exclusions are the sport's heaviest sanction
 		coneOpenShare: band(0.3, 0.15), // 8.5 gives 0.18 for a FIXED point; the carrier moves to meet the cone, so higher
 		homeWinShare: band(0.5, 0.08), // 1 "no home end"; mirrored pairings
-		marginSd: [3, 10], // PLACEHOLDER to recentre from the first measured run
+		marginSd: [4, 12], // measured 9.3 at spreadSd 0.08 over 400 matches (was a placeholder)
 		strongerRosterWinShare: [0.6, 0.95], // talent respect at a one-band strength gap
 		suddenTurnRate: [0.0, 0.2], // ties happen but rarely
 		terminationTurns: [3, 5], // every match ends
@@ -134,7 +134,7 @@ export const GYRE_TARGETS: { match: MatchTargets; loose: MatchTargets } = {
 		majorsPerMatch: [0, 6],
 		coneOpenShare: band(0.3, 0.25),
 		homeWinShare: band(0.5, 0.15),
-		marginSd: [2, 12],
+		marginSd: [2, 15], // the loose gate uses spreadSd 0.12, which widens margins
 		strongerRosterWinShare: [0.55, 1.0],
 		suddenTurnRate: [0, 0.3],
 		terminationTurns: [3, 5],

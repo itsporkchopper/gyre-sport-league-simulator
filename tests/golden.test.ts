@@ -12,7 +12,7 @@ import { Rng } from "../src/rng/Rng";
 import { labels } from "../src/rng/labels";
 import { goldenRequests } from "./fixtures/teams";
 
-export const GOLDEN = "e68e9dca";
+export const GOLDEN = "cbe6c50a";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

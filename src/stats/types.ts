@@ -21,6 +21,7 @@ export interface PlayerStatLine {
 	distanceM: number;
 	points: number;
 	scores: number;
+	/** Makes by the NOMINAL value of the attempt; `points` carries what was awarded (4.4). */
 	scores1: number;
 	scores2: number;
 	shots: number;

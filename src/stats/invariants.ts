@@ -23,8 +23,9 @@ export const checkConservation = (result: MatchResult, refold?: MatchStats, insi
 		if (t.points !== sum(ps.map((p) => p.points))) v.push(`${t.side}: team points != sum of player points`);
 		if (!near(t.points, sum(t.pointsByTurn))) v.push(`${t.side}: team points != sum by Turn`);
 		if (!near(t.points, sum(result.byTurn.map((b) => b[t.side])))) v.push(`${t.side}: team points != sum of byTurn`);
-		if (t.points !== insidePoints * t.scores1 + outsidePoints * t.scores2)
-			v.push(`${t.side}: points ${t.points} != ${insidePoints}*${t.scores1} + ${outsidePoints}*${t.scores2}`);
+		// Makes are by nominal value; a deflected two (4.4) is worth one, so points sit between the two bounds.
+		if (t.points > insidePoints * t.scores1 + outsidePoints * t.scores2 || t.points < insidePoints * (t.scores1 + t.scores2))
+			v.push(`${t.side}: points ${t.points} outside [${insidePoints}*${t.scores1 + t.scores2}, ${insidePoints}*${t.scores1} + ${outsidePoints}*${t.scores2}]`);
 		if (t.shots !== t.scores + missTotal(t)) v.push(`${t.side}: shots ${t.shots} != scores ${t.scores} + misses ${missTotal(t)}`);
 		if (t.shots !== t.shots1 + t.shots2) v.push(`${t.side}: shots != shots1 + shots2`);
 		if (t.shotsInCone < t.scoresInCone) v.push(`${t.side}: scoresInCone > shotsInCone`);
@@ -36,7 +37,7 @@ export const checkConservation = (result: MatchResult, refold?: MatchStats, insi
 		for (const p of ps) {
 			if (p.shots !== p.scores + missTotal(p)) v.push(`${p.playerId}: shots != scores + misses`);
 			if (p.foulsMajor >= 2 && !p.dismissed) v.push(`${p.playerId}: two majors without dismissal`);
-			if (p.points !== insidePoints * p.scores1 + outsidePoints * p.scores2) v.push(`${p.playerId}: points != value sum`);
+			if (p.scores1 > p.shots1 || p.scores2 > p.shots2) v.push(`${p.playerId}: more makes than attempts`);
 		}
 	}
 	if (home.oppScores !== away.scores || away.oppScores !== home.scores) v.push("oppScores mismatch");

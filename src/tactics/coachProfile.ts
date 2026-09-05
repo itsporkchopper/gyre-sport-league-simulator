@@ -78,7 +78,7 @@ export const buildCoachProfile = (input: ProfileInput): CoachProfile => {
 	const anchorEarly = clamp(0.6 + 0.3 * z50(A.spoutRead, centerOf("spoutRead", "A")), 0.2, 0.95);
 	const foulDiscipline = clamp(0.5 + 0.4 * z50((W.discipline + P1.discipline + P2.discipline) / 3, centerOf("discipline")), 0.1, 0.95);
 	const spoutPress = clamp(
-		0.25 + 0.35 * z50((A.workRate + R.workRate) / 2, centerOf("workRate")) + 0.15 * z50(A.groundBall, centerOf("groundBall", "A")),
+		0.25 + 1.5 * z50((A.workRate + R.workRate) / 2, centerOf("workRate")) + 0.15 * z50(A.groundBall, centerOf("groundBall", "A")),
 		0.05,
 		0.8,
 	);

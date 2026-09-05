@@ -21,10 +21,10 @@ export const STAMINA_GAIN = 0.35;
 export const ORBIT_COST = 0.012;
 export const ORBIT_GAIN = 0.45;
 export const REC_RATE = 1 / 150;
-export const F_OUT = 0.18;
+export const F_OUT = 0.3;
 export const F_MIST = 0.5;
 export const F_SPD = 0.25;
-export const F_REACH = 0.2;
+export const F_REACH = 0.35;
 
 export interface FatigueEffects {
 	outputMult: number;
@@ -46,10 +46,10 @@ export const accrueOrbit = (fatigue: number, deltaHeadingDeg: number, attrs: Gyr
 };
 
 export const recoverBench = (fatigue: number, dt: number, attrs: GyreAttributes): number =>
-	Math.max(0, fatigue - dt * REC_RATE * (0.6 + 0.8 * (attrs.recovery / 100)));
+	Math.max(0, fatigue - dt * REC_RATE * (0.4 + 1.2 * (attrs.recovery / 100)));
 
 export const recoverTurnBreak = (fatigue: number, attrs: GyreAttributes): number =>
-	Math.max(0, fatigue * Math.max(0.1, 0.35 - 0.2 * z50(attrs.recovery, centerOf("recovery"))));
+	Math.max(0, fatigue * Math.max(0.1, 0.35 - 0.5 * z50(attrs.recovery, centerOf("recovery"))));
 
 export const fatigueEffects = (fatigue: number): FatigueEffects => {
 	const f = Math.max(0, Math.min(1, fatigue));
