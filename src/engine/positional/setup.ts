@@ -20,6 +20,7 @@ import type { Side } from "../events";
 import type { ResolvedRuleset } from "../ruleset";
 import type { MatchRequest, TeamInput } from "../types";
 import { emptyTurnLine, type MatchState, type PlayerLive, type TeamLive } from "./state";
+import { toVec } from "../../geometry/angles";
 
 const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: Side, rng: Rng): TeamLive => {
 	const attrs: Record<string, GyreAttributes> = {};
@@ -66,6 +67,10 @@ const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: S
 		if (s === "W") p.isWarden = true;
 	}
 	const onPitch = SLOT_IDS.map((s) => slots[s]!);
+	for (const p of input.roster) {
+		const live = state.players.get(p.playerId)!;
+		if (!live.onPitch) live.pos = toVec({ r: 19, bearing: side === "home" ? 0 : 180 });
+	}
 	if (new Set(onPitch).size !== 7) throw new Error("lineup must name seven distinct starters");
 	const bench = input.lineup.bench.filter((id) => !onPitch.includes(id));
 	for (const id of bench) if (!state.players.has(id)) throw new Error(`bench names unknown player ${id}`);
@@ -142,6 +147,8 @@ export const createMatchState = (request: MatchRequest, rs: ResolvedRuleset, rng
 	return {
 		rs,
 		t: 0,
+		elapsedSec: 0,
+		phase: "play",
 		turn: 1,
 		clock: rs.turnSeconds,
 		turnLength: rs.turnSeconds,

@@ -68,6 +68,8 @@ export type StillShotContext = "major" | "shootout";
 export type OutcomeMethod = "regulation" | "suddenTurn" | "shootout";
 
 export interface EventBase {
+	/** Physical elapsed time including procedures; absent in legacy event recordings. */
+	elapsedSec?: number;
 	/** Cumulative running-clock seconds since the first Spin; monotone. */
 	t: number;
 	turn: TurnNumber;
@@ -194,6 +196,7 @@ export const offsetBin = (deg: number): number => noNegZero(Math.round(deg / 5) 
  * header and rounds. It never draws randomness.
  */
 export interface EventSink {
+	elapsedSec: number;
 	readonly events: MatchEvent[];
 	t: number;
 	turn: TurnNumber;
@@ -205,6 +208,7 @@ export interface EventSink {
 
 export const createEventSink = (): EventSink => {
 	const sink: EventSink = {
+		elapsedSec: 0,
 		events: [],
 		t: 0,
 		turn: 1,
@@ -214,6 +218,7 @@ export const createEventSink = (): EventSink => {
 		emit(body) {
 			const rounded = roundBody(body);
 			sink.events.push({
+				elapsedSec: round2(sink.elapsedSec),
 				t: round2(sink.t),
 				turn: sink.turn,
 				clock: round2(Math.max(0, sink.clock)),

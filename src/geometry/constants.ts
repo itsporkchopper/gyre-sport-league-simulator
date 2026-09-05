@@ -9,6 +9,9 @@
 
 /** Keep drum outer radius, m (section 4.1: 1.60 m diameter). */
 export const KEEP_RADIUS_M = 0.8;
+/** Solid roof and upper Halo edge, m (section 4.1 apparatus dimensions). */
+export const KEEP_ROOF_HEIGHT_M = 2.0;
+export const KEEP_HALO_HEIGHT_M = 2.2;
 /** Collar: no entry, r <= 1.5 m (section 3.1). */
 export const COLLAR_RADIUS_M = 1.5;
 /** Ring: one player per team, 1.5 < r <= 3.0 m (section 3.1). */

@@ -13,6 +13,7 @@
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"demo:match": "tsx --no-cache src/demo/match.ts",
+		"demo:live": "tsx --no-cache src/demo/live.ts",
 		"calibrate:match": "tsx --no-cache src/calibrate/runMatch.ts",
 		"probe:attributes": "tsx --no-cache src/calibrate/probeAttributes.ts",
 		"probe:centers": "tsx --no-cache src/calibrate/probeCenters.ts",

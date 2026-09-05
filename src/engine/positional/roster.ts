@@ -19,7 +19,7 @@ import { roleFit } from "../../team/roles";
 import { SLOT_IDS, SLOT_ROLE, type SlotId } from "../../team/types";
 import type { EventSink, Side } from "../events";
 import { PROCEDURE_TIMEOUT } from "./constants";
-import { placeAt } from "./movement";
+import { startGateTransition } from "./movement";
 import { gatePoint, wardenOffset } from "./restarts";
 import { dist, isClutch, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive } from "./state";
 import { CLUTCH_MARGIN, CLUTCH_SECONDS } from "./constants";
@@ -32,6 +32,15 @@ export const BAND_HANDOFF_SEC = 1.0;
 export const BAND_MIN_GAP_SEC = 90;
 /** A player who just entered is not swapped straight back out. */
 export const SUB_COOLDOWN_SEC = 240;
+
+/** Law 1.4's nominees may come from the bench, but an active sanction still makes them ineligible. */
+export const shootoutNominees = (state: MatchState, side: Side): PlayerLive[] => {
+	const team = state.teams[side];
+	const eligible = team.roster.map(id => player(state, id)).filter(p => !p.dismissed && p.excludedUntilT === null);
+	const ordered = team.stillShotOrder.flatMap(id => eligible.find(p => p.id === id) ?? []);
+	eligible.sort((a, b) => b.attrs.stillShot - a.attrs.stillShot || (a.id < b.id ? -1 : 1));
+	return [...new Map([...ordered, ...eligible].map(p => [p.id, p])).values()].slice(0, 3);
+};
 
 export interface RosterHooks {
 	/** Called on a botched procedure so the loop can apply the Crowding free pass. */
@@ -58,7 +67,7 @@ const advanceSub = (state: MatchState, sink: EventSink, side: Side, rng: Rng, ho
 	if (!sub) return;
 	const out = player(state, sub.out);
 	const inc = player(state, sub.in);
-	if (state.t - sub.startedT > PROCEDURE_TIMEOUT * 3) {
+	if (state.elapsedSec - sub.startedT > PROCEDURE_TIMEOUT * 3 && !out.transition && sub.phase === "walking" && out.onPitch) {
 		team.sub = null;
 		out.mode = "formation";
 		return;
@@ -66,37 +75,31 @@ const advanceSub = (state: MatchState, sink: EventSink, side: Side, rng: Rng, ho
 	if (sub.phase === "walking") {
 		const holding = (state.ball.kind === "held" && state.ball.by === out.id) || (state.ball.kind === "flight" && state.ball.intended === out.id);
 		if (holding || out.mode === "carry") {
-			if (out.mode === "gate") out.mode = "formation";
+			if (out.mode === "gate") { out.mode = "formation"; delete out.transition; }
 			return;
 		}
-		out.mode = "gate";
-		out.target = gatePoint(state, side);
-		if (radiusOf(out.pos) >= state.rs.pitchRadiusM - 0.6 && dist(out.pos, gatePoint(state, side)) < 1.2) {
+		if (!out.transition && out.onPitch) startGateTransition(state, out, "leaving");
+		if (!out.onPitch && radiusOf(out.pos) >= state.rs.pitchRadiusM + 0.35) {
 			// Outgoing has both feet outside the coping.
-			out.onPitch = false;
-			out.mode = "off";
-			out.target = null;
-			out.vel = { x: 0, y: 0 };
 			team.onPitch = team.onPitch.filter((id) => id !== out.id);
-			team.bench.push(out.id);
+			if (!team.bench.includes(out.id)) team.bench.push(out.id);
 			if (out.slot) team.slots[out.slot] = null;
 			out.slot = null;
-			inc.onPitch = true;
-			inc.mode = "formation";
 			inc.slot = sub.slot;
 			team.slots[sub.slot] = inc.id;
-			team.onPitch.push(inc.id);
-			team.bench = team.bench.filter((id) => id !== inc.id);
-			placeAt(inc, state.rs.pitchRadiusM - 0.5, team.gateBearing);
+			startGateTransition(state, inc, "entering");
 			inc.lastHeading = state.heading;
+			sub.phase = "entering";
+		}
+	}
+	if (sub.phase === "entering" && inc.onPitch) {
 			team.subsMade += 1;
 			team.lastEntryT[inc.id] = state.t;
 			sink.emit({ kind: "sub", side, out: out.id, in: inc.id });
 			const botchRng = rng.fork(labels.sub(team.teamId, team.subsMade));
 			const p = Math.max(0, SUB_BOTCH_BASE * (1 - z50(inc.attrs.discipline, centerOf("discipline"))));
 			team.sub = null;
-			if (botchRng.chance(p)) hooks.onCrowding(side, inc);
-		}
+			if (state.phase !== "interval" && botchRng.chance(p)) hooks.onCrowding(side, inc);
 	}
 };
 
@@ -107,7 +110,7 @@ const decideSub = (state: MatchState, side: Side): void => {
 	const clutch = isClutch(state, CLUTCH_SECONDS, CLUTCH_MARGIN);
 	const closing = team.closingSeven;
 	const hysteresis = 360 + 480 * team.profile.subTightness;
-	const bench = team.bench.map((id) => player(state, id)).filter((p) => !p.dismissed && p.excludedUntilT === null);
+	const bench = team.bench.map((id) => player(state, id)).filter((p) => !p.dismissed && p.excludedUntilT === null && !p.transition);
 	if (bench.length === 0) return;
 	let best: { out: PlayerLive; in: PlayerLive; slot: SlotId; gain: number } | null = null;
 	for (const slot of SLOT_IDS) {
@@ -127,7 +130,7 @@ const decideSub = (state: MatchState, side: Side): void => {
 			if (gain > hysteresis && (!best || gain > best.gain)) best = { out: holder, in: cand, slot, gain };
 		}
 	}
-	if (best) team.sub = { out: best.out.id, in: best.in.id, slot: best.slot, phase: "walking", startedT: state.t };
+	if (best) team.sub = { out: best.out.id, in: best.in.id, slot: best.slot, phase: "walking", startedT: state.elapsedSec };
 };
 
 const targetsCache = new WeakMap<MatchState, Record<Side, Record<string, number>>>();
@@ -157,12 +160,12 @@ const advanceBand = (state: MatchState, sink: EventSink, side: Side, rng: Rng, h
 	if (!band) return;
 	const out = player(state, band.out);
 	const inc = player(state, band.in);
-	if (!out.onPitch || !inc.onPitch) {
+	if ((!out.onPitch && !(band.reason === "exclusion" && out.transition === "leaving")) || !inc.onPitch) {
 		team.band = null;
 		return;
 	}
 	const bandRngFor = (): Rng => rng.fork(labels.band(team.teamId, team.bandsMade + 1));
-	if (state.t - band.startedT > PROCEDURE_TIMEOUT * 2) {
+	if (band.reason !== "exclusion" && state.elapsedSec - band.startedT > PROCEDURE_TIMEOUT * 2) {
 		// Gave up: the Warden stays where they are.
 		out.mode = "formation";
 		team.band = null;
@@ -171,9 +174,9 @@ const advanceBand = (state: MatchState, sink: EventSink, side: Side, rng: Rng, h
 	switch (band.phase) {
 		case "waiting": {
 			const off = wardenOffset(state, out);
-			if (band.reason === "exclusion" || off <= -state.rs.limitHalfAngleDeg || off > 90 || state.t - band.startedT > PROCEDURE_TIMEOUT) {
+			if (state.phase === "interval" || band.reason === "exclusion" || off <= -state.rs.limitHalfAngleDeg || off > 90 || state.elapsedSec - band.startedT > PROCEDURE_TIMEOUT) {
 				band.phase = "stepOut";
-				band.phaseT = state.t;
+				band.phaseT = state.elapsedSec;
 			}
 			break;
 		}
@@ -182,10 +185,10 @@ const advanceBand = (state: MatchState, sink: EventSink, side: Side, rng: Rng, h
 			out.mode = "procedure";
 			out.target = vecOf({ r: state.rs.ringRadiusM + 0.5, bearing: pp.bearing });
 			inc.mode = "procedure";
-			inc.target = vecOf({ r: state.rs.ringRadiusM + 0.8, bearing: pp.bearing });
+			inc.target = vecOf({ r: state.rs.ringRadiusM + 1.6, bearing: pp.bearing });
 			if (radiusOf(out.pos) > state.rs.ringRadiusM + 0.05) {
 				band.phase = "handoff";
-				band.phaseT = state.t;
+				band.phaseT = state.elapsedSec;
 			}
 			break;
 		}
@@ -195,17 +198,17 @@ const advanceBand = (state: MatchState, sink: EventSink, side: Side, rng: Rng, h
 			out.mode = "procedure";
 			out.target = out.pos;
 			if (dist(inc.pos, out.pos) <= 1.0) {
-				if (state.t - band.phaseT >= BAND_HANDOFF_SEC) {
+				if (state.elapsedSec - band.phaseT >= BAND_HANDOFF_SEC) {
 					// Hands change: the outgoing Warden takes the incoming pivot's slot.
 					const inSlot = inc.slot;
 					out.isWarden = false;
-					out.slot = inSlot;
-					if (inSlot) team.slots[inSlot] = out.id;
+					out.slot = band.reason === "exclusion" ? null : inSlot;
+					if (inSlot) team.slots[inSlot] = band.reason === "exclusion" ? null : out.id;
 					inc.isWarden = true;
 					inc.slot = "W";
 					team.slots.W = inc.id;
 					team.bandHolder = inc.id;
-					out.mode = "formation";
+					out.mode = band.reason === "exclusion" ? "gate" : "formation";
 					inc.mode = "formation";
 					out.orbitLoadRevs = 0;
 					team.bandsMade += 1;
@@ -215,12 +218,12 @@ const advanceBand = (state: MatchState, sink: EventSink, side: Side, rng: Rng, h
 						0,
 						BAND_BOTCH_BASE * (1 - 0.5 * (z50(out.attrs.discipline, centerOf("discipline")) + z50(inc.attrs.discipline, centerOf("discipline")))) * (rushed ? 2 : 1),
 					);
-					const botched = bandRngFor().chance(p);
+					const botched = state.phase !== "interval" && bandRngFor().chance(p);
 					sink.emit({ kind: "band", side, outgoing: out.id, incoming: inc.id, ...(botched ? { botched: true as const } : {}) });
 					team.band = null;
 					if (botched) hooks.onCrowding(side, inc);
 				}
-			} else band.phaseT = state.t;
+			} else band.phaseT = state.elapsedSec;
 			break;
 		}
 		case "stepIn":
@@ -249,16 +252,16 @@ const decideBand = (state: MatchState, side: Side): void => {
 	const inc = cands[0];
 	if (!inc) return;
 	if (inc.fatigue > w.fatigue + 0.1) return;
-	team.band = { out: w.id, in: inc.id, phase: "waiting", startedT: state.t, phaseT: state.t, reason: load ? "load" : tired ? "fatigue" : "tactical" };
+	team.band = { out: w.id, in: inc.id, phase: "waiting", startedT: state.elapsedSec, phaseT: state.elapsedSec, reason: load ? "load" : tired ? "fatigue" : "tactical" };
 };
 
 /** Called every tick; decisions are re-evaluated every SUB_EVAL_INTERVAL seconds. */
-export const rosterTick = (state: MatchState, sink: EventSink, rng: Rng, hooks: RosterHooks): void => {
+export const rosterTick = (state: MatchState, sink: EventSink, rng: Rng, hooks: RosterHooks, decisions = true): void => {
 	for (const side of ["home", "away"] as const) {
 		const team = state.teams[side];
 		advanceSub(state, sink, side, rng, hooks);
 		advanceBand(state, sink, side, rng, hooks);
-		if (state.t >= team.nextSubCheckT) {
+		if (decisions && state.t >= team.nextSubCheckT) {
 			team.nextSubCheckT = state.t + SUB_EVAL_INTERVAL;
 			decideBand(state, side);
 			decideSub(state, side);

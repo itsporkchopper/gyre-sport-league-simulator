@@ -1,6 +1,9 @@
 /** Public surface of the Gyre match engine. */
 
-export { gyreEngine, ENGINE_NAME, ENGINE_VERSION } from "./engine/engine";
+export { gyreEngine, createLiveMatch, createMatchFilm, ENGINE_NAME, ENGINE_VERSION } from "./engine/engine";
+export { sampleMatchFilm, type MatchFilm } from "./engine/film";
+export type { LiveMatch, LiveMatchFrame, MatchSnapshot, PlayerAction } from "./engine/live";
+export { createRealtimeMatch, type RealtimeMatch, type RealtimeMatchFrame } from "./engine/realtime";
 export type {
 	MatchEngine,
 	MatchRequest,

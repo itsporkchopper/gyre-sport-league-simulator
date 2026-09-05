@@ -14,6 +14,7 @@ import { classifyFoul, type RulingContext } from "../../rules/rulings";
 import { offsetFromHeading } from "../../geometry/angles";
 import { player, polarOf, radiusOf, otherSide, type MatchState, type PlayerLive } from "./state";
 import { roleFit } from "../../team/roles";
+import { startGateTransition } from "./movement";
 
 export const rulingContext = (state: MatchState): RulingContext => ({
 	cinderRadiusM: state.rs.cinderRadiusM,
@@ -83,9 +84,7 @@ export const removeFromPitch = (state: MatchState, sink: EventSink, p: PlayerLiv
 	const team = state.teams[p.side];
 	if (p.isWarden) handBandsForExclusion(state, sink, p);
 	p.onPitch = false;
-	p.mode = "off";
-	p.target = null;
-	p.vel = { x: 0, y: 0 };
+	startGateTransition(state, p, "leaving");
 	if (p.slot) team.slots[p.slot] = null;
 	p.slot = null;
 	team.onPitch = team.onPitch.filter((id) => id !== p.id);
@@ -95,28 +94,21 @@ export const removeFromPitch = (state: MatchState, sink: EventSink, p: PlayerLiv
 	} else p.excludedUntilT = until;
 	// Cancel any procedure involving this player.
 	if (team.sub && (team.sub.out === p.id || team.sub.in === p.id)) team.sub = null;
-	if (team.band && (team.band.out === p.id || team.band.in === p.id)) team.band = null;
+	if (team.band && team.band.reason !== "exclusion" && (team.band.out === p.id || team.band.in === p.id)) team.band = null;
 };
 
-/** An excluded Warden hands the bands to the best-fit pivot on the pitch at once. */
+/** The excluded Warden meets a replacement outside the Ring before leaving through the gate. */
 export const handBandsForExclusion = (state: MatchState, sink: EventSink, w: PlayerLive): void => {
 	const team = state.teams[w.side];
 	w.isWarden = false;
+	team.bandHolder = null;
 	const candidates = team.onPitch.map((id) => player(state, id)).filter((p) => p.id !== w.id && p.onPitch && p.mode !== "gate");
 	if (candidates.length === 0) {
 		team.bandHolder = null;
 		return;
 	}
 	candidates.sort((a, b) => roleFit(b.attrs, "W") - roleFit(a.attrs, "W") || (a.id < b.id ? -1 : 1));
-	const inPlayer = candidates[0]!;
-	const oldSlot = inPlayer.slot;
-	inPlayer.isWarden = true;
-	inPlayer.slot = "W";
-	team.slots.W = inPlayer.id;
-	if (oldSlot && oldSlot !== "W") team.slots[oldSlot] = null;
-	team.bandHolder = inPlayer.id;
-	team.bandsMade += 1;
-	sink.emit({ kind: "band", side: w.side, outgoing: w.id, incoming: inPlayer.id });
+	team.band = { out: w.id, in: candidates[0]!.id, phase: "stepOut", startedT: state.elapsedSec, phaseT: state.elapsedSec, reason: "exclusion" };
 };
 
 export const exclusionLength = (state: MatchState): number => state.rs.exclusionSeconds;

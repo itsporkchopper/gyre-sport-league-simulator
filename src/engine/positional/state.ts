@@ -34,6 +34,8 @@ export interface PlayerLive {
 	vel: Vec2;
 	target: Vec2 | null;
 	mode: PlayerMode;
+	/** Physical gate travel is independent of eligibility to play the ball. */
+	transition?: "entering" | "leaving";
 	attrs: GyreAttributes;
 	fatigue: number;
 	orbitLoadRevs: number;
@@ -112,12 +114,16 @@ export interface TeamLive {
 }
 
 export type BallState =
-	| { kind: "held"; by: string; heldSinceT: number; steps: number; releaseUsed: boolean; actionEndT: number | null; action: HeldAction | null }
+	| { kind: "held"; by: string; heldSinceT: number; steps: number; releaseUsed: boolean; actionEndT: number | null; action: HeldAction | null; gather?: { from: Vec2; height: number; startedT: number; durationSec: number } }
 	| {
 			kind: "flight";
 			by: string;
 			side: Side;
-			purpose: "pass" | "wallPass" | "shot";
+			purpose: "pass" | "wallPass" | "shot" | "rebound" | "recover";
+			trajectory?: BallTrajectorySegment[];
+			touch?: { by: string; atT: number; resolved: boolean };
+			contactSurface?: "drum" | "coping" | "roof";
+			timeBase?: "elapsed";
 			from: Vec2;
 			to: Vec2;
 			releaseT: number;
@@ -132,12 +138,26 @@ export type BallState =
 
 export type GroundOrigin = "spin" | "spout" | "drop" | "miss" | "block" | "stillMiss" | "loose";
 
+export interface BallTrajectorySegment {
+	from: Vec2;
+	to: Vec2;
+	startT: number;
+	endT: number;
+	startHeight: number;
+	endHeight: number;
+	gravity: number;
+}
+
 export type HeldAction =
 	| { kind: "hold"; untilT: number }
 	| { kind: "carry"; target: Vec2; stepsBudget: number; startPos: Vec2 }
 	| { kind: "releaseRecover"; recoverT: number };
 
 export type FlightResolution =
+	| { kind: "surface"; boundary: "drum" | "coping" | "roof" }
+	| { kind: "stillShot"; side: Side; shooter: string; made: boolean; context: "major" | "shootout"; bearing: number }
+	| { kind: "loose"; origin: GroundOrigin }
+	| { kind: "recover"; player: string }
 	| { kind: "catch"; receiver: string }
 	| { kind: "intercept"; by: string }
 	| { kind: "drop" }
@@ -158,12 +178,20 @@ export type FlightResolution =
 	  };
 
 export interface Stoppage {
-	reason: ClockStopReason;
-	procedure: "stillShot" | "spoutRestart" | "contestedSpout" | "freePass" | "none";
-	/** Pending Still Shot details. */
-	stillShot?: { side: Side; shooter: string; context: "major" | "shootout" };
-	freePass?: { side: Side; taker: string; at: Vec2 };
-	restartHeading?: number;
+	kind: "freePass" | "stillShot" | "interval";
+	stage: "setup" | "ready";
+	startedSec: number;
+	readySec: number | null;
+	minSeconds: number;
+	stoppedClock: boolean;
+	heading: number | null;
+	targets: Record<string, Vec2>;
+	side: Side | null;
+	taker: string | null;
+	context: "major" | "shootout" | null;
+	ballFrom: Vec2 | null;
+	ballFromHeight?: number;
+	ballTo: Vec2 | null;
 }
 
 export interface Advantage {
@@ -178,6 +206,9 @@ export interface Advantage {
 export interface MatchState {
 	rs: ResolvedRuleset;
 	t: number;
+	/** Physical elapsed time, including setup, intervals and stopped-clock throws. */
+	elapsedSec: number;
+	phase: "play" | "restart" | "interval" | "shootout" | "finished";
 	turn: TurnNumber;
 	clock: number;
 	turnLength: number;

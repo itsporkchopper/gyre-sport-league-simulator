@@ -12,7 +12,9 @@ import { Rng } from "../src/rng/Rng";
 import { labels } from "../src/rng/labels";
 import { goldenRequests } from "./fixtures/teams";
 
-export const GOLDEN = "b3b68c91";
+// Engine 0.2: physical contacts/trajectories, continuous movement and timed
+// procedures intentionally replace the abstract 0.1 event outcomes.
+export const GOLDEN = "36382607";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

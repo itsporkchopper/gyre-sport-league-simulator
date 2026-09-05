@@ -31,16 +31,18 @@ import { offsetBin, radiusBin } from "../events";
 import type { MatchTelemetry } from "../telemetry";
 import type { TurnScore } from "../types";
 import { samplePass, passProbabilities } from "./actions/pass";
+import { BALL_RADIUS, HAND_HEIGHT, canContactBall, canEnterWindow, constrainFlight, launchRebound, sampleBall, sampleTrajectory, trajectorySegment, windowPoint } from "./ballMotion";
 import { sampleShot, shotProbabilities, reachM } from "./actions/shot";
 import {
 	ADVANTAGE_SEC,
+	BALL_GROUND_HZ,
+	BALL_GATHER_SECONDS,
 	BLOCK_OTHER_RANGE,
 	CLUTCH_MARGIN,
 	CLUTCH_SECONDS,
 	CLUTCH_SWING,
 	DRUM_REBOUND,
 	DT_MAX,
-	DT_MIN,
 	GROUND_DECEL,
 	GROUND_FOUL_P,
 	MARK_FOUL_RANGE,
@@ -62,10 +64,11 @@ import {
 } from "./constants";
 import { contestFoulP, groundContest, stripHazard } from "./contest";
 import { exclusionLength, recordFoul, removeFromPitch, rulingContext } from "./fouls";
-import { assignTargets, integrateMovement, placeAt } from "./movement";
+import { assignTargets, integrateMovement, placeAt, startGateTransition } from "./movement";
 import { observePossessionEnd, observeTick, observeTurnEnd } from "./observe";
-import { freePass, nearestOf, reenter, spin, stillShot, stillShooter } from "./restarts";
-import { rosterTick } from "./roster";
+import { advanceProcedure, finishStillShot, freePass, nearestOf, reenter, spin, startInterval, stillShot, stillShooter } from "./restarts";
+import { PROCEDURE_DT, TURN_INTERVAL_SEC } from "./procedureConstants";
+import { rosterTick, shootoutNominees } from "./roster";
 import { decide, type Decision } from "./select";
 import {
 	carrier,
@@ -86,6 +89,7 @@ import {
 } from "./state";
 
 export interface LoopDeps {
+	onFrame?: (state: MatchState) => void;
 	sink: EventSink;
 	rng: Rng;
 	telemetry?: MatchTelemetry;
@@ -101,6 +105,7 @@ export interface LoopResult {
 const dirName = (d: 1 | -1): RotationDirection => (d === 1 ? "cw" : "ccw");
 
 const syncSink = (state: MatchState, sink: EventSink): void => {
+	sink.elapsedSec = state.elapsedSec;
 	sink.t = state.t;
 	sink.turn = state.turn;
 	sink.clock = state.clock;
@@ -134,6 +139,9 @@ export class MatchLoop {
 	private readonly tel: MatchTelemetry | undefined;
 	private readonly matchId: string;
 	private suddenScored = false;
+	private readonly onFrame: ((state: MatchState) => void) | undefined;
+	private readonly steps: Generator<number, LoopResult, void>;
+	private pending: IteratorResult<number, LoopResult> | undefined;
 
 	constructor(state: MatchState, deps: LoopDeps, matchId: string) {
 		this.state = state;
@@ -141,30 +149,85 @@ export class MatchLoop {
 		this.rng = deps.rng;
 		this.tel = deps.telemetry;
 		this.matchId = matchId;
+		this.onFrame = deps.onFrame;
+		this.steps = this.runSteps();
 	}
 
 	run(): LoopResult {
+		this.pending ??= this.steps.next();
+		while (!this.pending.done) this.pending = this.steps.next();
+		return this.pending.value;
+	}
+
+	/** Consume whole engine ticks only; caller pacing must never change physics dt. */
+	advanceTo(timeSec: number): LoopResult | null {
+		this.pending ??= this.steps.next();
+		while (!this.pending.done && this.state.elapsedSec + this.pending.value <= timeSec + 1e-9) {
+			this.pending = this.steps.next();
+		}
+		return this.pending.done ? this.pending.value : null;
+	}
+
+	private *runSteps(): Generator<number, LoopResult, void> {
 		const s = this.state;
 		const byTurn: TurnScore[] = [];
 		for (let turn = 1; turn <= s.rs.turns; turn++) {
-			byTurn.push(this.runTurn(turn as TurnNumber, s.rs.turnSeconds, turn === 2 ? -1 : 1, false));
+			if (turn > 1) yield* this.interval(turn);
+			byTurn.push(yield* this.runTurn(turn as TurnNumber, s.rs.turnSeconds, turn === 2 ? -1 : 1, false));
 		}
 		let method: LoopResult["method"] = "regulation";
 		if (s.score[0] === s.score[1]) {
 			method = "suddenTurn";
-			byTurn.push(this.runTurn(4, s.rs.suddenTurnMaxSeconds, 1, true));
+			yield* this.interval(4);
+			byTurn.push(yield* this.runTurn(4, s.rs.suddenTurnMaxSeconds, 1, true));
 			if (s.score[0] === s.score[1]) {
 				method = "shootout";
-				byTurn.push(this.shootout());
+				byTurn.push(yield* this.shootout());
 			}
 		}
 		const winner: Side = s.score[0] > s.score[1] ? "home" : "away";
 		syncSink(s, this.sink);
 		this.sink.emit({ kind: "matchEnd", winner, method });
+		s.phase = "finished";
+		if (this.tel) this.tel.stoppedSec = s.stoppedSec;
+		this.onFrame?.(s);
 		return { byTurn, winner, method, durationSec: s.t };
 	}
 
-	private runTurn(turn: TurnNumber, length: number, dir: 1 | -1, sudden: boolean): TurnScore {
+	private *interval(nextTurn: number): Generator<number, void, void> {
+		const s = this.state;
+		const startedSec = s.elapsedSec;
+		const checkProgress = (): void => {
+			if (s.elapsedSec - startedSec <= 2 * TURN_INTERVAL_SEC) return;
+			const actors = [...s.players.values()].filter(p => p.transition || p.target).map(p => ({ id: p.id, pos: p.pos, target: p.target, transition: p.transition }));
+			throw new Error(`interval stalled in ${this.matchId} after Turn ${s.turn}: ${JSON.stringify({ actors, homeSub: s.teams.home.sub, awaySub: s.teams.away.sub, homeBand: s.teams.home.band, awayBand: s.teams.away.band })}`);
+		};
+		s.phase = "interval";
+		s.keepStopped = true;
+		for (const p of s.players.values()) if (p.onPitch) { p.target = null; p.mode = p.transition ? "gate" : "procedure"; }
+		// A substitution is complete only after its replacement has actually entered.
+		while (s.teams.home.sub || s.teams.away.sub || s.teams.home.band || s.teams.away.band || [...s.players.values()].some(p => p.transition)) {
+			rosterTick(s, this.sink, this.rng, { onCrowding() {} }, false);
+			yield PROCEDURE_DT;
+			integrateMovement(s, PROCEDURE_DT, { runningClock: false });
+			s.elapsedSec += PROCEDURE_DT;
+			s.stoppedSec += PROCEDURE_DT;
+			syncSink(s, this.sink);
+			checkProgress();
+			this.onFrame?.(s);
+		}
+		startInterval(s, nextTurn);
+		s.stoppage!.startedSec = startedSec;
+		this.onFrame?.(this.state);
+		while (this.state.stoppage) {
+			yield PROCEDURE_DT;
+			advanceProcedure(this.state, this.sink, this.rng, PROCEDURE_DT);
+			checkProgress();
+			this.onFrame?.(this.state);
+		}
+	}
+
+	private *runTurn(turn: TurnNumber, length: number, dir: 1 | -1, sudden: boolean): Generator<number, TurnScore, void> {
 		const s = this.state;
 		s.turn = turn;
 		s.dir = dir;
@@ -184,8 +247,6 @@ export class MatchLoop {
 		s.teams.away.gateBearing = turn === 1 ? 180 : 0;
 		for (const side of ["home", "away"] as const) {
 			const team = s.teams[side];
-			team.sub = null;
-			team.band = null;
 			team.nextSubCheckT = s.t + 30;
 			team.defenceCall = buildPlayCall(chooseDefencePlay(team.profile, situationFor(s, side), this.rng.fork(labels.play(team.teamId, team.possessionIndex)), team.intel), team.profile, team.onPitch.length);
 		}
@@ -193,12 +254,21 @@ export class MatchLoop {
 		this.sink.emit({ kind: "turnStart", direction: dirName(dir), durationSec: length });
 		spin(s, this.sink);
 		this.assignChasers();
+		this.onFrame?.(s);
 		while (s.clock > 1e-9 && !(sudden && this.suddenScored)) {
+			yield this.nextDt();
 			this.tick();
 			if (++s.ticksThisTurn > MAX_TICKS_PER_TURN) throw new Error(`livelock: Turn ${turn} exceeded ${MAX_TICKS_PER_TURN} ticks at t=${s.t.toFixed(2)} ball=${s.ball.kind}`);
 		}
 		s.clock = Math.max(0, s.clock);
+		if (s.clock <= 1e-9) {
+			const endT = s.turnStartT + length;
+			s.elapsedSec += endT - s.t;
+			s.t = endT;
+			s.clock = 0;
+		}
 		this.endTurn(sudden);
+		this.onFrame?.(s);
 		return { turn, direction: dirName(dir), home: s.score[0] - startScore[0], away: s.score[1] - startScore[1], seconds: s.t - s.turnStartT };
 	}
 
@@ -225,37 +295,57 @@ export class MatchLoop {
 		}
 		// Excluded players do not serve through the interval; the clock is stopped (law 1.1 implies running time only).
 		s.ball = { kind: "dead", reason: "apparatus" };
+		s.stoppage = null;
 		s.advantage = null;
 	}
 
-	private shootout(): TurnScore {
+	private *shootout(): Generator<number, TurnScore, void> {
 		const s = this.state;
 		s.turn = 5;
 		s.clock = 0;
 		s.sudden = false;
+		s.phase = "shootout";
 		const rng = this.rng.fork(labels.shootout(this.matchId));
 		const start: [number, number] = [s.score[0], s.score[1]];
 		syncSink(s, this.sink);
 		this.sink.emit({ kind: "turnStart", direction: "cw", durationSec: 0 });
 		const order: Side[] = ["home", "away"];
-		const shooters: Record<Side, string[]> = { home: [...s.teams.home.stillShotOrder], away: [...s.teams.away.stillShotOrder] };
+		const shooters: Record<Side, PlayerLive[]> = { home: shootoutNominees(s, "home"), away: shootoutNominees(s, "away") };
+		for (const side of order) {
+			if (shooters[side].length === 0) throw new Error(`shootout has no eligible nominees for ${side}`);
+			for (const nominee of shooters[side]) if (!nominee.onPitch) yield* this.enterShootoutNominee(nominee, shooters[side]);
+		}
 		let round = 0;
 		for (;;) {
 			for (const side of order) {
 				const list = shooters[side];
-				const id = list[round % Math.max(1, list.length)];
-				const shooter = id ? player(s, id) : stillShooter(s, side);
+				const shooter = list[round % list.length];
 				if (!shooter) continue;
 				stillShot(s, this.sink, rng, side, "shootout", shooter);
+				this.onFrame?.(s);
+				while (s.stoppage) {
+					yield PROCEDURE_DT;
+					advanceProcedure(s, this.sink, rng, PROCEDURE_DT);
+					this.onFrame?.(s);
+				}
+				while (s.ball.kind === "flight") {
+					const dt = Math.min(PROCEDURE_DT, s.ball.arriveT - s.elapsedSec);
+					yield dt;
+					s.elapsedSec += dt;
+					s.stoppedSec += dt;
+					syncSink(s, this.sink);
+					if (s.elapsedSec >= s.ball.arriveT - 1e-9) {
+						if (s.ball.resolution.kind === "stillShot") finishStillShot(s, this.sink, rng);
+						else this.resolveArrival();
+					}
+					this.onFrame?.(s);
+				}
 				syncSink(s, this.sink);
 			}
 			round += 1;
 			const diff = s.score[0] - s.score[1];
 			if (round >= 3 && diff !== 0) break;
-			if (round >= 3 && diff === 0 && round >= 3) {
-				// Sudden death from the fourth round onward: continue until one side leads after a pair.
-			}
-			if (round > 40) break;
+			if (round > 10_000) throw new Error("shootout did not resolve after 10,000 sudden-death rounds");
 		}
 		s.ball = { kind: "dead", reason: "apparatus" };
 		syncSink(s, this.sink);
@@ -263,17 +353,51 @@ export class MatchLoop {
 		return { turn: 5, direction: "cw", home: s.score[0] - start[0], away: s.score[1] - start[1], seconds: 0 };
 	}
 
+	private *enterShootoutNominee(nominee: PlayerLive, nominees: PlayerLive[]): Generator<number, void, void> {
+		const s = this.state;
+		const team = s.teams[nominee.side];
+		const outgoing = onPitchPlayers(s, nominee.side).find(p => !p.isWarden && !nominees.includes(p));
+		if (!outgoing || !outgoing.slot) throw new Error(`no substitution slot for shootout nominee ${nominee.id}`);
+		const slot = outgoing.slot;
+		for (const p of s.players.values()) if (p.onPitch) { p.mode = "procedure"; p.target = null; }
+		team.sub = null;
+		team.band = null;
+		startGateTransition(s, outgoing, "leaving");
+		const move = (): void => {
+			integrateMovement(s, PROCEDURE_DT, { runningClock: false });
+			s.elapsedSec += PROCEDURE_DT;
+			s.stoppedSec += PROCEDURE_DT;
+			syncSink(s, this.sink);
+			this.onFrame?.(s);
+		};
+		while (outgoing.transition) { yield PROCEDURE_DT; move(); }
+		outgoing.slot = null;
+		if (!team.bench.includes(outgoing.id)) team.bench.push(outgoing.id);
+		nominee.slot = slot;
+		team.slots[slot] = nominee.id;
+		startGateTransition(s, nominee, "entering");
+		this.onFrame?.(s);
+		while (nominee.transition) { yield PROCEDURE_DT; move(); }
+		this.sink.emit({ kind: "sub", side: nominee.side, out: outgoing.id, in: nominee.id });
+		team.subsMade += 1;
+		team.lastEntryT[nominee.id] = s.t;
+	}
+
 	// --- the tick -------------------------------------------------------------
 
 	private nextDt(): number {
 		const s = this.state;
+		if (s.stoppage) return s.stoppage.stoppedClock ? PROCEDURE_DT : Math.min(PROCEDURE_DT, s.clock);
 		let dt = DT_MAX;
 		const consider = (until: number): void => {
 			const d = until - s.t;
 			if (d > 1e-9 && d < dt) dt = d;
 		};
 		const b = s.ball;
-		if (b.kind === "flight") consider(b.arriveT);
+		if (b.kind === "flight") {
+			consider(b.arriveT);
+			if (b.touch && !b.touch.resolved) consider(b.touch.atT);
+		}
 		else if (b.kind === "transit") consider(b.exitT);
 		else if (b.kind === "held") {
 			consider(b.heldSinceT + s.rs.possessionSeconds);
@@ -283,7 +407,6 @@ export class MatchLoop {
 		}
 		for (const p of s.players.values()) if (p.excludedUntilT !== null) consider(p.excludedUntilT);
 		if (s.advantage) consider(s.advantage.sinceT + ADVANTAGE_SEC);
-		if (dt < DT_MIN) dt = DT_MIN;
 		if (dt > s.clock) dt = s.clock;
 		return dt;
 	}
@@ -291,6 +414,14 @@ export class MatchLoop {
 	private tick(): void {
 		const s = this.state;
 		const dt = this.nextDt();
+		if (s.stoppage) {
+			const stopped = s.stoppage.stoppedClock;
+			advanceProcedure(s, this.sink, this.rng, dt);
+			if (!stopped) observeTick(this.tel, s, dt);
+			s.ticks += 1;
+			this.onFrame?.(s);
+			return;
+		}
 		// 1. Integrate.
 		if (!s.keepStopped) s.heading = wrapDeg(s.heading + s.omega * dt);
 		assignTargets(s);
@@ -298,6 +429,7 @@ export class MatchLoop {
 		this.integrateCarrier(dt);
 		this.integrateBall(dt);
 		s.t += dt;
+		s.elapsedSec += dt;
 		s.clock -= dt;
 		s.matchSeconds += dt;
 		s.ticks += 1;
@@ -310,11 +442,19 @@ export class MatchLoop {
 		this.resolveExclusions();
 		this.resolveAdvantage();
 		this.resolveBall(dt);
+		if (s.stoppage) { observeTick(this.tel, s, dt); this.onFrame?.(s); return; }
 		this.assignChasers();
 		this.hazards(dt);
 		rosterTick(s, this.sink, this.rng, { onCrowding: (side, offender) => this.crowdingFoul(offender, side) });
 		// 3. Observe.
 		observeTick(this.tel, s, dt);
+		this.onFrame?.(s);
+	}
+
+	private resolveStillShotArrival(): void {
+		const made = finishStillShot(this.state, this.sink, this.rng);
+		if (this.tel) { this.tel.stillShots.attempts += 1; if (made) this.tel.stillShots.made += 1; }
+		if (made && this.state.sudden) this.suddenScored = true;
 	}
 
 	private integrateCarrier(dt: number): void {
@@ -348,29 +488,34 @@ export class MatchLoop {
 		const s = this.state;
 		if (s.ball.kind !== "ground") return;
 		const b = s.ball;
-		const speed = Math.hypot(b.vel.x, b.vel.y);
-		if (speed > 1e-6) {
-			const ns = Math.max(0, speed - b.decel * dt);
+		const steps = Math.max(1, Math.ceil(dt * BALL_GROUND_HZ));
+		for (let step = 0; step < steps; step++) {
+			const speed = Math.hypot(b.vel.x, b.vel.y);
+			if (speed <= 1e-6) break;
+			const h = Math.min(dt / steps, speed / Math.max(1e-9, b.decel));
+			const ns = Math.max(0, speed - b.decel * h);
+			const travel = (speed + ns) * h / 2;
+			b.pos = { x: b.pos.x + b.vel.x / speed * travel, y: b.pos.y + b.vel.y / speed * travel };
 			b.vel = { x: (b.vel.x / speed) * ns, y: (b.vel.y / speed) * ns };
-			b.pos = { x: b.pos.x + b.vel.x * dt, y: b.pos.y + b.vel.y * dt };
 			const r = radiusOf(b.pos);
-			if (r >= s.rs.pitchRadiusM - 0.1) {
+			const radialVelocity = b.pos.x * b.vel.x + b.pos.y * b.vel.y;
+			if (r >= s.rs.pitchRadiusM - BALL_RADIUS && radialVelocity > 0) {
 				// Live rebound off the coping (3.7).
 				const bearing = polarOf(b.pos).bearing;
 				b.vel = reboundVelocity(b.vel, bearing);
-				b.pos = vecOf({ r: s.rs.pitchRadiusM - 0.15, bearing });
-			} else if (r <= 0.9) {
+				b.pos = vecOf({ r: s.rs.pitchRadiusM - BALL_RADIUS, bearing });
+			} else if (r <= 0.8 + BALL_RADIUS && radialVelocity < 0) {
 				// Dead rebound off the drum exterior (4.1).
 				const bearing = polarOf(b.pos).bearing;
 				const v = reboundVelocity(b.vel, wrapDeg(bearing + 180));
 				b.vel = { x: v.x * DRUM_REBOUND, y: v.y * DRUM_REBOUND };
-				b.pos = vecOf({ r: 0.95, bearing });
+				b.pos = vecOf({ r: 0.8 + BALL_RADIUS, bearing });
 			}
 		}
 		// A ball at rest inside the Collar is unreachable (6.1): the Keepwright rolls it clear after a beat.
 		if (radiusOf(b.pos) < s.rs.collarRadiusM + 0.15 && Math.hypot(b.vel.x, b.vel.y) < 0.3 && s.t - b.sinceT > 2) {
 			const bearing = polarOf(b.pos).bearing;
-			b.pos = vecOf({ r: s.rs.collarRadiusM + 0.5, bearing });
+			b.vel = vecOf({ r: 1.5, bearing });
 			b.sinceT = s.t;
 		}
 	}
@@ -408,6 +553,22 @@ export class MatchLoop {
 		const b = s.ball;
 		switch (b.kind) {
 			case "flight":
+				if (b.touch && !b.touch.resolved && s.t >= b.touch.atT - 1e-9) {
+					b.touch.resolved = true;
+					const at = sampleBall(s);
+					if (!canContactBall(player(s, b.touch.by), at.pos!, at.height)) {
+						if (b.resolution.kind === "shot") {
+							b.resolution.outcome = "miss_wide";
+							b.resolution.blocker = null;
+							b.resolution.deflected = false;
+							b.resolution.tipped = false;
+						}
+						b.to = at.pos!;
+						b.arriveT = s.t;
+						this.resolveArrival();
+						return;
+					}
+				}
 				if (s.t >= b.arriveT - 1e-9) this.resolveArrival();
 				return;
 			case "transit":
@@ -499,8 +660,12 @@ export class MatchLoop {
 				return;
 			case "releaseRecover":
 				this.sink.emit({ kind: "release", side: c.side, player: c.id });
-				b.action = { kind: "releaseRecover", recoverT: s.t + 0.6 };
-				b.actionEndT = s.t + 0.6;
+				s.ball = {
+					kind: "flight", purpose: "recover", by: c.id, side: c.side,
+					from: { ...c.pos }, to: { ...c.pos }, releaseT: s.t, arriveT: s.t + 0.85,
+					intended: c.id, copingBearing: null, resolution: { kind: "recover", player: c.id },
+					trajectory: [trajectorySegment(c.pos, c.pos, s.t, s.t + 0.43, HAND_HEIGHT, BALL_RADIUS), trajectorySegment(c.pos, c.pos, s.t + 0.43, s.t + 0.85, BALL_RADIUS, 0.75)],
+				};
 				return;
 			case "pass":
 				this.releasePass(c, d.to, d.wall);
@@ -515,12 +680,21 @@ export class MatchLoop {
 
 	private releasePass(c: PlayerLive, to: PlayerLive, wall: { point: Vec2; bearing: number; legs: [number, number] } | null): void {
 		const s = this.state;
+		if (wall) wall = { ...wall, point: vecOf({ r: s.rs.pitchRadiusM - BALL_RADIUS, bearing: wall.bearing }) };
 		const fx = fatigueEffects(c.fatigue);
 		const opp = onPitchPlayers(s, otherSide(c.side));
 		const legs = wall ? wall.legs : null;
 		const flightGuess = legs ? legs[0] / PASS_SPEED + legs[1] / (PASS_SPEED * 0.58) : dist(c.pos, to.pos) / PASS_SPEED;
-		const target = { x: to.pos.x + to.vel.x * flightGuess, y: to.pos.y + to.vel.y * flightGuess };
+		let target = { x: to.pos.x + to.vel.x * flightGuess, y: to.pos.y + to.vel.y * flightGuess };
+		const targetRadius = radiusOf(target);
+		if (targetRadius > s.rs.pitchRadiusM - 0.6) target = vecOf({ r: s.rs.pitchRadiusM - 0.6, bearing: polarOf(target).bearing });
 		const probs = passProbabilities(c, to, c.pos, target, opp, { wall: !!wall, ...(legs ? { legs } : {}), outputMult: fx.outputMult, mistakeGain: fx.mistakeGain });
+		if (wall) {
+			// Lane contests follow the two real legs, not the shortcut through the pitch.
+			const first = passProbabilities(c, to, c.pos, wall.point, opp, { wall: false, outputMult: fx.outputMult, mistakeGain: fx.mistakeGain });
+			const second = passProbabilities(c, to, wall.point, target, opp, { wall: false, outputMult: fx.outputMult, mistakeGain: fx.mistakeGain });
+			probs.interceptors = [...first.interceptors, ...second.interceptors];
+		}
 		const sample = samplePass(this.rng, probs, legs ? legs[0] + legs[1] : dist(c.pos, target));
 		const resolution =
 			sample.kind === "catch"
@@ -532,6 +706,44 @@ export class MatchLoop {
 						: ({ kind: "copingOut" } as const);
 		s.teams[c.side].freePassPending = false;
 		s.possession.passes += 1;
+		const floorFraction = wall ? Math.min(0.4, 1.5 / Math.max(0.1, dist(c.pos, wall.point))) : 0;
+		const floorPoint = wall ? { x: c.pos.x + (wall.point.x - c.pos.x) * floorFraction, y: c.pos.y + (wall.point.y - c.pos.y) * floorFraction } : c.pos;
+		const floorT = s.t + 0.3;
+		const bounceT = wall ? floorT + dist(floorPoint, wall.point) / PASS_SPEED : s.t;
+		let arriveT = wall ? bounceT + dist(wall.point, target) / (PASS_SPEED * 0.58) : s.t + Math.max(0.15, dist(c.pos, target) / PASS_SPEED);
+		let trajectory = wall
+			? [trajectorySegment(c.pos, floorPoint, s.t, floorT, HAND_HEIGHT, BALL_RADIUS), trajectorySegment(floorPoint, wall.point, floorT, bounceT, BALL_RADIUS, BALL_RADIUS, 0), trajectorySegment(wall.point, target, bounceT, arriveT, BALL_RADIUS, BALL_RADIUS, 0)]
+			: [trajectorySegment(c.pos, target, s.t, arriveT, HAND_HEIGHT, HAND_HEIGHT)];
+		if (sample.kind === "copingOut") {
+			const aim = wall?.point ?? target;
+			const dx = aim.x - c.pos.x;
+			const dy = aim.y - c.pos.y;
+			const distance = Math.hypot(dx, dy);
+			const ux = distance > 1e-9 ? dx / distance : 0;
+			const uy = distance > 1e-9 ? dy / distance : 1;
+			const along = c.pos.x * ux + c.pos.y * uy;
+			const radius = s.rs.pitchRadiusM + BALL_RADIUS;
+			const travel = -along + Math.sqrt(Math.max(0, along * along + radius * radius - c.pos.x * c.pos.x - c.pos.y * c.pos.y));
+			target = { x: c.pos.x + ux * travel, y: c.pos.y + uy * travel };
+			arriveT = s.t + Math.max(0.15, travel / PASS_SPEED);
+			trajectory = [trajectorySegment(c.pos, target, s.t, arriveT, HAND_HEIGHT, 1.2)];
+		}
+		if (sample.kind === "intercept") {
+			const defender = player(s, sample.by);
+			for (let i = 0; i < trajectory.length; i++) {
+				const segment = trajectory[i]!;
+				const dx = segment.to.x - segment.from.x;
+				const dy = segment.to.y - segment.from.y;
+				const fraction = Math.max(0.05, Math.min(0.95, ((defender.pos.x - segment.from.x) * dx + (defender.pos.y - segment.from.y) * dy) / Math.max(1e-9, dx * dx + dy * dy)));
+				const contactT = segment.startT + fraction * (segment.endT - segment.startT);
+				const contact = sampleTrajectory([segment], contactT);
+				if (dist(contact.pos, defender.pos) > 1.1 || contact.height > 2.7) continue;
+				target = contact.pos;
+				arriveT = contactT;
+				trajectory = [...trajectory.slice(0, i), trajectorySegment(segment.from, target, segment.startT, arriveT, segment.startHeight, contact.height, segment.gravity)];
+				break;
+			}
+		}
 		s.ball = {
 			kind: "flight",
 			by: c.id,
@@ -540,11 +752,13 @@ export class MatchLoop {
 			from: { ...c.pos },
 			to: target,
 			releaseT: s.t,
-			arriveT: s.t + Math.max(0.15, probs.flightSec),
+			arriveT,
+			trajectory,
 			intended: to.id,
 			copingBearing: wall ? wall.bearing : null,
 			resolution,
 		};
+		constrainFlight(s);
 		c.mode = "formation";
 		c.target = null;
 		if (this.tel) this.tel.passDistancesM.push(legs ? legs[0] + legs[1] : dist(c.pos, target));
@@ -602,7 +816,7 @@ export class MatchLoop {
 			defenderTipped: sample.tipped,
 			stillShot: false,
 		});
-		const flight = cp.r / ballSpeedForDistance(cp.r);
+		const flight = Math.max(0.15, (cp.r - 0.8) / ballSpeedForDistance(cp.r));
 		const assist = s.lastPasser && s.lastPasser.id !== c.id && s.t - s.lastPasser.t <= 2.5 ? s.lastPasser.id : null;
 		const wall = s.lastPasser !== null && s.lastPasser.wall;
 		let landing: Vec2;
@@ -611,6 +825,31 @@ export class MatchLoop {
 			const o = player(s, other.id);
 			landing = vecOf({ r: Math.max(s.rs.ringRadiusM + 0.3, radiusOf(o.pos) + 0.6), bearing: wrapDeg(polarOf(o.pos).bearing + this.rng.gauss(0, 15)) });
 		} else landing = vecOf({ r: MISS_REBOUND_MIN + this.rng.next() * (MISS_REBOUND_MAX - MISS_REBOUND_MIN), bearing: wrapDeg(cp.bearing + this.rng.gauss(0, 25)) });
+		const blocker = sample.outcome === "blocked_warden" ? w : sample.outcome === "blocked_other" && other ? player(s, other.id) : null;
+		let endpoint = sample.outcome === "score" ? windowPoint(s.heading + s.omega * flight, BALL_RADIUS) : vecOf({ r: 0.9, bearing: cp.bearing });
+		let endHeight = sample.outcome === "miss_short" ? 0.7 : sample.outcome === "rim" ? 1.2 : 1.5;
+		let flightSec = flight;
+		if (blocker) {
+			endpoint = { ...blocker.pos };
+			flightSec = Math.max(0.06, dist(c.pos, endpoint) / ballSpeedForDistance(cp.r));
+			endHeight = Math.min(2.2, 1.9 + 0.3 * blocker.attrs.reach / 100);
+		}
+		if (sample.overCoping) {
+			endpoint = vecOf({ r: s.rs.pitchRadiusM + BALL_RADIUS, bearing: cp.bearing + 100 });
+			flightSec = dist(c.pos, endpoint) / ballSpeedForDistance(cp.r);
+			endHeight = 1.2;
+		}
+		let trajectory = [trajectorySegment(c.pos, endpoint, s.t, s.t + flightSec, HAND_HEIGHT, endHeight)];
+		let touch: { by: string; atT: number; resolved: boolean } | undefined;
+		if (sample.outcome === "score" && (sample.deflected || sample.tipped) && w) {
+			const contactSec = Math.max(0.06, dist(c.pos, w.pos) / ballSpeedForDistance(cp.r));
+			const remainingSec = Math.max(0.1, dist(w.pos, endpoint) / ballSpeedForDistance(cp.r));
+			flightSec = contactSec + remainingSec;
+			endpoint = windowPoint(s.heading + s.omega * flightSec, BALL_RADIUS);
+			const contactHeight = 1.5;
+			trajectory = [trajectorySegment(c.pos, w.pos, s.t, s.t + contactSec, HAND_HEIGHT, contactHeight), trajectorySegment(w.pos, endpoint, s.t + contactSec, s.t + flightSec, contactHeight, 1.5)];
+			touch = { by: w.id, atT: s.t + contactSec, resolved: false };
+		}
 		s.possession.shots += 1;
 		if (this.tel) this.tel.shotDistancesM.push(cp.r);
 		s.ball = {
@@ -619,9 +858,11 @@ export class MatchLoop {
 			side: c.side,
 			purpose: "shot",
 			from: { ...c.pos },
-			to: { x: 0, y: 0 },
+			to: endpoint,
 			releaseT: s.t,
-			arriveT: s.t + Math.max(0.15, flight),
+			arriveT: s.t + flightSec,
+			trajectory,
+			...(touch ? { touch } : {}),
 			intended: null,
 			copingBearing: null,
 			resolution: {
@@ -639,6 +880,7 @@ export class MatchLoop {
 				landing,
 			},
 		};
+		constrainFlight(s);
 		c.mode = "formation";
 		c.target = null;
 		if (plugging && w) {
@@ -653,7 +895,53 @@ export class MatchLoop {
 		const f = s.ball;
 		const shooter = player(s, f.by);
 		const res = f.resolution;
+		if (res.kind === "stillShot") { this.resolveStillShotArrival(); return; }
+		const contact = sampleBall(s);
+		if (res.kind === "surface") {
+			if (f.purpose === "pass" || f.purpose === "wallPass") {
+				if (f.purpose === "wallPass") this.sink.emit({ kind: "wallPass", side: f.side, from: f.by, to: f.intended ?? f.by, distanceM: dist(f.from, f.to), complete: false, copingBearing: f.copingBearing ?? 0 });
+				else this.sink.emit({ kind: "pass", side: f.side, from: f.by, to: f.intended ?? f.by, distanceM: dist(f.from, f.to), complete: false });
+			}
+			if (res.boundary === "roof") {
+				launchRebound(s, contact.pos!, contact.height, { ...contact.velocity, z: Math.abs(contact.velocity.z) * 0.58 }, "loose", f.by, f.side, false);
+				return;
+			}
+			const r = radiusOf(contact.pos!);
+			const nx = contact.pos!.x / r;
+			const ny = contact.pos!.y / r;
+			const dot = contact.velocity.x * nx + contact.velocity.y * ny;
+			launchRebound(s, contact.pos!, contact.height, { x: contact.velocity.x - 2 * dot * nx, y: contact.velocity.y - 2 * dot * ny, z: contact.velocity.z }, "loose", f.by, f.side);
+			return;
+		}
+		if (res.kind === "copingOut" && f.purpose === "rebound") {
+			this.overCoping(shooter);
+			return;
+		}
+		if (res.kind === "loose") {
+			s.ball = { kind: "ground", pos: contact.pos!, vel: { x: contact.velocity.x, y: contact.velocity.y }, lastTouch: f.by, lastTouchSide: f.side, sinceT: s.t, fromSpout: null, decel: GROUND_DECEL, origin: res.origin };
+			return;
+		}
+		if (res.kind === "recover") {
+			const owner = player(s, res.player);
+			const contestants = onPitchPlayers(s, otherSide(owner.side)).filter((p) => canContactBall(p, contact.pos!, contact.height));
+			const thief = contestants[0];
+			if (thief && this.rng.chance(RELEASE_STEAL_P)) {
+				this.sink.emit({ kind: "turnover", side: owner.side, player: owner.id, cause: "strip", by: thief.id });
+				this.takePossession(thief, "strip");
+			} else if (canContactBall(owner, contact.pos!, contact.height)) {
+				this.sink.emit({ kind: "recover", side: owner.side, player: owner.id });
+				this.hold(owner);
+				const held = s.ball as import("./state").BallState;
+				if (held.kind === "held") held.releaseUsed = true;
+			} else launchRebound(s, contact.pos!, contact.height, contact.velocity, "loose", owner.id, owner.side);
+			return;
+		}
 		if (res.kind === "shot") {
+			if (res.outcome === "score" && !canEnterWindow(s, f)) {
+				res.outcome = "rim";
+				res.deflected = false;
+				res.tipped = false;
+			}
 			const inCone = Math.abs(res.offsetDeg) <= s.rs.practicalHalfAngleDeg;
 			const attempt = {
 				side: shooter.side,
@@ -692,11 +980,16 @@ export class MatchLoop {
 				if (team.intel) recordShotResult(team.intel, shooter.id, true);
 				if (oppTeam.intel) recordShotResult(oppTeam.intel, shooter.id, true);
 				observePossessionEnd(this.tel, s, "score");
+				s.advantage = null;
 				this.closePossession();
 				const transit = Math.max(1.2, Math.min(1.8, this.rng.gauss(s.rs.transitSeconds, TRANSIT_SD)));
 				s.ball = { kind: "transit", enteredT: s.t, exitT: s.t + transit, entryHeading: s.heading, scoredBy: shooter.side };
 				if (s.sudden) this.suddenScored = true;
 				return;
+			}
+			if (res.blocker && !canContactBall(player(s, res.blocker), contact.pos!, contact.height)) {
+				res.blocker = null;
+				res.outcome = "miss_wide";
 			}
 			this.sink.emit({ kind: "shot", ...attempt, outcome: res.outcome, ...(res.blocker ? { blocker: res.blocker } : {}) });
 			const team = s.teams[shooter.side];
@@ -710,7 +1003,10 @@ export class MatchLoop {
 				this.overCoping(shooter);
 				return;
 			}
-			s.ball = { kind: "ground", pos: res.landing, vel: { x: 0, y: 0 }, lastTouch: shooter.id, lastTouchSide: shooter.side, sinceT: s.t, fromSpout: null, decel: GROUND_DECEL, origin: res.blocker ? "block" : "miss" };
+			const incoming = { ...contact.velocity };
+			if (res.blocker) { incoming.x *= -1; incoming.y *= -1; }
+			if (f.contactSurface === "roof") incoming.z = Math.abs(incoming.z) * 0.58;
+			launchRebound(s, contact.pos!, contact.height, incoming, res.blocker ? "block" : "miss", res.blocker ?? shooter.id, res.blocker ? otherSide(shooter.side) : shooter.side, f.contactSurface !== "roof" && (!!res.blocker || radiusOf(contact.pos!) < 1.2));
 			return;
 		}
 		// Passes.
@@ -724,9 +1020,9 @@ export class MatchLoop {
 		};
 		if (res.kind === "catch") {
 			const r = player(s, res.receiver);
-			if (!r.onPitch) {
+			if (!canContactBall(r, contact.pos!, contact.height)) {
 				emitPass(false);
-				s.ball = { kind: "ground", pos: f.to, vel: { x: 0, y: 0 }, lastTouch: passer.id, lastTouchSide: passer.side, sinceT: s.t, fromSpout: null, decel: GROUND_DECEL, origin: "drop" };
+				launchRebound(s, contact.pos!, contact.height, contact.velocity, "drop", passer.id, passer.side, false);
 				return;
 			}
 			emitPass(true);
@@ -740,6 +1036,10 @@ export class MatchLoop {
 		if (res.kind === "intercept") {
 			emitPass(false);
 			const d = player(s, res.by);
+			if (!canContactBall(d, contact.pos!, contact.height)) {
+				launchRebound(s, contact.pos!, contact.height, contact.velocity, "drop", passer.id, passer.side, false);
+				return;
+			}
 			this.sink.emit({ kind: "turnover", side: passer.side, player: passer.id, cause: "intercept", by: d.id });
 			observePossessionEnd(this.tel, s, "turnover");
 			this.takePossession(d, "intercept");
@@ -751,9 +1051,8 @@ export class MatchLoop {
 			return;
 		}
 		emitPass(false);
-		if (f.intended) this.sink.emit({ kind: "drop", side: passer.side, player: f.intended });
-		const landing = vecOf({ r: Math.max(s.rs.ringRadiusM + 0.4, Math.min(s.rs.pitchRadiusM - 0.5, polarOf(f.to).r + this.rng.gauss(0, 1.0))), bearing: wrapDeg(polarOf(f.to).bearing + this.rng.gauss(0, 6)) });
-		s.ball = { kind: "ground", pos: landing, vel: { x: 0, y: 0 }, lastTouch: passer.id, lastTouchSide: passer.side, sinceT: s.t, fromSpout: null, decel: GROUND_DECEL, origin: "drop" };
+		if (f.intended && canContactBall(player(s, f.intended), contact.pos!, contact.height)) this.sink.emit({ kind: "drop", side: passer.side, player: f.intended });
+		launchRebound(s, contact.pos!, contact.height, contact.velocity, "drop", passer.id, passer.side, false);
 	}
 
 	// --- ground balls and the Spout ----------------------------------------------
@@ -761,7 +1060,7 @@ export class MatchLoop {
 	private spoutExit(): void {
 		const s = this.state;
 		if (s.ball.kind !== "transit") return;
-		const exitHeading = wrapDeg(s.ball.entryHeading + 180 + s.dir * 9);
+		const exitHeading = wrapDeg(s.heading + 180);
 		const dirv = vecOf({ r: 1, bearing: exitHeading });
 		s.ball = {
 			kind: "ground",
@@ -851,8 +1150,10 @@ export class MatchLoop {
 
 	private hold(p: PlayerLive): void {
 		const s = this.state;
-		s.ball = { kind: "held", by: p.id, heldSinceT: s.t, steps: 0, releaseUsed: false, actionEndT: null, action: null };
-		p.reactUntilT = s.t + reactionSec(p);
+		const contact = sampleBall(s);
+		s.ball = { kind: "held", by: p.id, heldSinceT: s.t, steps: 0, releaseUsed: false, actionEndT: null, action: null,
+			...(contact.pos ? { gather: { from: contact.pos, height: contact.height, startedT: s.t, durationSec: BALL_GATHER_SECONDS } } : {}) };
+		p.reactUntilT = s.t + Math.max(BALL_GATHER_SECONDS, reactionSec(p));
 		p.mode = "formation";
 		p.target = null;
 		if (s.possession.side !== p.side) this.startPossession(p.side);
@@ -1015,15 +1316,8 @@ export class MatchLoop {
 			team.attackCall = buildPlayCall(team.attackCall.playId, team.profile, team.onPitch.length);
 			team.defenceCall = buildPlayCall(team.defenceCall.playId, team.profile, team.onPitch.length);
 		}
-		s.ball = { kind: "dead", reason: "majorFoul" };
-		const made = stillShot(s, this.sink, this.rng, fouledSide, "major");
-		if (this.tel) {
-			this.tel.stillShots.attempts += 1;
-			if (made) this.tel.stillShots.made += 1;
-		}
+		stillShot(s, this.sink, this.rng, fouledSide, "major");
 		syncSink(s, this.sink);
-		if (made && s.sudden) this.suddenScored = true;
-		this.sink.emit({ kind: "clockStart" });
 		this.assignChasers();
 	}
 
@@ -1033,10 +1327,14 @@ export class MatchLoop {
 		observePossessionEnd(this.tel, s, "turnover");
 		if (this.tel) this.tel.ballOverCoping += 1;
 		this.sink.emit({ kind: "clockStop", reason: "copingOut" });
-		s.stoppedSec += 8;
-		this.sink.emit({ kind: "clockStart" });
-		const bearing = polarOf(lastTouch.pos).bearing;
+		const bearing = polarOf(sampleBall(s).pos ?? lastTouch.pos).bearing;
 		this.giveFreePass(otherSide(lastTouch.side), vecOf({ r: s.rs.vergeRadiusM, bearing }), null);
+		if (s.stoppage) {
+			s.stoppage.stoppedClock = true;
+			s.stoppage.minSeconds = Math.max(8, s.stoppage.minSeconds);
+			s.keepStopped = true;
+			s.omega = 0;
+		}
 	}
 
 	// --- continuous hazards -------------------------------------------------------

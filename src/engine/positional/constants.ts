@@ -10,9 +10,27 @@
 // --- Clock and loop structure -------------------------------------------------
 /** Smallest and largest tick, s. The loop advances to the next instant of interest, clamped to these. */
 export const DT_MIN = 0.05;
-export const DT_MAX = 0.5;
+// Ten physical updates per second keep sampled paths outside the padded Collar/Ring
+// and retain short catches/throws for a visual consumer. Movement substeps run at 60 Hz.
+export const DT_MAX = 0.1;
 /** Hard guard per Turn: a livelock throws with diagnostics rather than spinning. */
 export const MAX_TICKS_PER_TURN = 40_000;
+
+// --- Renderable ball motion -------------------------------------------------------
+/** Earth gravity, m/s^2; flight heights follow the ballistic model in TDD 8.4. */
+export const BALL_GRAVITY = 9.81;
+/** Neutral hand attachment height; release animation may lower it for a roll. */
+export const BALL_HAND_HEIGHT = 1.7;
+/** Time to gather a caught or loose ball into the hands before the next decision. */
+export const BALL_GATHER_SECONDS = 0.25;
+/** Reach envelope around a player's body, m, with the reach attribute scaling the arm extension. */
+export const BALL_CONTACT_REACH_BASE = 0.55;
+export const BALL_CONTACT_REACH_GAIN = 0.45;
+/** Maximum reachable ball height, m, including raised arms but not invented jumps. */
+export const BALL_CONTACT_HEIGHT_BASE = 1.9;
+export const BALL_CONTACT_HEIGHT_GAIN = 0.8;
+/** Ground collision substeps keep a fast rolling ball from crossing a solid surface in one tick. */
+export const BALL_GROUND_HZ = 120;
 
 // --- Movement ---------------------------------------------------------------------
 /** Sprint speed of a fresh player with speed 100, m/s. */

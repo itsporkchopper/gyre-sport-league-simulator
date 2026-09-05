@@ -1,0 +1,67 @@
+# Physical Match and Visual Playback
+
+The original positional engine was calibrated for event statistics, but could
+overlap bodies, award remote catches, teleport restarts, and send every shot
+through the drum. A visual consumer would expose these defects.
+
+The engine must own continuous athlete movement, reachable ball contacts,
+three-dimensional ball trajectories, and timed procedures. A renderer supplies
+meshes, gait, hands, cameras, and lighting; it must not invent sporting actions.
+
+## Implementation and Acceptance
+
+- [x] Movement: bounded speed/acceleration, braking, body separation, and paths
+  around the Collar/Ring. Test approaching and crossing bodies plus forbidden
+  disk crossings; measure whole-match minimum body spacing.
+- [x] Ball: physical flight/contact endpoints, height/velocity, wall bounces,
+  reachable reception/interception, rolling recovery, rebounds, and goal entry
+  through the actual Window. Test continuous segment transitions and reach.
+- [x] Procedures: running time and elapsed time are separate; free-pass setup,
+  Still Shots, intervals, and shootout throws consume physical time. Setup moves
+  players toward legal targets rather than changing their positions directly.
+- [x] Feed: independent actor/ball snapshots, action cues and phase; a lossless
+  film collector and time sampler preserve events/contacts across frame rates.
+- [x] Verification: batch/live/film deterministic parity, full test suite and
+  typecheck, physical scenario probes, updated version/fingerprint with rationale,
+  and a measured calibration report distinguishing remaining tuning work.
+
+Public batch request/result types remain compatible. Event timestamps gain an
+elapsed-time field. Result duration remains running match time. Live playback
+uses elapsed time, including procedures; the default five-minute intervals
+follow law 1.3. Randomness stays explicit and observers never consume it.
+
+No runtime dependencies or production rendering application are introduced.
+
+## Evidence and Limits
+
+The final three-seed physical probe sampled 70,965 interpolated frames from
+23,682 authoritative boundaries and measured a minimum visible body
+separation of 0.665 m against a nominal 0.65 m body diameter, valid Collar/Ring
+clearance, and no instantaneous actor-position jumps. A complete shootout film
+matched 9,347 irregular live updates at their authoritative boundaries. Focused
+tests cover moving catches/gathers, exact trajectory contacts, Window entry,
+gate transitions, elapsed-time procedures, and observer isolation.
+
+The visual diagnostic is a top-down rendering of actual film samples, not a
+production 3D viewer. Articulated gait, reach/throw animation, hand attachment,
+referee meshes, contact poses and cameras remain renderer responsibilities.
+Referee returns are abstract timed transfers. Film retention scales with the
+number of physics frames; the live path does not retain the full frame history.
+
+The 400-match `gyre` calibration on engine 0.2.0 passed 19 of 20 existing bands:
+18.41 scores, 24.83 points, and 64.7% Spout retention. Stronger rosters won 59 of
+60 strength-gapped pairings (98.3%), exceeding the 95% upper band. This remains
+a balance-tuning issue; the strict calibration command exits 1. All 400 matches
+terminated, including a shootout. No calibration target was relaxed.
+
+The reviewed replay fingerprint changed from `b3b68c91` to `36382607` because
+physical contacts, procedure timing, movement and
+elapsed event timestamps intentionally change the event stream. The regenerated
+golden test passes (3 tests), as does the rest of the suite (181 tests), including
+the loose 60-match calibration gate. Type checking and `git diff --check` pass.
+
+Whole-match seed `term:9` exposed a gate walker trapped at a full Cinder during an
+interval. Outside-to-outside paths now route around that occupied zone; the exact
+seed is a regression test. Intervals also have a generous 600-second physical
+failure bound with actor/roster diagnostics, so impossible future setups throw
+instead of hanging or inventing completion.
