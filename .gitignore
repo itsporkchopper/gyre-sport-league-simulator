@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+.vitest/
+.idea/
+.a5c/
+# Root-level scratch scripts are promote-or-drop: move them into src/ or delete them.
+/scratch_*.ts
+/_scratch_*.ts
+/probe_*.ts
+/_probe_*.ts
+/test_*.ts

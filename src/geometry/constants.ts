@@ -1,0 +1,51 @@
+/**
+ * Pitch and apparatus dimensions, TDD Rev 1.0 sections 3, 4, 5 and 8.
+ *
+ * Every number the engine derives a geometric fact from lives here, with its
+ * TDD section beside it. The ruleset (engine/ruleset.ts) may override the
+ * tunable subset (rotation, throat depth, cinder radius, occupancy) per match;
+ * these are the reference values the geometry tests pin.
+ */
+
+/** Keep drum outer radius, m (section 4.1: 1.60 m diameter). */
+export const KEEP_RADIUS_M = 0.8;
+/** Collar: no entry, r <= 1.5 m (section 3.1). */
+export const COLLAR_RADIUS_M = 1.5;
+/** Ring: one player per team, 1.5 < r <= 3.0 m (section 3.1). */
+export const RING_RADIUS_M = 3.0;
+/** Cinder line: scoring boundary and occupancy limit, r <= 8.0 m (section 3.1). */
+export const CINDER_RADIUS_M = 8.0;
+/** Verge line: reference only, 15.0 m (section 3.1). */
+export const VERGE_RADIUS_M = 15.0;
+/** Coping inner face, 18.0 m (section 3.1). */
+export const PITCH_RADIUS_M = 18.0;
+/** Coping height, m (section 3.3). */
+export const COPING_HEIGHT_M = 0.9;
+/** Substitution gate arc length on the coping, m (section 3.1). */
+export const GATE_ARC_M = 4.0;
+
+/** Window aperture, m (section 4.1). */
+export const WINDOW_WIDTH_M = 0.45;
+export const WINDOW_HEIGHT_M = 0.6;
+export const WINDOW_SILL_M = 1.2;
+/** Throat depth behind the Window, m (section 4.1). Sets the acceptance cone. */
+export const THROAT_DEPTH_M = 0.3;
+/** Ball diameter, m (section 5). */
+export const BALL_DIAMETER_M = 0.18;
+
+/** Rotation: 1.00 rev/min = 6 deg/s (section 4.1). */
+export const ROTATION_DEG_PER_SEC = 6.0;
+/** Practical shooting half-angle, deg (section 8.1). */
+export const PRACTICAL_HALF_ANGLE_DEG = 30;
+
+/** Spout ejection speed, m/s, and transit window, s (section 4.1). */
+export const SPOUT_SPEED_MPS = 1.5;
+export const SPOUT_TRANSIT_MIN_S = 1.2;
+export const SPOUT_TRANSIT_MAX_S = 1.8;
+/** Heading drift of the Spout during transit, deg (section 4.2). */
+export const SPOUT_DRIFT_DEG = 9;
+/** Ball released at 1.5 m/s must roll >= 3.0 m (section 5). */
+export const SPOUT_ROLL_MIN_M = 3.0;
+
+/** Coefficient of restitution off the reference floor / coping (section 5). */
+export const BALL_COR = 0.58;

@@ -1,0 +1,27 @@
+{
+	"name": "gyre-sport-league-simulator",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "A deterministic, headless match engine for Gyre: seven-a-side, hands-only, one rotating central goal.",
+	"engines": {
+		"node": ">=22"
+	},
+	"main": "src/index.ts",
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"demo:match": "tsx --no-cache src/demo/match.ts",
+		"calibrate:match": "tsx --no-cache src/calibrate/runMatch.ts",
+		"probe:attributes": "tsx --no-cache src/calibrate/probeAttributes.ts",
+		"probe:centers": "tsx --no-cache src/calibrate/probeCenters.ts",
+		"probe:fingerprint": "tsx --no-cache src/calibrate/probeFingerprint.ts"
+	},
+	"devDependencies": {
+		"@types/node": "^25.9.2",
+		"tsx": "^4.22.4",
+		"typescript": "^5.9.3",
+		"vitest": "^2.1.9"
+	}
+}

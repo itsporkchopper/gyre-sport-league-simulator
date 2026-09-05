@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GYRE — Technical Design Document, Rev. 1.0</title>
+<style>
+  :root{
+    --ink:#1B2B33;
+    --paper:#F5F7F6;
+    --court:#285C58;
+    --court-soft:#D9E7E4;
+    --line:#E7B23D;
+    --stop:#C43A2F;
+    --stop-soft:#F3D8D4;
+    --mute:#7C8886;
+    --rule:#C9D3D0;
+    --teamA:#1F5FA8;
+    --teamB:#C43A2F;
+  }
+  *{box-sizing:border-box}
+  html{background:var(--paper);color:var(--ink);font-family:Charter,"Iowan Old Style","Palatino Linotype",Georgia,serif;font-size:17px;line-height:1.55}
+  body{margin:0;padding:0 1.2rem 6rem}
+  main{max-width:780px;margin:0 auto}
+  h1,h2,h3,h4,figcaption,table,.meta,.callout,.lawnum{font-family:"Avenir Next","Segoe UI",Helvetica,Arial,sans-serif}
+  h1{font-size:4.6rem;line-height:.92;letter-spacing:-.03em;margin:4rem 0 .5rem;font-weight:700}
+  .sub{font-size:1.25rem;margin:0 0 1.2rem;color:var(--ink)}
+  .meta{display:grid;grid-template-columns:auto 1fr;gap:.2rem 1.2rem;font-size:.9rem;border-top:2px solid var(--ink);border-bottom:1px solid var(--rule);padding:.8rem 0;margin:1.5rem 0 3rem}
+  .meta dt{color:var(--mute)}
+  .meta dd{margin:0}
+  h2{font-size:1.75rem;line-height:1.15;margin:3.6rem 0 1rem;padding-top:1rem;border-top:2px solid var(--ink);font-weight:700;letter-spacing:-.01em}
+  h2 .n{display:inline-block;min-width:2.4rem;color:var(--court)}
+  h3{font-size:1.15rem;margin:2rem 0 .5rem;font-weight:600}
+  h4{font-size:1rem;margin:1.4rem 0 .3rem;font-weight:600}
+  p{margin:0 0 1rem}
+  figure{margin:1.8rem 0 2.2rem}
+  figure svg{width:100%;height:auto;display:block;background:#fff;border:1px solid var(--rule)}
+  figcaption{font-size:.86rem;line-height:1.45;color:var(--ink);margin-top:.6rem;padding-left:.8rem;border-left:3px solid var(--court)}
+  table{border-collapse:collapse;width:100%;font-size:.9rem;margin:1rem 0 1.6rem}
+  th,td{text-align:left;vertical-align:top;padding:.45rem .6rem;border-bottom:1px solid var(--rule)}
+  th{border-bottom:2px solid var(--ink);font-weight:600}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .law{display:grid;grid-template-columns:3.6rem 1fr;gap:0 .6rem;margin:0 0 .9rem}
+  .lawnum{color:var(--court);font-weight:600;font-size:.9rem;padding-top:.25rem}
+  .law p{margin:0 0 .5rem}
+  .callout{border-left:4px solid var(--line);background:#fff;padding:.7rem 1rem;margin:1.2rem 0;font-size:.95rem}
+  .callout.stop{border-left-color:var(--stop);background:var(--stop-soft)}
+  .callout.court{border-left-color:var(--court);background:var(--court-soft)}
+  ul,ol{padding-left:1.4rem}
+  li{margin-bottom:.35rem}
+  code{font-family:"SF Mono",Menlo,Consolas,monospace;font-size:.86em;background:#fff;border:1px solid var(--rule);padding:0 .25em;border-radius:2px}
+  .kv{font-size:.92rem}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:1.4rem}
+  @media(max-width:640px){.two{grid-template-columns:1fr}h1{font-size:3.2rem}}
+  .toc{columns:2;column-gap:2rem;font-family:"Avenir Next","Segoe UI",Helvetica,Arial,sans-serif;font-size:.92rem}
+  .toc li{break-inside:avoid;list-style:none;margin:0 0 .3rem}
+  .toc a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--rule)}
+  .toc ul{padding:0}
+  .sig{display:inline-block;width:40px;height:40px;vertical-align:middle;margin-right:.4rem}
+  @media print{body{padding:0}figure svg{border:none}h2{break-before:page}}
+</style>
+</head>
+<body>
+<main>
+
+<h1>Gyre</h1>
+<p class="sub">A seven-a-side ball sport played around a single rotating goal that both teams attack.</p>
+
+<dl class="meta">
+  <dt>Document</dt><dd>Technical Design Document — Laws, Apparatus, Geometry, Tactics</dd>
+  <dt>Revision</dt><dd>1.0 — first complete draft for playtest</dd>
+  <dt>Date</dt><dd>5 September 2026</dd>
+  <dt>Status</dt><dd>Pre-playtest. All numeric values are design targets and are expected to change after first-contact testing (see §14).</dd>
+  <dt>Scope</dt><dd>This document is self-contained. A reader with no prior exposure to the sport should be able to build the pitch and apparatus, officiate a match, and coach a team from it alone.</dd>
+</dl>
+
+<div class="toc">
+<ul>
+<li><a href="#s1">1 Design intent</a></li>
+<li><a href="#s2">2 Glossary</a></li>
+<li><a href="#s3">3 The pitch</a></li>
+<li><a href="#s4">4 The Keep (apparatus)</a></li>
+<li><a href="#s5">5 The ball</a></li>
+<li><a href="#s6">6 Teams and roster</a></li>
+<li><a href="#s7">7 Laws of the game</a></li>
+<li><a href="#s8">8 Scoring geometry</a></li>
+<li><a href="#s9">9 Tempo and timing</a></li>
+<li><a href="#s10">10 Tactics and formations</a></li>
+<li><a href="#s11">11 Officiating</a></li>
+<li><a href="#s12">12 Statistics specification</a></li>
+<li><a href="#s13">13 Variants</a></li>
+<li><a href="#s14">14 Open questions and playtest plan</a></li>
+<li><a href="#sA">Appendix A — Manufacturing notes</a></li>
+<li><a href="#sB">Appendix B — Worked scenarios</a></li>
+</ul>
+</div>
+
+<h2 id="s1"><span class="n">1</span>Design intent</h2>
+
+<p>Almost every team ball sport is built on the same skeleton: two goals at opposite ends of a rectangle, each team defending one and attacking the other. That skeleton is so old and so successful that it has become invisible. It produces a predictable spatial grammar — a "front" and a "back," a direction of attack, a keeper, an offside problem — and almost every rule in football, hockey, handball, basketball, lacrosse and water polo exists to manage the consequences of that grammar.</p>
+
+<p>Gyre discards the skeleton. There is one goal, in the centre of a circular pitch, and both teams score into it. The goal is a drum called the <strong>Keep</strong>. It has a single scoring aperture in its side, the <strong>Window</strong>, and the whole drum rotates continuously at one revolution per minute. At any instant the Window faces one direction on the pitch, and only shots arriving from roughly that direction can enter. A minute later the Window has swept the full compass and returned.</p>
+
+<p>This one mechanical fact is the source of everything else in the game. It generates:</p>
+
+<ul>
+<li><strong>A moving target that is also a clock.</strong> Players don't chase a fixed goal; they chase an opportunity that arrives on a schedule. Every position on the pitch is "open" for about eleven seconds per minute and closed for the other forty-nine. Attack is therefore a problem of timing before it is a problem of space.</li>
+<li><strong>Symmetric offence and defence with no home end.</strong> Because both teams attack the same target from the same pitch, there is no half to retreat into and no direction to "clear" the ball toward. Defence is done by occupying the arc the Window currently sweeps, and the arc moves.</li>
+<li><strong>Built-in restart with no stoppage.</strong> A scored ball falls through the Keep and is ejected at ground level through the <strong>Spout</strong> on the opposite side of the drum. The team that just scored is, by construction, standing on the wrong side of the Keep to collect it. Scoring hands the ball to the opponent without a whistle. This is the sport's self-balancing mechanism and it is intentional.</li>
+<li><strong>No goalkeeper, but a keeper-like role.</strong> Nobody may stand within 1.5 m of the Keep. Each team may place one player, the <strong>Warden</strong>, in the narrow ring just outside that, and the two Wardens orbit the drum shadowing the Window. The Warden defends by being between the shooter and the Window and attacks by being the last, closest option for a pass.</li>
+</ul>
+
+<p>The secondary design goals, in priority order, were: continuous play with as few stoppages as a wall-bounded pitch allows; a rule set short enough to be learned in one session and rich enough to produce distinct positional roles without legislating them; equipment that a small club could fabricate for the cost of a used car; and a broadcast-friendly spectacle, which the rotating Window provides for free because a spectator can always see where the next opportunity will be.</p>
+
+<div class="callout court">
+<strong>The one-sentence version.</strong> Seven-a-side, hands-only, in a walled circle. Throw the ball through the rotating Window in the central drum; two points from outside the 8 m Cinder line, one from inside. The drum spits the ball out the back. Play on.
+</div>
+
+<h2 id="s2"><span class="n">2</span>Glossary</h2>
+
+<table>
+<tr><th style="width:9rem">Term</th><th>Meaning</th></tr>
+<tr><td>Keep</td><td>The central rotating drum containing the scoring aperture. 1.6 m diameter, 2.0 m tall.</td></tr>
+<tr><td>Window</td><td>The rectangular scoring aperture in the side of the Keep. 0.45 m wide, 0.60 m tall, sill at 1.20 m above the pitch. Rotates with the Keep.</td></tr>
+<tr><td>Throat</td><td>The 0.30 m tunnel behind the Window, projecting inward. Sets the acceptance cone (§8).</td></tr>
+<tr><td>Spout</td><td>Ground-level ejection port at the base of the Keep, diametrically opposite the Window. Rotates with the Keep.</td></tr>
+<tr><td>Heading</td><td>The direction the Window currently faces, expressed as a clock position (see below) or in degrees from 12 o'clock, clockwise.</td></tr>
+<tr><td>Halo</td><td>Illuminated indicator strip around the Keep's upper rim showing the current heading to players and spectators.</td></tr>
+<tr><td>Collar</td><td>Exclusion zone, radius 1.5 m from the Keep's axis. No player may enter at any time.</td></tr>
+<tr><td>Ring</td><td>Annulus from 1.5 m to 3.0 m. Maximum one player per team (the Warden).</td></tr>
+<tr><td>Cinder</td><td>Annulus from 3.0 m to 8.0 m. Maximum three players per team, Warden included. Shots from inside the Cinder line score one.</td></tr>
+<tr><td>Field</td><td>Annulus from 8.0 m to 15.0 m. Unrestricted. Shots from here score two.</td></tr>
+<tr><td>Verge</td><td>Outer annulus from 15.0 m to the wall at 18.0 m. Unrestricted. Contains the substitution gates. Shots from here score two.</td></tr>
+<tr><td>Coping</td><td>The padded wall bounding the pitch, 0.90 m high. The ball rebounds off it and remains in play.</td></tr>
+<tr><td>Warden</td><td>The one player per team permitted in the Ring. Not a fixed position — any player who enters the Ring is the Warden until they leave it.</td></tr>
+<tr><td>Clock position</td><td>Bearings on the pitch are called as hours on a clock face whose 12 is fixed at one end of the venue. "Window at four" means the heading is 120°.</td></tr>
+<tr><td>Turn</td><td>A period of play. Three turns of 15 minutes make a match. Rotation direction reverses each turn.</td></tr>
+<tr><td>Spin</td><td>The start of play at the beginning of each turn: the ball is ejected from the Spout on the whistle.</td></tr>
+<tr><td>Still Shot</td><td>The major penalty. The Keep is halted, Window facing the shooter, for an unopposed shot from the Cinder line.</td></tr>
+<tr><td>Crowding</td><td>Foul: exceeding the occupancy limit of the Ring or Cinder.</td></tr>
+<tr><td>Plugging</td><td>Foul: touching the Keep, or entering the Collar. Always a major.</td></tr>
+<tr><td>Arbiter</td><td>The chief referee.</td></tr>
+<tr><td>Wing</td><td>One of the two assistant referees, each responsible for a semicircle of pitch.</td></tr>
+<tr><td>Keepwright</td><td>Technical official responsible for the apparatus during a match.</td></tr>
+</table>
+
+<h2 id="s3"><span class="n">3</span>The pitch</h2>
+
+<p>The pitch is a circle of 18.0 m radius (36.0 m diameter, 1,018 m² of playing surface) bounded by a continuous padded wall. There are no touchlines and no out-of-bounds: a ball that leaves the pitch over the coping is the only "out," and with a 0.90 m wall and a hands-only game it is rare enough to be treated as an exceptional restart rather than a routine one.</p>
+
+<p>The area is comparable to a handball court (800 m²) with one more player per side and a substantially different shape: no player is ever more than 18 m from the goal, and the mean distance of a uniformly distributed player from the Keep is 12 m. This is deliberately small. Compressing the pitch keeps the ball moving around the Keep rather than up and down it, and keeps a 7-a-side game from feeling under-populated the way a 36 m circle would with, say, 5 a side.</p>
+
+<figure>
+<svg viewBox="0 0 640 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Plan view of the Gyre pitch showing concentric zones and clock markings">
+  <defs>
+    <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="6" stroke="#C43A2F" stroke-width="1.4"/>
+    </pattern>
+  </defs>
+  <!-- surface -->
+  <circle cx="320" cy="320" r="270" fill="#285C58"/>
+  <!-- coping wall -->
+  <circle cx="320" cy="320" r="270" fill="none" stroke="#1B2B33" stroke-width="7"/>
+  <!-- substitution gates -->
+  <path d="M290.1 51.7 A270 270 0 0 1 349.9 51.7" fill="none" stroke="#E7B23D" stroke-width="7"/>
+  <path d="M290.1 588.3 A270 270 0 0 0 349.9 588.3" fill="none" stroke="#E7B23D" stroke-width="7"/>
+  <!-- verge line -->
+  <circle cx="320" cy="320" r="225" fill="none" stroke="#E7B23D" stroke-width="2" stroke-dasharray="8 6"/>
+  <!-- cinder -->
+  <circle cx="320" cy="320" r="120" fill="#1F4A47" stroke="#E7B23D" stroke-width="3"/>
+  <!-- ring -->
+  <circle cx="320" cy="320" r="45" fill="#163936" stroke="#E7B23D" stroke-width="2"/>
+  <!-- collar -->
+  <circle cx="320" cy="320" r="22.5" fill="url(#hatch)" stroke="#C43A2F" stroke-width="2"/>
+  <!-- keep -->
+  <circle cx="320" cy="320" r="12" fill="#1B2B33" stroke="#F5F7F6" stroke-width="1.5"/>
+  <!-- window mark on keep pointing 12 -->
+  <rect x="316.6" y="306" width="6.8" height="5" fill="#E7B23D"/>
+  <!-- clock ticks -->
+  <g stroke="#F5F7F6" stroke-width="2">
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(0 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(30 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(60 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(90 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(120 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(150 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(180 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(210 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(240 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(270 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(300 320 320)"/>
+    <line x1="320" y1="50" x2="320" y2="64" transform="rotate(330 320 320)"/>
+  </g>
+  <!-- clock labels -->
+  <g font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#F5F7F6" text-anchor="middle" dominant-baseline="middle">
+    <text x="320" y="82">12</text>
+    <text x="439" y="114">1</text>
+    <text x="526" y="201">2</text>
+    <text x="558" y="320">3</text>
+    <text x="526" y="439">4</text>
+    <text x="439" y="526">5</text>
+    <text x="320" y="558">6</text>
+    <text x="201" y="526">7</text>
+    <text x="114" y="439">8</text>
+    <text x="82" y="320">9</text>
+    <text x="114" y="201">10</text>
+    <text x="201" y="114">11</text>
+  </g>
+  <!-- zone labels -->
+  <g font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#F5F7F6" text-anchor="middle">
+    <text x="320" y="250" font-weight="600">CINDER</text>
+    <text x="320" y="265" font-size="10">3.0 – 8.0 m · max 3 per team</text>
+    <text x="320" y="150" font-weight="600">FIELD</text>
+    <text x="320" y="165" font-size="10">8.0 – 15.0 m · open</text>
+    <text x="320" y="108" font-weight="600" font-size="11">VERGE 15.0 – 18.0 m</text>
+    <text x="320" y="367" font-size="9" fill="#E7B23D">RING 1.5–3.0 m · one per team</text>
+  </g>
+  <!-- leader for collar -->
+  <line x1="338" y1="332" x2="400" y2="395" stroke="#F5F7F6" stroke-width="1"/>
+  <text x="404" y="400" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#F5F7F6">Collar r 1.5 m — no entry</text>
+  <text x="404" y="413" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#F5F7F6">Keep r 0.8 m at centre</text>
+  <!-- gate labels -->
+  <text x="320" y="40" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#1B2B33" text-anchor="middle">Gate N (home bench)</text>
+  <text x="320" y="612" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#1B2B33" text-anchor="middle">Gate S (away bench)</text>
+  <!-- scale -->
+  <line x1="30" y1="612" x2="105" y2="612" stroke="#1B2B33" stroke-width="2"/>
+  <line x1="30" y1="607" x2="30" y2="617" stroke="#1B2B33" stroke-width="2"/>
+  <line x1="105" y1="607" x2="105" y2="617" stroke="#1B2B33" stroke-width="2"/>
+  <text x="67" y="628" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33" text-anchor="middle">5 m</text>
+</svg>
+<figcaption>Figure 3.1 — Plan of the pitch at 1:120. Concentric zones from the centre outward: Keep, Collar (hatched, prohibited), Ring, Cinder, Field, Verge. Clock positions are painted on the surface at the base of the coping. Substitution gates are 4 m arcs of the coping at 12 and 6 o'clock. The yellow mark on the Keep indicates the Window heading, here at 12.</figcaption>
+</figure>
+
+<h3>3.1 Dimensions</h3>
+<table>
+<tr><th>Element</th><th class="num">Radius from axis</th><th>Marking</th><th>Notes</th></tr>
+<tr><td>Keep (drum)</td><td class="num">0.80 m</td><td>—</td><td>Apparatus, see §4</td></tr>
+<tr><td>Collar</td><td class="num">1.50 m</td><td>Solid red line, 50 mm; interior cross-hatched</td><td>Prohibited to all players at all times</td></tr>
+<tr><td>Ring</td><td class="num">3.00 m</td><td>Solid line, 50 mm</td><td>One player per team</td></tr>
+<tr><td>Cinder line</td><td class="num">8.00 m</td><td>Solid line, 75 mm</td><td>Scoring boundary (1 pt inside / 2 pts outside); occupancy limit 3 per team inside</td></tr>
+<tr><td>Verge line</td><td class="num">15.00 m</td><td>Dashed line, 50 mm</td><td>Reference only; no rule attaches to it in Rev 1.0 except the Spin lineup</td></tr>
+<tr><td>Coping (inner face)</td><td class="num">18.00 m</td><td>—</td><td>0.90 m high, padded, see §3.3</td></tr>
+<tr><td>Substitution gates</td><td class="num">18.00 m</td><td>Yellow band on coping</td><td>4.0 m arc at 12 o'clock (home) and 6 o'clock (away)</td></tr>
+<tr><td>Clock marks</td><td class="num">17.5 m</td><td>Painted numerals 1–12, 300 mm tall</td><td>Every 30°; 12 o'clock is fixed by the venue</td></tr>
+</table>
+
+<p>Line widths are measured inward: a player standing with a foot on the 8.00 m line is <em>inside</em> the Cinder. A ball released with the shooter's rearmost contact point outside the outer edge of the line is a two-point shot. This convention is the same as basketball's three-point line and is chosen so that the Wings can judge it from the coping without needing to see the shooter's foot in relation to a 75 mm band at 18 m distance — they need only see whether the foot is on paint.</p>
+
+<h3>3.2 Surface</h3>
+<p>Indoor: sprung hardwood or point-elastic polyurethane sports flooring with a friction coefficient in the 0.5–0.7 range (EN 14904 class). Outdoor: acrylic-topped asphalt or a 13 mm rubber crumb wet-pour. The surface must roll the ball predictably, because the Spout ejection is a ground-level roll and the game depends on the ball's exit line being readable.</p>
+
+<p>The Collar's cross-hatching is not decorative. The surface inside the Collar should be a different texture (a raised rubber mat, 10 mm, bonded to the floor) so that a player who steps into it feels it. Plugging fouls are always major and it is unfair for them to be accidental.</p>
+
+<h3>3.3 Coping</h3>
+<p>The wall is 0.90 m high, padded to 50 mm on the inner face with closed-cell foam over a rigid backing, and continuous except for the two substitution gates, which are not openings but marked bands — substitutes vault or step over the coping at the gate. The height was chosen to be low enough that a Verge player can lean on it, high enough that a hard throw at chest height stays in, and exactly the height at which a ball thrown at it rebounds at a playable angle rather than spinning up into the crowd. Rebounds off the coping are live and are, in practice, a passing surface: a "wall pass" thrown ahead of a running teammate is legal and encouraged.</p>
+
+<p>The top of the coping carries the venue's fixed "12 o'clock" reference and, in instrumented venues, a ring of LED segments that mirror the Keep's Halo so the current heading can be read from anywhere in the seating.</p>
+
+<h2 id="s4"><span class="n">4</span>The Keep</h2>
+
+<p>The Keep is the whole sport. Everything in this section is specified more tightly than the rest of the document because if the Keep is wrong, no adjustment to the laws will rescue the game.</p>
+
+<figure>
+<svg viewBox="0 0 560 460" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sectional elevation of the Keep drum showing window, throat, bowl, spout, bearing and drive">
+  <defs>
+    <pattern id="steel" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#7C8886" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <!-- ground line -->
+  <line x1="20" y1="330" x2="540" y2="330" stroke="#1B2B33" stroke-width="2"/>
+  <text x="522" y="345" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33">pitch surface</text>
+  <!-- foundation plate -->
+  <rect x="150" y="330" width="260" height="14" fill="url(#steel)" stroke="#1B2B33" stroke-width="1.5"/>
+  <text x="280" y="360" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33" text-anchor="middle">base plate 2.4 m, anchored, flush</text>
+  <!-- slew bearing -->
+  <rect x="192" y="316" width="176" height="14" fill="#C9D3D0" stroke="#1B2B33" stroke-width="1.5"/>
+  <text x="392" y="326" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33">slew bearing</text>
+  <!-- drive motor below plate -->
+  <rect x="330" y="344" width="60" height="40" rx="3" fill="#fff" stroke="#1B2B33" stroke-width="1.5"/>
+  <text x="360" y="368" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="9" fill="#1B2B33" text-anchor="middle">gearmotor</text>
+  <text x="360" y="379" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="9" fill="#1B2B33" text-anchor="middle">+ clutch</text>
+  <rect x="180" y="344" width="60" height="40" rx="3" fill="#fff" stroke="#1B2B33" stroke-width="1.5"/>
+  <text x="210" y="368" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="9" fill="#1B2B33" text-anchor="middle">encoder</text>
+  <text x="210" y="379" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="9" fill="#1B2B33" text-anchor="middle">+ controller</text>
+  <!-- drum walls (section) -->
+  <rect x="200" y="116" width="8" height="200" fill="url(#steel)" stroke="#1B2B33" stroke-width="1.5"/>
+  <rect x="352" y="116" width="8" height="200" fill="url(#steel)" stroke="#1B2B33" stroke-width="1.5"/>
+  <!-- roof -->
+  <rect x="196" y="108" width="168" height="8" fill="url(#steel)" stroke="#1B2B33" stroke-width="1.5"/>
+  <!-- halo -->
+  <rect x="192" y="100" width="176" height="8" fill="#E7B23D" stroke="#1B2B33" stroke-width="1"/>
+  <text x="380" y="106" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33">Halo LED strip</text>
+  <!-- window cut in right wall: sill at 1.2m (y=330-120=210), top 1.8m (y=150) -->
+  <rect x="350" y="150" width="12" height="60" fill="#fff"/>
+  <!-- throat: tunnel projecting inward 0.30m (30px) -->
+  <rect x="322" y="146" width="30" height="4" fill="url(#steel)" stroke="#1B2B33" stroke-width="1"/>
+  <rect x="322" y="210" width="30" height="4" fill="url(#steel)" stroke="#1B2B33" stroke-width="1"/>
+  <line x1="322" y1="150" x2="322" y2="210" stroke="#1B2B33" stroke-width="1" stroke-dasharray="3 2"/>
+  <!-- incoming ball -->
+  <circle cx="420" cy="182" r="9" fill="#E7B23D" stroke="#1B2B33" stroke-width="1.5"/>
+  <path d="M470 176 L432 180" stroke="#1B2B33" stroke-width="1.5" fill="none"/>
+  <path d="M432 180 l7 -4 l-1 7 z" fill="#1B2B33"/>
+  <!-- bowl: funnel from throat to spout, padded -->
+  <path d="M208 200 C260 250 300 290 336 306 L336 314 L208 314 Z" fill="#D9E7E4" stroke="#1B2B33" stroke-width="1.5"/>
+  <text x="262" y="270" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="9" fill="#1B2B33">padded bowl, 12° fall</text>
+  <!-- rear deflector -->
+  <path d="M208 200 L208 150 C240 170 260 190 266 205" fill="none" stroke="#1B2B33" stroke-width="1.5"/>
+  <text x="222" y="145" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="9" fill="#1B2B33">energy-absorbing</text>
+  <text x="222" y="156" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="9" fill="#1B2B33">rear curtain</text>
+  <!-- spout: opening in left wall at base, 0.30 tall (y 300-330), ramp outward -->
+  <rect x="198" y="300" width="12" height="30" fill="#fff"/>
+  <path d="M208 314 L160 328 L160 330 L208 330 Z" fill="#D9E7E4" stroke="#1B2B33" stroke-width="1.5"/>
+  <circle cx="150" cy="321" r="9" fill="#E7B23D" stroke="#1B2B33" stroke-width="1.5"/>
+  <path d="M138 321 L92 321" stroke="#1B2B33" stroke-width="1.5"/>
+  <path d="M92 321 l7 -4 l0 8 z" fill="#1B2B33"/>
+  <text x="112" y="308" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33" text-anchor="middle">Spout, 1.5 m/s</text>
+  <!-- sensors -->
+  <circle cx="340" cy="152" r="3" fill="#C43A2F"/>
+  <circle cx="340" cy="208" r="3" fill="#C43A2F"/>
+  <line x1="340" y1="155" x2="340" y2="205" stroke="#C43A2F" stroke-width="1" stroke-dasharray="2 2"/>
+  <text x="300" y="232" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="9" fill="#C43A2F">IR beam pair (S1)</text>
+  <rect x="300" y="296" width="30" height="6" fill="#C43A2F"/>
+  <text x="300" y="292" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="9" fill="#C43A2F">load cell (S2)</text>
+  <!-- dimension lines -->
+  <line x1="470" y1="330" x2="470" y2="210" stroke="#7C8886" stroke-width="1"/>
+  <line x1="465" y1="330" x2="475" y2="330" stroke="#7C8886" stroke-width="1"/>
+  <line x1="465" y1="210" x2="475" y2="210" stroke="#7C8886" stroke-width="1"/>
+  <text x="478" y="272" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#7C8886">sill 1.20 m</text>
+  <line x1="500" y1="330" x2="500" y2="150" stroke="#7C8886" stroke-width="1"/>
+  <line x1="495" y1="150" x2="505" y2="150" stroke="#7C8886" stroke-width="1"/>
+  <text x="508" y="160" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#7C8886">1.80 m</text>
+  <line x1="200" y1="90" x2="360" y2="90" stroke="#7C8886" stroke-width="1"/>
+  <line x1="200" y1="85" x2="200" y2="95" stroke="#7C8886" stroke-width="1"/>
+  <line x1="360" y1="85" x2="360" y2="95" stroke="#7C8886" stroke-width="1"/>
+  <text x="280" y="82" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#7C8886" text-anchor="middle">Ø 1.60 m</text>
+  <line x1="130" y1="108" x2="130" y2="330" stroke="#7C8886" stroke-width="1"/>
+  <line x1="125" y1="108" x2="135" y2="108" stroke="#7C8886" stroke-width="1"/>
+  <text x="104" y="222" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#7C8886" text-anchor="middle">2.20 m</text>
+  <text x="104" y="234" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="9" fill="#7C8886" text-anchor="middle">overall</text>
+  <!-- rotation arrow -->
+  <path d="M250 60 A40 14 0 0 1 320 60" fill="none" stroke="#1B2B33" stroke-width="1.5"/>
+  <path d="M320 60 l-8 -5 l2 8 z" fill="#1B2B33"/>
+  <text x="285" y="50" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33" text-anchor="middle">1.0 rev / min</text>
+  <text x="440" y="130" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#1B2B33">Window 0.45 × 0.60 m</text>
+  <text x="440" y="143" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33">Throat 0.30 m inward</text>
+</svg>
+<figcaption>Figure 4.1 — Section through the Keep on the Window–Spout axis, 1:20. The ball enters through the Window (right), passes the IR beam pair in the Throat, strikes the rear curtain, drops onto the padded bowl and rolls out the Spout (left) about 1.5 s after entry. The whole assembly above the base plate rotates on the slew bearing.</figcaption>
+</figure>
+
+<h3>4.1 Specification</h3>
+<table>
+<tr><th style="width:11rem">Item</th><th>Value</th><th>Rationale</th></tr>
+<tr><td>Drum diameter</td><td>1.60 m outside</td><td>Large enough to be an obstacle and a visual anchor; small enough that the Collar (1.5 m radius) leaves 0.7 m clearance for a player's arm to reach across without touching it</td></tr>
+<tr><td>Drum height</td><td>2.00 m to roof; 2.20 m overall with Halo</td><td>Taller than any player so a shot cannot be lobbed "over" the Keep from behind; roof is solid</td></tr>
+<tr><td>Window</td><td>0.45 m wide × 0.60 m tall; sill at 1.20 m, head at 1.80 m</td><td>Ball is 0.18 m — a 2.5:1 width margin, 3.3:1 height margin. Sill at 1.20 m makes a ground roll impossible to score and a chest-height throw the natural shot</td></tr>
+<tr><td>Throat depth</td><td>0.30 m, projecting inward</td><td>Sets the acceptance half-angle at ≈36° (§8.1); inward projection keeps the exterior a clean cylinder</td></tr>
+<tr><td>Rotation speed</td><td>1.00 rev/min = 6.0°/s, ±2%</td><td>The Window sweeps a fixed shooter's acceptance cone in ≈12 s and returns every 60 s. Slower makes the game static; faster makes long shots a lottery</td></tr>
+<tr><td>Rotation direction</td><td>Clockwise (viewed from above) in Turns 1 and 3; counter-clockwise in Turn 2</td><td>Each team gets the same mix of directions; players must be able to "lead" the Window both ways</td></tr>
+<tr><td>Spout</td><td>0.30 m wide × 0.30 m tall opening at pitch level, diametrically opposite the Window, with a 0.4 m external lip</td><td>Ball exits along the Spout axis at ≈1.5 m/s as a roll; the lip gives a predictable exit line</td></tr>
+<tr><td>Transit time</td><td>1.2–1.8 s from Window to Spout lip</td><td>Long enough to be a "beat" in play; short enough to be continuous</td></tr>
+<tr><td>Sensors</td><td>S1: IR break-beam pair across the Throat; S2: load cell under bowl; S3: encoder on bearing (heading)</td><td>A score is registered when S1 breaks then S2 registers ≥300 g within 1.0 s. S3 timestamps heading for every score</td></tr>
+<tr><td>Halo</td><td>Addressable LED strip, 360 pixels at 1° pitch, 40 mm tall, around the roof rim</td><td>Lit segment = current heading ±36°, i.e. the live acceptance cone; brief flash white on score</td></tr>
+<tr><td>Drive</td><td>Geared AC motor, ≥120 N·m at output, through a slip clutch set to 250 N·m</td><td>A player who gets a hand on it cannot stop it, but a fall against it will slip the clutch rather than injure</td></tr>
+<tr><td>Mass, rotating</td><td>≈180 kg</td><td>Steel shell 3 mm; sufficient inertia that speed doesn't visibly flutter when the ball strikes the curtain</td></tr>
+<tr><td>Exterior finish</td><td>Matte, non-slip, contrasting colour to the pitch surface</td><td>A ball that hits the exterior must rebound dead, not skid around the drum</td></tr>
+</table>
+
+<h3>4.2 Behaviour of a scored ball</h3>
+<ol>
+<li>The ball enters the Window with a velocity of, typically, 8–16 m/s. It passes S1.</li>
+<li>It strikes the rear curtain: a hanging sheet of 20 mm closed-cell foam on a nylon mesh, angled so that residual velocity is directed downward. The curtain is the only consumable in the Keep and is replaced every ~40 matches.</li>
+<li>It drops onto the bowl, a padded surface falling 12° toward the Spout. S2 registers the impact.</li>
+<li>It rolls 1.2 m to the Spout, exits at ≈1.5 m/s, and continues in a straight line along the Spout axis onto the pitch. The Spout has a 15 mm crowned lip so the ball does not catch.</li>
+<li>Because the Keep rotates during the ~1.5 s transit, the Spout has moved ≈9° from where it was at the moment of entry. This is noticeable to players and is part of the reading of the Spout line.</li>
+</ol>
+
+<p>The Keep does not know which team scored. The Arbiter signals the scoring team, and the scorer's table attributes. In instrumented venues, the Halo flashes white on any score; team colour is applied by the table after the Arbiter's signal.</p>
+
+<h3>4.3 Failure modes and fallbacks</h3>
+<table>
+<tr><th>Failure</th><th>Detection</th><th>Fallback</th></tr>
+<tr><td>Drive stops</td><td>S3 reports zero angular velocity for &gt;2 s</td><td>Arbiter stops play. Keepwright has 90 s to restore; otherwise the turn is completed as "Still Gyre" (§13.4) with the Keepwright manually rotating the drum by the roof handrail at a cadence of one clock position per 5 s</td></tr>
+<tr><td>Speed out of tolerance</td><td>S3 reports speed outside 5.9–6.1°/s for &gt;5 s</td><td>Play continues; Keepwright corrects at next stoppage. Speed error &gt;10% is a stoppage</td></tr>
+<tr><td>Ball lodges in Throat or bowl</td><td>S1 breaks, no S2 within 3 s</td><td>Score counts if S1 broke. Arbiter stops play; Keepwright clears; restart is a Spout ejection with Window set to the heading at which the score occurred</td></tr>
+<tr><td>Sensor disagreement</td><td>S2 without S1, or S1 without S2 while ball visibly exits</td><td>Arbiter's judgement is final. Sensors advise; they do not decide</td></tr>
+<tr><td>Halo fails</td><td>Visual</td><td>Play continues. The Window is visible; the Halo is a courtesy</td></tr>
+</table>
+
+<div class="callout stop">
+<strong>Safety.</strong> The slip clutch and the Collar exist so that no player is ever in a position to be struck by, pinched by, or pulled into the rotating drum. Plugging (entering the Collar or touching the Keep) is the only foul in the game that carries an automatic major sanction on the first offence, for that reason and not for a competitive one.
+</div>
+
+<h2 id="s5"><span class="n">5</span>The ball</h2>
+
+<p>The ball must do three things well: be thrown accurately over 8–15 m one-handed, rebound off the coping at a playable speed, and roll straight out of the Spout. Those three requirements pull in different directions (a good throwing ball is grippy and slightly soft; a good rolling ball is hard and smooth) and the specification is the compromise.</p>
+
+<table>
+<tr><th style="width:11rem">Property</th><th>Value</th><th>Notes</th></tr>
+<tr><td>Diameter</td><td>180 mm (circumference 565 mm)</td><td>Between a handball size 3 (580–600 mm) and a size 2. Palmable by most adults; the 2.5:1 Window margin is computed on this diameter</td></tr>
+<tr><td>Mass</td><td>400 g ± 10 g</td><td>Lighter than a handball (425–475 g) to reduce coping rebound speed</td></tr>
+<tr><td>Cover</td><td>1.4 mm microtextured polyurethane, 32-panel, thermally bonded</td><td>Dry grip without resin. Resin is prohibited: it would foul the bowl and Spout</td></tr>
+<tr><td>Bladder</td><td>Butyl</td><td>Pressure retention over a match</td></tr>
+<tr><td>Inflation</td><td>0.40 bar (5.8 psi)</td><td>—</td></tr>
+<tr><td>Coefficient of restitution</td><td>0.58 ± 0.04, dropped from 1.8 m onto EN 14904 flooring</td><td>A ball dropped from shoulder height bounces to just above the knee. Lively enough to wall-pass, dead enough not to ping around the Cinder</td></tr>
+<tr><td>Rolling resistance</td><td>A ball released at 1.5 m/s on the reference surface must travel ≥3.0 m before stopping</td><td>Guarantees the Spout ejection reaches at least the Ring boundary</td></tr>
+<tr><td>Colour</td><td>Single high-visibility colour contrasting with the pitch, the Keep and both kits</td><td>The Keep exterior and pitch are dark; the ball is light</td></tr>
+<tr><td>Match supply</td><td>4 balls; the Keepwright holds two at the apparatus</td><td>A ball that leaves the pitch over the coping is replaced immediately at the restart</td></tr>
+</table>
+
+<h2 id="s6"><span class="n">6</span>Teams and roster</h2>
+
+<p>Seven players on the pitch per team, up to five substitutes, unlimited rolling substitutions through the team's gate. There are no positions in the laws. The occupancy rules (§7.6) constrain how many players can be where, and the rotating Window constrains where it is worth being, and positions emerge from that. §10 describes the roles that have emerged in design play and gives them names, but a team may organise however it likes.</p>
+
+<p>Kit is a single-colour shirt with a large number front and back. Wardens wear a sleeve or band on both arms in a contrasting colour so the Wings can verify Ring occupancy at a glance, and the band is passed between players when the Warden role changes hands (see §7.6.3 for the transition rule — this is one of the places where a small procedural rule carries a lot of the game).</p>
+
+<p>Gyre is designed as a mixed-gender sport by default. Nothing in the laws distinguishes players; the ball, Window height and pitch size were chosen for a median adult across the population, not for a median adult male. Competitions may run single-gender divisions if they wish; the laws don't require it.</p>
+
+<h2 id="s7"><span class="n">7</span>Laws of the game</h2>
+
+<p>The laws are numbered for reference. Where a law has a rationale that is not obvious, it is given in a note immediately after. The notes are not law.</p>
+
+<h3>7.1 Match structure</h3>
+<div class="law"><span class="lawnum">1.1</span><div><p>A match is three Turns of 15 minutes of running time. The clock stops only for a major foul, an injury, a ball over the coping, or an apparatus fault. It does not stop for scores, minor fouls, or substitutions.</p></div></div>
+<div class="law"><span class="lawnum">1.2</span><div><p>The Keep rotates clockwise (as seen from above) in Turns 1 and 3 and counter-clockwise in Turn 2. The Keep runs continuously throughout a Turn, including during minor-foul restarts. It stops only when the match clock stops.</p></div></div>
+<div class="law"><span class="lawnum">1.3</span><div><p>Intervals are 5 minutes between Turns. Teams change benches (and therefore gates) between Turns 1 and 2 only.</p></div></div>
+<div class="law"><span class="lawnum">1.4</span><div><p>If scores are level at the end of Turn 3, a fourth Turn, the <em>Sudden Turn</em>, is played: clockwise rotation, first score wins, maximum 10 minutes. If still level, each team nominates three shooters for alternating Still Shots (§7.9.4) from the Cinder line, best of three, then sudden death.</p></div></div>
+
+<h3>7.2 The Spin (start of play)</h3>
+<div class="law"><span class="lawnum">2.1</span><div><p>Before each Turn the Keepwright loads a ball into the Keep and sets the Window to 12 o'clock. The Spout therefore faces 6 o'clock.</p></div></div>
+<div class="law"><span class="lawnum">2.2</span><div><p>All fourteen players start on or outside the Verge line. The home team occupies the semicircle from 12 through 3 to 6 (the "right hand" of the venue looking from 12); the away team the semicircle from 6 through 9 to 12. Players may distribute themselves anywhere in their semicircle outside the Verge line.</p></div></div>
+<div class="law"><span class="lawnum">2.3</span><div><p>On the Arbiter's whistle the Keepwright starts rotation and releases the ball, which exits the Spout toward 6 o'clock. The ball is live when it crosses the Spout lip. Occupancy limits (§7.6) apply from the whistle.</p></div></div>
+<p class="callout">Note: the Spin is asymmetric by design — the ball exits toward the boundary between the two semicircles — and the reversed rotation in Turn 2 combined with the bench change means the asymmetry does not favour one team over the match.</p>
+
+<h3>7.3 Handling the ball</h3>
+<div class="law"><span class="lawnum">3.1</span><div><p>The ball is played with the hands and arms. A player may catch, hold, carry, throw, tap, punch or roll the ball with any part of the arm from the shoulder down.</p></div></div>
+<div class="law"><span class="lawnum">3.2</span><div><p>A player may play a ball that is <em>on the ground</em> with the foot or leg — to stop it, redirect it or kick it — but may not lift it with the foot, and may not play a ball in the air with the foot or leg. A ball kicked into the Window scores one point regardless of where it was kicked from.</p></div></div>
+<div class="law"><span class="lawnum">3.3</span><div><p>A player in possession (holding the ball in one or both hands with body control) may hold it for a maximum of <strong>four seconds</strong> and take a maximum of <strong>four steps</strong>, whichever limit is reached first. A step is any transfer of weight from one foot to the other. Landing on both feet after a catch is zero steps.</p></div></div>
+<div class="law"><span class="lawnum">3.4</span><div><p>A player in possession may, once, release the ball to the ground (a roll or bounce) and recover it. On recovery the four-second and four-step counts restart, but a second release-and-recover is not permitted; the player must pass or shoot. Any other player touching the ball during the release resets this.</p></div></div>
+<div class="law"><span class="lawnum">3.5</span><div><p>There is no dribbling. Repeated bouncing of the ball by one player is a violation under 3.4.</p></div></div>
+<div class="law"><span class="lawnum">3.6</span><div><p>A ball on the ground is live and belongs to nobody. Any player may pick it up.</p></div></div>
+<div class="law"><span class="lawnum">3.7</span><div><p>A ball that rebounds off the coping, the Keep's exterior, an official, or any fixed part of the venue below the coping's top edge is live.</p></div></div>
+<div class="law"><span class="lawnum">3.8</span><div><p>A ball that passes over the top of the coping is dead. Play restarts with a free pass (§7.9.1) to the team that did <em>not</em> last touch it, taken from the nearest point on the Verge line.</p></div></div>
+<p class="callout">Note on 3.3 and 3.4: four-and-four is the handball three-and-three loosened by one, because Gyre players do more turning and re-orienting than handball players (the target moves) and the extra beat is needed to read the Window. The single release-and-recover exists to allow a player to beat a shadowing defender with a roll past them, which is the closest thing the game has to a "dribble move," while keeping the ball in the air most of the time.</p>
+
+<h3>7.4 Scoring</h3>
+<div class="law"><span class="lawnum">4.1</span><div><p>A score is registered when the whole ball passes the plane of the Window (the outer face of the drum) from outside to inside. It is not necessary for the ball to reach the bowl, though with a correctly functioning Keep it will.</p></div></div>
+<div class="law"><span class="lawnum">4.2</span><div><p>A thrown ball scores <strong>two points</strong> if the shooter's last contact with the ground before release was entirely outside the outer edge of the Cinder line, and <strong>one point</strong> otherwise. A kicked ball (3.2) scores one point. A Still Shot scores one point.</p></div></div>
+<div class="law"><span class="lawnum">4.3</span><div><p>A ball that enters the Window after touching the coping, the Keep's exterior, or another player (of either team) scores for the team of the player who <em>last deliberately propelled it</em>, at the value determined by that player's position at release.</p></div></div>
+<div class="law"><span class="lawnum">4.4</span><div><p>A ball propelled by a defender into the Window — a deflection with the arm, a blocked shot that goes in — scores <strong>one point</strong> for the opposing team regardless of where the original shot came from.</p></div></div>
+<div class="law"><span class="lawnum">4.5</span><div><p>Play does not stop for a score. The ball is dead from the moment it crosses the Window plane until it crosses the Spout lip, and no player may touch the Keep or enter the Collar to reach it. The ball is live again at the Spout lip.</p></div></div>
+<p class="callout">Note on 4.3 and 4.4: a defender who deflects a two-point shot in has "saved" one point; a defender who reaches to block and tips it in has cost their team one. Both are correct. The rule that a deliberate pass off a defender scores for the passer's team prevents the "hide the ball among opponents" tactic that would otherwise let a team fire shots off the backs of defenders in the Cinder.</p>
+
+<h3>7.5 The Warden and the Ring</h3>
+<div class="law"><span class="lawnum">5.1</span><div><p>At most one player per team may be in the Ring (1.5 m to 3.0 m from the axis) at any time. That player is the Warden while in the Ring.</p></div></div>
+<div class="law"><span class="lawnum">5.2</span><div><p>The Warden wears the team's Warden bands. A player entering the Ring without the bands, or with a bandless teammate already in the Ring, is Crowding (§7.8).</p></div></div>
+<div class="law"><span class="lawnum">5.3</span><div><p>The Warden may be replaced only by a hand-off of the bands: the outgoing Warden must be outside the Ring and hand the bands to the incoming player before the incoming player enters. The bands may not be thrown.</p></div></div>
+<div class="law"><span class="lawnum">5.4</span><div><p>The Warden may not touch the Keep, may not enter the Collar, and may not reach across the Collar to interfere with a ball that is inside the plane of the Window. A hand or arm extended over the Collar to block a shot <em>before</em> it reaches the plane of the Window is legal.</p></div></div>
+<div class="law"><span class="lawnum">5.5</span><div><p>The Warden may not be contacted by any opponent. Contact with a Warden, other than incidental contact initiated by the Warden, is a major foul (§7.8).</p></div></div>
+<p class="callout">Note: the Warden has no more rights than any other player except protection from contact. The protection is necessary because the Ring is a narrow annulus (1.5 m wide) that two players from opposing teams share while running in circles, and without it the Ring would be a wrestling match. The band hand-off is deliberately slow so that changing Warden is a decision with a cost, not a free swap.</p>
+
+<h3>7.6 Occupancy</h3>
+<div class="law"><span class="lawnum">6.1</span><div><p>No player may enter the Collar (within 1.5 m of the axis) at any time, for any reason, whether or not the ball is in play.</p></div></div>
+<div class="law"><span class="lawnum">6.2</span><div><p>At most one player per team in the Ring (5.1).</p></div></div>
+<div class="law"><span class="lawnum">6.3</span><div><p>At most <strong>three players per team</strong> inside the Cinder line (within 8.0 m of the axis), counting the Warden. A player is inside if any part of either foot is on or inside the line.</p></div></div>
+<div class="law"><span class="lawnum">6.4</span><div><p>A player who is pushed or falls into an over-occupied zone is not Crowding provided they leave by the shortest route without playing the ball.</p></div></div>
+<div class="law"><span class="lawnum">6.5</span><div><p>A player who jumps from outside a zone, catches or shoots in the air over it, and lands inside it, is inside it on landing. Their shot value is determined by their take-off point (4.2).</p></div></div>
+<p class="callout">Note: the Cinder limit is the rule that shapes the sport most after the Keep itself. With six players inside 8 m — three per team — and eight outside, the game has an inner and an outer layer that must communicate. A team cannot flood the Cinder to defend or to attack. The number three was chosen because two is too few to both shadow the Window and mark the Warden, and four makes the Cinder a scrum.</p>
+
+<h3>7.7 Contact and defending</h3>
+<div class="law"><span class="lawnum">7.1</span><div><p>Gyre is a limited-contact sport. A defender may take a position in the path of the ball or of a player, may shadow, may extend the arms to block a pass or shot, and may attempt to take the ball from a player in possession by touching <em>the ball only</em>, with one or both hands.</p></div></div>
+<div class="law"><span class="lawnum">7.2</span><div><p>A defender may not hold, push, trip, charge, or use the body to obstruct a player not in possession. Shoulder-to-shoulder contact between two players moving in the same direction competing for a ball on the ground is permitted if neither uses the arms.</p></div></div>
+<div class="law"><span class="lawnum">7.3</span><div><p>A player in possession may not charge into a stationary defender, use a straight arm to fend off, or lead with the elbow.</p></div></div>
+<div class="law"><span class="lawnum">7.4</span><div><p>Contact above the shoulders is always a foul on the player who initiated it.</p></div></div>
+<div class="law"><span class="lawnum">7.5</span><div><p>No player may deliberately obstruct another player's view of the Halo or the Window. (A defender standing between an attacker and the Keep is not obstructing the view; a defender waving their hands in front of an attacker's face while the attacker is not in possession is.)</p></div></div>
+
+<h3>7.8 Fouls and sanctions</h3>
+<p>Fouls are minor or major. A minor foul is restarted with a free pass (§7.9.1) with the clock running. A major foul stops the clock and is restarted with a Still Shot (§7.9.4) to the fouled team; the offender is also sent to the bench for a two-minute exclusion during which their team plays with six.</p>
+
+<table>
+<tr><th style="width:10rem">Foul</th><th>Definition</th><th>Class</th></tr>
+<tr><td>Steps / Seconds</td><td>Exceeding four steps or four seconds in possession (3.3)</td><td>Minor</td></tr>
+<tr><td>Double release</td><td>Second release-and-recover (3.4)</td><td>Minor</td></tr>
+<tr><td>Foot lift</td><td>Lifting or playing an aerial ball with the leg (3.2)</td><td>Minor</td></tr>
+<tr><td>Crowding</td><td>Exceeding Ring or Cinder occupancy (6.2, 6.3), or bandless Ring entry (5.2)</td><td>Minor; major if it directly prevents a shot</td></tr>
+<tr><td>Holding / Pushing</td><td>Illegal contact with a player (7.2, 7.3)</td><td>Minor; major if the fouled player was shooting or in the Cinder with the Window open on them</td></tr>
+<tr><td>Warden contact</td><td>Any contact with an opposing Warden (5.5)</td><td>Major</td></tr>
+<tr><td>Plugging</td><td>Entering the Collar or touching the Keep (5.4, 6.1)</td><td>Major, always</td></tr>
+<tr><td>Dead-ball interference</td><td>Touching the ball between Window and Spout lip (4.5)</td><td>Major</td></tr>
+<tr><td>High contact</td><td>Contact above the shoulders (7.4)</td><td>Major; may be a dismissal</td></tr>
+<tr><td>Dissent / Simulation</td><td>At the Arbiter's discretion</td><td>Minor first, major thereafter</td></tr>
+</table>
+
+<div class="law"><span class="lawnum">8.1</span><div><p>Two major fouls by the same player in a match is a dismissal without replacement for the remainder of the match.</p></div></div>
+<div class="law"><span class="lawnum">8.2</span><div><p>Advantage: the Arbiter may allow play to continue after a foul if stopping it would disadvantage the fouled team. Advantage lapses after four seconds or when the ball changes hands. A major foul is always sanctioned with an exclusion even if advantage was played.</p></div></div>
+
+<h3>7.9 Restarts</h3>
+<div class="law"><span class="lawnum">9.1</span><div><p><strong>Free pass.</strong> Taken at the spot of the foul, or at the nearest point outside the Cinder line if the foul was inside it. The taker has four seconds from the Arbiter's signal. All opponents must be at least 3 m from the taker. The free pass may not be a shot at the Window. The Keep continues rotating. Occupancy limits apply.</p></div></div>
+<div class="law"><span class="lawnum">9.2</span><div><p><strong>Spout restart.</strong> Used after the clock has been stopped for any reason other than a major foul (injury, apparatus fault, ball over the coping when both teams are judged to have been out of possession). The Keepwright sets the Window to the heading the Arbiter indicates — normally the heading at the moment of the stoppage — and play restarts as a Spin (2.3) with players anywhere outside the Cinder.</p></div></div>
+<div class="law"><span class="lawnum">9.3</span><div><p><strong>Contested Spout.</strong> Used when the ball is lodged in the Keep or was in transit at the stoppage. Same as 9.2 but occupancy limits are suspended for the first three seconds after the ball crosses the Spout lip.</p></div></div>
+<div class="law"><span class="lawnum">9.4</span><div><p><strong>Still Shot.</strong> The Keepwright stops the Keep with the Window facing the shooter, who stands at any point on the Cinder line of their choosing. All other players stand outside the Cinder. The shooter has five seconds from the whistle to throw. The shot scores one point if it enters. Whether or not it scores, the Keep restarts rotation immediately, the ball is live (a miss rebounds off the exterior or curtain; a score exits the Spout), and occupancy limits are suspended for three seconds.</p></div></div>
+<p class="callout">Note on 9.4: the Still Shot is deliberately worth one point, not two, and is deliberately not a stop in play afterwards. A major foul in Gyre costs a team a near-certain point <em>and</em> two minutes with six players, which is the real sanction; making the shot worth two would make fouling in the Cinder catastrophic and would encourage simulation.</p>
+
+<h3>7.10 Substitution</h3>
+<div class="law"><span class="lawnum">10.1</span><div><p>Substitutions are rolling and unlimited, through the team's gate only. The incoming player may not cross the coping until the outgoing player has both feet outside it. The outgoing player must exit at the gate.</p></div></div>
+<div class="law"><span class="lawnum">10.2</span><div><p>A substitution error (early entry, wrong gate, eight players) is Crowding, minor.</p></div></div>
+<div class="law"><span class="lawnum">10.3</span><div><p>An excluded player serving two minutes may not be substituted for; their team plays with six until the exclusion ends. The excluded player re-enters through the gate on the timekeeper's signal.</p></div></div>
+
+<h2 id="s8"><span class="n">8</span>Scoring geometry</h2>
+
+<p>This section works out, from the apparatus dimensions, what the shooting problem actually is. Coaches should read it; players will learn it in their hands, but it explains why certain spots on the pitch matter.</p>
+
+<h3>8.1 The acceptance cone</h3>
+
+<p>The Window is a 0.45 m wide slot backed by a 0.30 m Throat. A ball of diameter <em>d</em> = 0.18 m arriving at an angle α from the Window's outward normal sees a projected clear width, for a straight rectangular throat of width <em>w</em> and depth <em>t</em>, of approximately</p>
+
+<p style="text-align:center;font-style:italic">w · cos α − t · sin α</p>
+
+<p>and passes if that is at least <em>d</em>. With <em>w</em> = 0.45, <em>t</em> = 0.30, <em>d</em> = 0.18:</p>
+
+<table>
+<tr><th class="num">α</th><th class="num">Projected width (m)</th><th>Passes?</th></tr>
+<tr><td class="num">0°</td><td class="num">0.450</td><td>Yes — 0.27 m of slack</td></tr>
+<tr><td class="num">15°</td><td class="num">0.357</td><td>Yes</td></tr>
+<tr><td class="num">25°</td><td class="num">0.281</td><td>Yes</td></tr>
+<tr><td class="num">30°</td><td class="num">0.240</td><td>Yes</td></tr>
+<tr><td class="num">35°</td><td class="num">0.197</td><td>Yes — marginal</td></tr>
+<tr><td class="num">36.5°</td><td class="num">0.180</td><td>Limit</td></tr>
+<tr><td class="num">40°</td><td class="num">0.152</td><td>No</td></tr>
+</table>
+
+<p>So the theoretical acceptance half-angle is <strong>≈36°</strong>, a cone of about 72°. That is a geometric limit for a ball placed dead centre; a real shot has dispersion, and a ball that clips the throat wall at 30° loses energy and may drop short of the curtain. Treat <strong>±30°</strong> as the practical shooting cone and ±36° as the outer limit where a lucky shot can still fall in.</p>
+
+<figure>
+<svg viewBox="0 0 640 500" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Plan view of the acceptance cone sweeping the Cinder and Field, with three shooters">
+  <!-- pitch context: scale 20 px/m; keep at (320,340) -->
+  <circle cx="320" cy="340" r="160" fill="#D9E7E4" stroke="#285C58" stroke-width="2"/>
+  <circle cx="320" cy="340" r="60" fill="none" stroke="#285C58" stroke-width="1.5"/>
+  <circle cx="320" cy="340" r="30" fill="none" stroke="#C43A2F" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <circle cx="320" cy="340" r="16" fill="#1B2B33"/>
+  <!-- window normal up -->
+  <!-- cone ±36° from vertical, length 300 -->
+  <path d="M320 340 L143.7 97.3 A300 300 0 0 1 496.3 97.3 Z" fill="#E7B23D" fill-opacity=".28" stroke="none"/>
+  <!-- practical ±30 -->
+  <path d="M320 340 L170 80.2 A300 300 0 0 1 470 80.2 Z" fill="#E7B23D" fill-opacity=".35" stroke="#E7B23D" stroke-width="1.5"/>
+  <line x1="320" y1="340" x2="320" y2="40" stroke="#1B2B33" stroke-width="1" stroke-dasharray="6 4"/>
+  <line x1="320" y1="340" x2="143.7" y2="97.3" stroke="#1B2B33" stroke-width="1" stroke-dasharray="2 3"/>
+  <line x1="320" y1="340" x2="496.3" y2="97.3" stroke="#1B2B33" stroke-width="1" stroke-dasharray="2 3"/>
+  <!-- window mark -->
+  <rect x="313" y="322" width="14" height="5" fill="#E7B23D"/>
+  <!-- rotation arrow -->
+  <path d="M355 300 A50 50 0 0 1 375 350" fill="none" stroke="#1B2B33" stroke-width="1.5"/>
+  <path d="M375 350 l-7 -5 l-1 8 z" fill="#1B2B33"/>
+  <text x="392" y="330" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#1B2B33">6°/s</text>
+  <!-- shooters -->
+  <!-- A: 6 m, 10 deg right: x=320+120 sin10=340.8, y=340-120cos10=221.8 -->
+  <circle cx="340.8" cy="221.8" r="9" fill="#1F5FA8" stroke="#fff" stroke-width="2"/>
+  <text x="356" y="226" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#1B2B33">A — 6 m, 10° off: in cone, 1 pt</text>
+  <!-- B: 11 m, -20 deg: x=320-220 sin20= 244.8, y=340-220cos20=133.3 -->
+  <circle cx="244.8" cy="133.3" r="9" fill="#1F5FA8" stroke="#fff" stroke-width="2"/>
+  <text x="120" y="120" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#1B2B33">B — 11 m, 20° off: in cone, 2 pts</text>
+  <!-- C: 12 m, 55 deg: x=320+240 sin55=516.6, y=340-240cos55=202.3 -->
+  <circle cx="516.6" cy="202.3" r="9" fill="#1F5FA8" stroke="#fff" stroke-width="2"/>
+  <text x="440" y="235" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#1B2B33">C — 12 m, 55° off: closed.</text>
+  <text x="440" y="249" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#1B2B33">Window reaches C in ≈3 s (clockwise)</text>
+  <!-- angle labels -->
+  <text x="320" y="30" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#1B2B33" text-anchor="middle">heading</text>
+  <text x="200" y="90" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33">±30° practical</text>
+  <text x="440" y="90" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33">±36° limit</text>
+  <text x="320" y="470" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#1B2B33" text-anchor="middle">Cinder line, 8 m</text>
+  <text x="320" y="412" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33" text-anchor="middle">Ring 3 m</text>
+</svg>
+<figcaption>Figure 8.1 — The acceptance cone in plan, 1:50. The lit segment of the Halo corresponds to the shaded wedge. The wedge rotates rigidly with the Keep; a shooter is "open" when they are inside it and "closed" when outside. Shooter C is closed now but the wedge's leading edge reaches them in about three seconds — which is exactly how long a pass-and-catch takes.</figcaption>
+</figure>
+
+<h3>8.2 The window in time</h3>
+
+<p>At 6°/s a 72° cone passes over a fixed point in 12.0 s; the practical 60° cone in 10.0 s. Every point on the pitch is therefore open for roughly <strong>ten to twelve seconds in every sixty</strong>, and closed for the other fifty. The "eleven-second window" of the Halo is the number players learn first.</p>
+
+<p>The important consequence is that the opening is <em>not</em> simultaneous across the pitch. The cone's leading edge arrives at a point 30° "downstream" (in the rotation direction) five seconds later than at the current heading. A team can therefore pass the ball 30° around the Keep and arrive as the Window arrives — or, more elegantly, pass it 30° <em>upstream</em>, to a player who was open five seconds ago and is about to close, which the defence has stopped watching.</p>
+
+<h3>8.3 Leading the Window</h3>
+
+<p>A thrown ball takes time to cross the pitch and the Window moves in the meantime. The required lead is small but not zero:</p>
+
+<table>
+<tr><th class="num">Distance</th><th class="num">Ball speed</th><th class="num">Flight time</th><th class="num">Window moves</th></tr>
+<tr><td class="num">4 m</td><td class="num">10 m/s</td><td class="num">0.40 s</td><td class="num">2.4°</td></tr>
+<tr><td class="num">8 m</td><td class="num">14 m/s</td><td class="num">0.57 s</td><td class="num">3.4°</td></tr>
+<tr><td class="num">12 m</td><td class="num">15 m/s</td><td class="num">0.80 s</td><td class="num">4.8°</td></tr>
+<tr><td class="num">16 m</td><td class="num">16 m/s</td><td class="num">1.00 s</td><td class="num">6.0°</td></tr>
+</table>
+
+<p>Against a ±30° cone these are minor — a shooter at the centre of the cone doesn't need to think about lead at all. A shooter at the trailing edge of the cone, though, is shooting at a Window that is about to close on them and 5° of rotation can be the difference; whereas a shooter at the leading edge gains 5° of margin during flight. <strong>Shoot early into the cone, not late.</strong> Rotation direction therefore matters and reverses each Turn, which is why 1.2 alternates it.</p>
+
+<h3>8.4 The vertical problem</h3>
+
+<p>The Window's sill is at 1.20 m and its head at 1.80 m. From 8 m a ball must arrive in that 0.60 m band. A flat throw released at 1.9 m (a raised arm on a 1.75 m player) at 14 m/s drops about 1.6 m over 8 m of flight under gravity — it will hit the drum below the sill. The practical shot is therefore a slight upward release with a flat-ish arc, apex around 2.2 m, arriving at the Window on a descending path of about 15° — or, from close range, a straight push. Because the Throat is 0.30 m deep and 0.60 m tall, the vertical acceptance is very generous (over 45° of arrival angle) and this is not a limiting factor in the way lateral angle is; it is mentioned so that coaches understand why the two-point shot from 12–15 m is a lob and the one-point shot from 4 m is a jab.</p>
+
+<h3>8.5 Where to stand: a value map</h3>
+
+<p>Combining the above: the value of a position is (points if scored) × (probability of scoring from there) × (fraction of time the position is open). The last term is a constant ~0.18 for every position. Points are 1 inside 8 m and 2 outside. Probability falls with distance and with the angular width the Warden can cover. Design-play data (n = 220 shots, unreleased) puts the sweet spot at <strong>8.5–10 m, dead centre of the cone</strong>: just outside the Cinder line for two points, close enough that the cone is wide in linear terms (a 60° cone is 9 m across at 9 m range — a Warden cannot cover it), and inside the range at which a good thrower is reliably accurate. This is the region marked in §10 as the "shelf."</p>
+
+<h2 id="s9"><span class="n">9</span>Tempo and timing</h2>
+
+<figure>
+<svg viewBox="0 0 640 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Timing diagram of Window heading over one minute with the open interval for a shooter at 3 o'clock">
+  <!-- axes: x 60..600 = 0..60 s; y 200..40 = 0..360 deg -->
+  <line x1="60" y1="200" x2="600" y2="200" stroke="#1B2B33" stroke-width="1.5"/>
+  <line x1="60" y1="200" x2="60" y2="40" stroke="#1B2B33" stroke-width="1.5"/>
+  <!-- y ticks -->
+  <g font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33" text-anchor="end">
+    <text x="54" y="204">12</text>
+    <text x="54" y="164">3</text>
+    <text x="54" y="124">6</text>
+    <text x="54" y="84">9</text>
+    <text x="54" y="44">12</text>
+  </g>
+  <g stroke="#C9D3D0" stroke-width="1">
+    <line x1="60" y1="160" x2="600" y2="160"/>
+    <line x1="60" y1="120" x2="600" y2="120"/>
+    <line x1="60" y1="80" x2="600" y2="80"/>
+    <line x1="60" y1="40" x2="600" y2="40"/>
+  </g>
+  <!-- x ticks every 10s -->
+  <g font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33" text-anchor="middle">
+    <text x="60" y="218">0 s</text>
+    <text x="150" y="218">10</text>
+    <text x="240" y="218">20</text>
+    <text x="330" y="218">30</text>
+    <text x="420" y="218">40</text>
+    <text x="510" y="218">50</text>
+    <text x="600" y="218">60</text>
+  </g>
+  <!-- open band for shooter at 3 o'clock (90°): heading 54°..126° => t 9..21 s => x 141..249; y band 90±36 => y = 200 - deg*(160/360): 54° -> 176, 126° -> 144 -->
+  <rect x="141" y="40" width="108" height="160" fill="#E7B23D" fill-opacity=".25"/>
+  <rect x="60" y="144" width="540" height="32" fill="#E7B23D" fill-opacity=".25"/>
+  <!-- heading line: 0 -> 360 over 60 s -->
+  <line x1="60" y1="200" x2="600" y2="40" stroke="#285C58" stroke-width="3"/>
+  <!-- shooter's bearing line at 3 (90° => y=160) -->
+  <line x1="60" y1="160" x2="600" y2="160" stroke="#1F5FA8" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="604" y="164" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1F5FA8">shooter at 3</text>
+  <!-- annotation -->
+  <text x="195" y="60" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#1B2B33" text-anchor="middle">open 9 s → 21 s</text>
+  <text x="195" y="74" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33" text-anchor="middle">(12 s of 60)</text>
+  <text x="440" y="100" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#285C58">Window heading, clockwise Turn</text>
+  <text x="20" y="30" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" fill="#1B2B33">heading (o'clock)</text>
+</svg>
+<figcaption>Figure 9.1 — Heading against time for one revolution in a clockwise Turn, starting from 12. A shooter standing at 3 o'clock (heading 90°) is inside the ±36° cone from t = 9 s to t = 21 s. Shift the dashed line to any other bearing and the open interval slides accordingly; it is always 12 s long and always begins 5 s later for every 30° further clockwise.</figcaption>
+</figure>
+
+<h3>9.1 Expected scoring rate</h3>
+<p>Forty-five minutes of running time is 45 revolutions. If each revolution produced one clean scoring opportunity per team and conversion were 40%, the match would produce roughly 36 scores. Design play has run well below that — a 15-minute Turn typically produces four to eight scores across both teams, or 12–24 per match, at a mean value of about 1.4 points per score — because the Spout hand-off means the scoring team usually loses the ball, and possessions are longer than one revolution. Targets for Rev 1.0 are 15–25 scores per match and a mean total of 24–36 points. If playtests come in far below the lower bound, the first lever to pull is rotation speed (faster gives more openings), then Throat depth (shallower gives a wider cone).</p>
+
+<h3>9.2 Rhythm of a possession</h3>
+<p>The unit of Gyre time is the revolution, and a possession has a shape within it. Broadly: the team collects the ball at the Spout (heading θ + 180°) and the Window is by definition as far from them as it can be; they have 30 s until the Window reaches them if they stay put, or they can move against the rotation and meet it in ~15 s. The defending team's job during those seconds is to set up its Warden and its two Cinder defenders on the arc the Window will sweep. The attacking team's job is to arrive on that arc with more players, or with a player the defence hasn't accounted for, or to fake arrival on the obvious arc and shoot from the trailing edge of the previous one.</p>
+
+<h2 id="s10"><span class="n">10</span>Tactics and formations</h2>
+
+<p>None of the following is law. It is what the laws produced when the game was walked through on paper and with a small group, and it is given so that a first team has somewhere to start and a first coach has vocabulary. Expect all of it to be wrong within a season.</p>
+
+<h3>10.1 Emergent roles</h3>
+<table>
+<tr><th style="width:8rem">Role</th><th>Where</th><th>Job</th></tr>
+<tr><td>Warden</td><td>Ring (1.5–3 m)</td><td>Orbits the Keep. On defence, stays between the live shooter and the Window and uses reach over the Collar to block. On attack, is the last-resort dump pass and the one-point jab option. Physically the hardest role: constant lateral movement in a 1.5 m corridor shared with an opponent.</td></tr>
+<tr><td>Pivots (×2)</td><td>Cinder (3–8 m)</td><td>The Cinder allows three per team; the Warden is one. The other two are pivots: on attack they pull defenders and take the one-point shot; on defence they close the shelf and take away the pass to the Warden. They rotate with the Window but on a wider orbit, so they must move faster than the Warden to keep pace — about 0.75 m/s at 7 m radius, a brisk walk, but for 15 minutes.</td></tr>
+<tr><td>Shelf shooters (×2)</td><td>Field, 8–11 m</td><td>The two-point specialists. Live on the arc just outside the Cinder line, moving to meet the cone. The best one on the team is the "clock" — the player the others read.</td></tr>
+<tr><td>Anchor</td><td>Field/Verge, on the Spout side</td><td>Stands opposite the Window: where the ball will come out if anyone scores. Collects the Spout, or denies it to the opponent's anchor. Also the deep outlet for a team under pressure. Often the tallest player, because the Spout side is also where a defender cannot be a shot-blocker and where long rebounds off the coping arrive.</td></tr>
+<tr><td>Runner</td><td>Everywhere else</td><td>The free player. Carries the ball around the Keep, wall-passes, fills whichever zone has a vacancy. Usually the fastest player.</td></tr>
+</table>
+
+<h3>10.2 Base formation: the Sweep (2–2–1–1–W)</h3>
+
+<figure>
+<svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Formation diagram: Sweep, attacking team blue and defending team red around the Keep with Window at 12">
+  <!-- scale 10 px/m, keep at (210,210) -->
+  <circle cx="210" cy="210" r="180" fill="#285C58"/>
+  <circle cx="210" cy="210" r="180" fill="none" stroke="#1B2B33" stroke-width="4"/>
+  <circle cx="210" cy="210" r="150" fill="none" stroke="#E7B23D" stroke-width="1" stroke-dasharray="5 4"/>
+  <circle cx="210" cy="210" r="80" fill="#1F4A47" stroke="#E7B23D" stroke-width="2"/>
+  <circle cx="210" cy="210" r="30" fill="#163936" stroke="#E7B23D" stroke-width="1.5"/>
+  <circle cx="210" cy="210" r="15" fill="none" stroke="#C43A2F" stroke-width="1.5"/>
+  <circle cx="210" cy="210" r="8" fill="#1B2B33"/>
+  <!-- cone ±30 -->
+  <path d="M210 210 L120 54.1 A180 180 0 0 1 300 54.1 Z" fill="#E7B23D" fill-opacity=".3"/>
+  <rect x="206" y="199" width="8" height="4" fill="#E7B23D"/>
+  <!-- Team A blue -->
+  <g font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#fff" text-anchor="middle" dominant-baseline="middle">
+    <circle cx="210" cy="185" r="9" fill="#1F5FA8" stroke="#fff" stroke-width="1.5"/><text x="210" y="186">W</text>
+    <circle cx="171.4" cy="164" r="9" fill="#1F5FA8" stroke="#fff" stroke-width="1.5"/><text x="171.4" y="165">P</text>
+    <circle cx="248.6" cy="164" r="9" fill="#1F5FA8" stroke="#fff" stroke-width="1.5"/><text x="248.6" y="165">P</text>
+    <circle cx="181.5" cy="103.7" r="9" fill="#1F5FA8" stroke="#fff" stroke-width="1.5"/><text x="181.5" y="104.7">S</text>
+    <circle cx="238.5" cy="103.7" r="9" fill="#1F5FA8" stroke="#fff" stroke-width="1.5"/><text x="238.5" y="104.7">S</text>
+    <circle cx="251" cy="322.8" r="9" fill="#1F5FA8" stroke="#fff" stroke-width="1.5"/><text x="251" y="323.8">A</text>
+    <circle cx="116" cy="244.2" r="9" fill="#1F5FA8" stroke="#fff" stroke-width="1.5"/><text x="116" y="245.2">R</text>
+  </g>
+  <!-- Team B red -->
+  <g font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#fff" text-anchor="middle" dominant-baseline="middle">
+    <circle cx="200.8" cy="184.6" r="9" fill="#C43A2F" stroke="#fff" stroke-width="1.5"/><text x="200.8" y="185.6">W</text>
+    <circle cx="210" cy="140" r="9" fill="#C43A2F" stroke="#fff" stroke-width="1.5"/><text x="210" y="141">P</text>
+    <circle cx="270" cy="210" r="9" fill="#C43A2F" stroke="#fff" stroke-width="1.5"/><text x="270" y="211">P</text>
+    <circle cx="139.3" cy="139.3" r="9" fill="#C43A2F" stroke="#fff" stroke-width="1.5"/><text x="139.3" y="140.3">S</text>
+    <circle cx="280.7" cy="139.3" r="9" fill="#C43A2F" stroke="#fff" stroke-width="1.5"/><text x="280.7" y="140.3">S</text>
+    <circle cx="210" cy="300" r="9" fill="#C43A2F" stroke="#fff" stroke-width="1.5"/><text x="210" y="301">A</text>
+    <circle cx="313.9" cy="270" r="9" fill="#C43A2F" stroke="#fff" stroke-width="1.5"/><text x="313.9" y="271">R</text>
+  </g>
+  <!-- ball with blue S right -->
+  <circle cx="252" cy="96" r="4" fill="#E7B23D" stroke="#1B2B33" stroke-width="1"/>
+  <!-- legend -->
+  <g font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#1B2B33">
+    <circle cx="430" cy="60" r="7" fill="#1F5FA8"/><text x="444" y="64">In possession (blue)</text>
+    <circle cx="430" cy="84" r="7" fill="#C43A2F"/><text x="444" y="88">Defending (red)</text>
+    <text x="420" y="118" font-weight="600">W</text><text x="444" y="118">Warden, Ring</text>
+    <text x="420" y="138" font-weight="600">P</text><text x="444" y="138">Pivot, Cinder</text>
+    <text x="420" y="158" font-weight="600">S</text><text x="444" y="158">Shelf shooter, 8–11 m</text>
+    <text x="420" y="178" font-weight="600">A</text><text x="444" y="178">Anchor, Spout side</text>
+    <text x="420" y="198" font-weight="600">R</text><text x="444" y="198">Runner</text>
+    <rect x="422" y="216" width="16" height="10" fill="#E7B23D" fill-opacity=".4" stroke="#E7B23D"/><text x="444" y="225">Live cone, ±30°</text>
+    <text x="420" y="260" font-size="10">Window at 12, rotating clockwise.</text>
+    <text x="420" y="274" font-size="10">Blue's right-hand S has the ball at</text>
+    <text x="420" y="288" font-size="10">the leading edge of the cone. Red's</text>
+    <text x="420" y="302" font-size="10">Warden is inside blue's Warden,</text>
+    <text x="420" y="316" font-size="10">shading the shooter's line. Red's</text>
+    <text x="420" y="330" font-size="10">anchor is already on the Spout side.</text>
+  </g>
+</svg>
+<figcaption>Figure 10.1 — The Sweep, both teams. Blue attacks with two pivots either side of the cone axis, two shelf shooters at 11 m on the leading and trailing edges, an anchor pre-positioned at the Spout, and a runner in the empty half. Red mirrors it defensively: Warden inside, one pivot high at 7 m on the axis, one pivot wide to the leading edge, shooters marking shooters. Note both teams already have a player opposite the Window; the Spout hand-off is anticipated by everyone.</figcaption>
+</figure>
+
+<p>The Sweep is called that because the whole formation rotates with the Keep. Every player has an angular position relative to the heading, not a fixed spot on the pitch, and the team turns as a unit at 6°/s. In practice teams don't rotate continuously — they hold position while the Window is far away, then move to meet it — which produces a characteristic accordion rhythm of stillness and rush.</p>
+
+<h3>10.3 Named plays</h3>
+
+<h4>Meet</h4>
+<p>The default. Collect the Spout, hold the ball on the far side, and move the whole formation against the rotation to intercept the cone at the shelf ~15 s later. Simple, and it gives the defence 15 s to set. Used when a team is ahead and wants a slow game.</p>
+
+<h4>Trail</h4>
+<p>Shoot from the trailing edge of the cone rather than the leading edge. Defenders naturally drift toward where the Window is going; a shooter who stays where it has just been is often unmarked for the last three seconds of the opening. Higher-variance because the lead (§8.3) works against you: the shot must go early and flat.</p>
+
+<h4>Double shelf</h4>
+<p>Both shelf shooters on the same side of the cone, 3 m apart, forcing the one defending shooter to choose. Costs you the anchor (someone has to be the second shooter), so a score hands the Spout to the opponent for free. Worth it when a two-pointer is needed.</p>
+
+<h4>Wall and go</h4>
+<p>Throw the ball off the coping ahead of a runner sprinting along the Verge, timed so that the runner and the ball arrive at the leading edge of the cone together. Beats a defence that is watching the ball carrier. The coping rebound is reliable because 3.7 makes it live and the wall is flat and vertical.</p>
+
+<h4>Spout press</h4>
+<p>Defensive. Put two players (anchor and runner) at the Spout side <em>before</em> the opponent scores, so that the ejected ball is contested three-on-one. Concedes the shot, wins the ball. This is Gyre's equivalent of the fast break: a team that is content to trade one-pointers for possession can run the press all match. Counter: the scoring team's own anchor, or a deliberate miss that rebounds off the Keep's exterior to a pivot.</p>
+
+<h4>Band switch</h4>
+<p>Handing the Warden bands (5.3) to a fresh player as the cone approaches. The outgoing Warden steps out at the trailing edge; the incoming one enters at the leading edge. Executed well, the defence's Warden has just been orbiting against a player who is now gone and must reacquire a new one at close range. Executed badly, it's Crowding.</p>
+
+<h3>10.4 Defensive principles</h3>
+<ol>
+<li><strong>Own the axis.</strong> The Warden stands on the line from the heading to the pitch centre and orbits with it. The high pivot stands 5–7 m out on the same line. Between them they take away the shot from the centre of the cone, which is the highest-percentage shot in the game.</li>
+<li><strong>Concede the edges, shade the lead.</strong> Both edges of the cone cannot be covered by three players inside the Cinder. Give up the trailing edge (the shooter there is fighting the rotation) and put the wide pivot on the leading edge.</li>
+<li><strong>Anchor early.</strong> Somebody must be at the Spout before the shot. If a team scores and the Spout is uncontested, they have scored twice.</li>
+<li><strong>Don't foul in the cone.</strong> A minor holding foul on a player who is not in the cone is a free pass with the clock running and the Window still moving — cheap. The same foul on a player inside the cone is a major (see the table in §7.8) and costs a point and two minutes.</li>
+</ol>
+
+<h2 id="s11"><span class="n">11</span>Officiating</h2>
+
+<h3>11.1 Crew</h3>
+<table>
+<tr><th>Official</th><th>Position</th><th>Responsibilities</th></tr>
+<tr><td>Arbiter</td><td>On the pitch, in the Field, opposite the Window (i.e. on the Spout side), orbiting with the Keep</td><td>Everything. Sole judge of scores, fouls, and advantage. The Arbiter orbits so that they always look through the Cinder toward the live cone and can see both Wardens and the shooter's line.</td></tr>
+<tr><td>Wing 1 / Wing 2</td><td>On the coping, at the clock positions currently 90° either side of the heading, moving with it</td><td>Cinder line (shot value and occupancy), coping rebounds vs over-the-top, substitutions at their gate. Each Wing is responsible for the half of the pitch on their side of the axis.</td></tr>
+<tr><td>Timekeeper</td><td>Table</td><td>Match clock, exclusion clocks, scoring record, communication with Keepwright.</td></tr>
+<tr><td>Keepwright</td><td>Apparatus console, beside the table</td><td>Keep operation, Still Shot positioning, Spout restarts, sensor log, safety stop.</td></tr>
+</table>
+
+<p>The Arbiter and Wings orbit. This is unusual and is the reason the Arbiter is on the pitch and not outside it: the correct viewing position for Gyre is a moving one, and the coping is too far away to judge the Ring. The Arbiter's orbit is at 10–14 m radius, on the Spout side; the ball is rarely there when the Window is open, and the view across the Keep to the cone is unobstructed.</p>
+
+<h3>11.2 Signals</h3>
+<table>
+<tr><th style="width:10rem">Signal</th><th>Meaning</th></tr>
+<tr><td>Arm raised, one finger</td><td>One-point score</td></tr>
+<tr><td>Both arms raised, two fingers each</td><td>Two-point score</td></tr>
+<tr><td>Arm raised, hand flat, then point to team bench</td><td>Score, followed by the scoring team</td></tr>
+<tr><td>Arms crossed at wrist, low</td><td>No score (ball did not cross the plane / Warden interference / dead ball)</td></tr>
+<tr><td>Hand tapping the opposite forearm, four fingers</td><td>Steps or seconds</td></tr>
+<tr><td>Hand rolling, palm down</td><td>Double release</td></tr>
+<tr><td>Both hands pressing down, then point to zone</td><td>Crowding, with the zone indicated</td></tr>
+<tr><td>Fist clenched, arm extended toward the Keep</td><td>Plugging — major</td></tr>
+<tr><td>Arm horizontal, pointing along the direction of the free pass</td><td>Free pass to that team, taken here</td></tr>
+<tr><td>Both arms extended horizontally, then clock stopped by the timekeeper</td><td>Major foul; Still Shot to follow</td></tr>
+<tr><td>Two fingers held up to the offender then to the bench</td><td>Two-minute exclusion</td></tr>
+<tr><td>Hand describing a circle overhead</td><td>Spout restart; Keepwright sets heading as indicated</td></tr>
+<tr><td>Hand flat, palm forward, held</td><td>Advantage, play on</td></tr>
+</table>
+
+<h3>11.3 Common judgement problems</h3>
+<ul>
+<li><strong>Was the ball across the plane?</strong> The Arbiter's view is from the Spout side and cannot see the Window face. Use S1 (Throat beam) as primary evidence; the Wings, at 90° to the heading, see the Window face obliquely and confirm. Where all three disagree, no score.</li>
+<li><strong>Warden reach.</strong> A Warden's hand over the Collar is legal until the ball crosses the Window plane; a hand that is <em>inside</em> the Throat (i.e. between the drum face and the beam) when it deflects a ball is Plugging. The IR beam log shows whether the beam broke before or after the deflection; the Arbiter may consult the Keepwright at the next stoppage but rules in real time.</li>
+<li><strong>Shot value on a jump.</strong> Wings judge take-off, not landing (6.5). A player who jumps from 8.2 m and lands at 7.6 m has taken a two-point shot and is now inside the Cinder for occupancy purposes.</li>
+<li><strong>Occupancy in transition.</strong> Rapid changes of Cinder occupancy are hard to count. The convention is that a team is not Crowding unless a fourth player is fully inside the line and <em>plays the ball or a player</em>; a fourth player who is passing through, or who arrives as one leaves, is left alone.</li>
+</ul>
+
+<h2 id="s12"><span class="n">12</span>Statistics specification</h2>
+
+<p>The Keep is instrumented (S1, S2, S3), so every score has a timestamp and a heading for free. The following are the events the scorer's table records for each match; the derived statistics that follow are computable from them.</p>
+
+<h3>12.1 Event log</h3>
+<table>
+<tr><th>Event</th><th>Fields</th></tr>
+<tr><td><code>SCORE</code></td><td>time, turn, team, player, points (1/2), heading at entry (S3), shooter radius (Wing estimate, 0.5 m bins), shooter angular offset from heading (signed, 5° bins), kicked (bool), deflected (bool)</td></tr>
+<tr><td><code>SHOT</code></td><td>as SCORE, plus outcome: <code>miss_wide</code>, <code>miss_short</code>, <code>blocked_warden</code>, <code>blocked_other</code>, <code>rim</code> (struck Throat edge)</td></tr>
+<tr><td><code>SPOUT</code></td><td>time, heading, team collecting, contested (bool), seconds from lip to first touch</td></tr>
+<tr><td><code>TURNOVER</code></td><td>time, team losing, cause: <code>intercept</code>, <code>strip</code>, <code>steps</code>, <code>seconds</code>, <code>double_release</code>, <code>coping_out</code>, <code>spout_lost</code></td></tr>
+<tr><td><code>FOUL</code></td><td>time, offender, class, type, in_cone (bool), sanction</td></tr>
+<tr><td><code>BAND</code></td><td>time, team, outgoing, incoming (Warden change)</td></tr>
+<tr><td><code>SUB</code></td><td>time, team, out, in</td></tr>
+</table>
+
+<h3>12.2 Derived statistics</h3>
+<table>
+<tr><th style="width:12rem">Statistic</th><th>Definition</th><th>Why it matters</th></tr>
+<tr><td>Points per revolution (PPR)</td><td>Team points ÷ Keep revolutions while in possession</td><td>The pace statistic. Replaces "points per possession" because a possession's natural length is one revolution</td></tr>
+<tr><td>Cone conversion</td><td>Scores ÷ shots taken from inside ±30°</td><td>Shooting quality with geometry controlled for</td></tr>
+<tr><td>Edge ratio</td><td>Shots from the leading half of the cone ÷ shots from the trailing half</td><td>Whether a team is leading the Window (§8.3) or fighting it</td></tr>
+<tr><td>Spout retention</td><td>Own Spouts collected ÷ own scores</td><td>Whether a team's scoring costs it possession. A team above 50% is anchoring well</td></tr>
+<tr><td>Spout steal</td><td>Opponent Spouts collected ÷ opponent scores</td><td>The Spout press (§10.3) measured</td></tr>
+<tr><td>Warden block rate</td><td>Shots blocked by Warden ÷ opponent shots in cone while Warden was on axis</td><td>Individual Warden quality</td></tr>
+<tr><td>Orbit load</td><td>Estimated angular distance travelled by the Warden per Turn (from BAND events and heading log)</td><td>Fatigue management — a Warden who has orbited 20 full revolutions in a Turn needs a band switch</td></tr>
+<tr><td>Cone-foul rate</td><td>Fouls committed with <code>in_cone = true</code> ÷ total fouls</td><td>Defensive discipline; the expensive fouls</td></tr>
+</table>
+
+<h2 id="s13"><span class="n">13</span>Variants</h2>
+
+<h3>13.1 Street Gyre (5-a-side)</h3>
+<p>Pitch radius 12 m, Cinder line at 6 m, Ring 2.5 m, Collar 1.2 m. Cinder occupancy two per team (Warden plus one). Two Turns of 12 minutes. Same Keep. This is the variant most likely to be played, because a 24 m circle fits inside a basketball court's markings with the Keep at centre circle — the three-point arc is 6.75 m from the basket and can stand in for the Cinder line with a 0.75 m error that nobody will mind.</p>
+
+<h3>13.2 Fast Gyre</h3>
+<p>Rotation at 1.5 rev/min (9°/s). Windows of 8 s every 40 s. Higher scoring, more chaotic, harder to officiate. Suggested for exhibition play and for youth, where the shorter attention cycle helps.</p>
+
+<h3>13.3 Two-Window Gyre</h3>
+<p>A Keep with two Windows 180° apart (and two Spouts, each 90° from the Windows). Every point on the pitch is open twice a minute. The Spout hand-off is no longer to the far side of the pitch but to the side; formation geometry changes completely. This is the variant most worth prototyping after the base game, and the one whose consequences are hardest to predict on paper — with two Windows the two teams may effectively specialise on one each, which would reinvent the two-goal skeleton the sport was designed to escape. It may need a rule that a team cannot score in the same Window twice in succession.</p>
+
+<h3>13.4 Still Gyre</h3>
+<p>The manual fallback (§4.3). The Keep is rotated by hand by the Keepwright one clock position (30°) every 5 s. Play is legal but jerky. Included in this document so that a match interrupted by an apparatus fault has a defined way to finish.</p>
+
+<h3>13.5 Half-Keep (training)</h3>
+<p>A fixed, non-rotating drum with the Window at a set heading and the Keepwright calling headings by whistle. Used for shooting practice, Warden footwork, and teaching the acceptance cone to new players before they see it move.</p>
+
+<h2 id="s14"><span class="n">14</span>Open questions and playtest plan</h2>
+
+<p>Everything below is a number or rule the designers are not confident in, listed with the direction of likely adjustment and the observation that would trigger it.</p>
+
+<table>
+<tr><th style="width:12rem">Parameter</th><th>Rev 1.0 value</th><th>Concern</th><th>Adjust if…</th></tr>
+<tr><td>Rotation speed</td><td>1 rev/min</td><td>Might be too slow — 50 s of "closed" per position could produce long, static possessions</td><td>Mean possession &gt; 1.5 revolutions → try 1.25 rev/min</td></tr>
+<tr><td>Throat depth</td><td>0.30 m (±36° cone)</td><td>Cone may be too wide to make defence meaningful, or too narrow to make long shots viable</td><td>Two-point conversion &gt; 40% → deepen to 0.35 m; &lt; 15% → shallow to 0.25 m</td></tr>
+<tr><td>Cinder occupancy</td><td>3 per team</td><td>Three might allow a defence to seal the cone with Warden + 2 and make one-pointers impossible</td><td>One-point conversion &lt; 25% → raise to 4 and widen the Cinder to 9 m</td></tr>
+<tr><td>Warden contact protection</td><td>Absolute</td><td>Could be exploited: a Warden who initiates contact and draws the major</td><td>&gt;1 Warden-contact major per match with disputed initiation → require the Wing to confirm initiation</td></tr>
+<tr><td>Four-and-four</td><td>4 s / 4 steps</td><td>May be too generous; a strong carrier might be able to circle the Cinder at will</td><td>Turnover rate from steps/seconds &lt; 5% of turnovers → tighten to 3/4 (seconds/steps)</td></tr>
+<tr><td>Spout speed</td><td>1.5 m/s</td><td>May be too slow, giving the scoring team's anchor time to arrive and negating the hand-off</td><td>Spout retention &gt; 65% → raise to 2.5 m/s by steepening the bowl</td></tr>
+<tr><td>Score value ratio</td><td>2 : 1</td><td>A 2:1 ratio with a ~9 m boundary may make one-pointers pointless</td><td>&gt;80% of points from two-pointers → try 3:2 (i.e. 3 outside, 2 inside)</td></tr>
+<tr><td>Coping height</td><td>0.90 m</td><td>Wall passes may be too easy / balls over the top too common</td><td>Either &gt;3 over-the-top per match or wall-pass completion &gt;90%</td></tr>
+<tr><td>Match length</td><td>3 × 15 min running</td><td>Warden load; the Ring is exhausting</td><td>Mean Warden orbit load &gt; 15 revolutions per Turn with no band switch → mandate one switch per Turn</td></tr>
+</table>
+
+<h3>14.1 Playtest protocol</h3>
+<ol>
+<li><strong>Half-Keep sessions (weeks 1–2).</strong> Fixed drum, no rotation. Establish shooting accuracy by distance and angle; find the practical cone empirically. Ten players, 400 recorded shots minimum.</li>
+<li><strong>Warden drills (week 2).</strong> Two players in the Ring with the drum rotating, no ball. Measure sustainable orbit time. Confirm the Ring width and the Collar mat are safe at full speed.</li>
+<li><strong>Five-a-side scrimmages (weeks 3–4).</strong> Street Gyre rules. Full event logging. Look specifically at Spout retention and one-point conversion.</li>
+<li><strong>Seven-a-side (weeks 5–6).</strong> Full laws. Two Arbiters alternating, debriefing after each Turn on what they could not see.</li>
+<li><strong>Parameter sweep (weeks 7–8).</strong> Repeat 4 at 1.25 rev/min and with Throat 0.35 m, one change at a time.</li>
+<li><strong>Rev 1.1.</strong> Rewrite §7, §8 and §10 from the data.</li>
+</ol>
+
+<h2 id="sA"><span class="n">A</span>Appendix A — Manufacturing notes</h2>
+
+<h3>A.1 Keep, club grade</h3>
+<p>A club-grade Keep can be built from a 1.6 m diameter, 2.0 m tall rolled steel shell (3 mm), a 1.2 m slew bearing (the same part used on small excavators and turntables; second-hand units are common), a 0.37 kW geared AC motor with a 1:1440 reduction to give 1 rpm directly, a torque-limiting coupling, and a plywood-and-foam interior. The Halo can be a commodity addressable LED strip driven by a microcontroller reading an incremental encoder on the bearing. S1 is a pair of retro-reflective photoelectric sensors; S2 a 50 kg load cell under the bowl. A capable fabrication shop should produce it for well under the price of a used car; the bearing and motor dominate the cost.</p>
+
+<p>The base plate must be flush with the pitch surface and anchored to the slab. The drum's rotating mass must be balanced to within 2 kg·m or the bearing will wear unevenly and the speed will hunt.</p>
+
+<h3>A.2 Keep, temporary</h3>
+<p>For demonstrations, a Keep can be built as a 1.6 m drum of lightweight panels on a motorised trolley turntable (of the kind used for displays), weighted at the base, with the Spout as a simple chute. It will not survive a player falling on it and should be used only with the Collar enlarged to 2.0 m.</p>
+
+<h3>A.3 Pitch</h3>
+<p>The coping is the expensive part of the pitch. A modular system — 2 m curved sections of ply on a steel frame with a bolted foam face, each section a 6.4° arc of the 18 m circle — allows a pitch to be assembled on any flat 40 m × 40 m surface and stored. Fifty-six sections plus two gate sections make the circle. Markings on a temporary surface can be tape; on a permanent one, paint.</p>
+
+<h2 id="sB"><span class="n">B</span>Appendix B — Worked scenarios</h2>
+
+<p>Each scenario states a situation and the correct ruling under Rev 1.0, with the law cited. These are the cases most likely to be argued in a first season.</p>
+
+<h4>B.1 The tipped two-pointer</h4>
+<p>Blue's shelf shooter releases from 10 m inside the cone. Red's Warden reaches over the Collar and gets a fingertip on the ball; it still enters the Window. <em>Ruling:</em> Two points to blue. The Warden's touch was legal (5.4) and did not constitute deliberate propulsion (4.3); the ball was last deliberately propelled by the shooter from outside the Cinder.</p>
+
+<h4>B.2 The block that goes in</h4>
+<p>As above, but the Warden gets a full palm on it and redirects it, and it goes in anyway. <em>Ruling:</em> One point to blue (4.4). A defender's deliberate act on the ball resets the value to one.</p>
+
+<h4>B.3 The fourth player</h4>
+<p>Red has its Warden and two pivots in the Cinder. A red runner sprints through the Cinder to reach the Spout side and, while inside, catches an errant pass. <em>Ruling:</em> Crowding, minor (6.3); free pass to blue at the nearest point on the Cinder line (9.1). Had the runner passed through without touching the ball, the §11.3 convention applies and no foul.</p>
+
+<h4>B.4 The Spout scramble</h4>
+<p>Blue scores. The ball exits the Spout. Red's anchor and blue's anchor arrive together and a blue pivot, whose feet are inside the Cinder, dives across the Ring line into the Ring to get it, while blue's Warden is also in the Ring. <em>Ruling:</em> Crowding (5.1, 6.2), minor; free pass to red. The Warden's protection (5.5) does not extend to a bandless teammate.</p>
+
+<h4>B.5 The lodged ball</h4>
+<p>A shot enters the Window, breaks S1, but wedges against the curtain and does not reach the bowl. <em>Ruling:</em> Score counts (4.1: the plane was crossed). Clock stopped. Keepwright clears; Contested Spout restart (9.3) with the Window set to the entry heading. Occupancy limits are suspended for three seconds after the lip.</p>
+
+<h4>B.6 The step-in</h4>
+<p>Red's shelf shooter catches at 8.3 m, takes two steps to 7.4 m (inside the Cinder, where red now has four players), and shoots without any red player leaving. Ball enters. <em>Ruling:</em> No score; Crowding, major because it directly produced a shot (§7.8 table). Still Shot to blue, two-minute exclusion for the shooter. Had the shooter released before the second step landed inside, it would be one point and no foul.</p>
+
+<h4>B.7 The Warden's arm</h4>
+<p>Blue's Warden, on defence, extends an arm over the Collar to block. The arm passes the drum face and is inside the Throat when it contacts the ball. <em>Ruling:</em> Plugging (5.4), major, always. Still Shot to red; exclusion. Arbiter may confirm from S1 that the beam broke before the contact, but need not.</p>
+
+<h4>B.8 The stalled drum</h4>
+<p>With 40 s left in Turn 3 and scores level, the Keep stops. <em>Ruling:</em> Clock stopped (§4.3). If not restored in 90 s, the remaining 40 s plus any Sudden Turn is played as Still Gyre (13.4). The Sudden Turn is then a first-score-wins under manual rotation, which is unsatisfying but defined, and definedness is the requirement.</p>
+
+<p style="margin-top:4rem;font-size:.9rem;color:var(--mute)">End of document. Gyre TDD Rev 1.0, 5 September 2026.</p>
+
+</main>
+</body>
+</html>
