@@ -16,6 +16,7 @@ import {
 	INT_BASE,
 	INT_PERP,
 	INT_SKILL,
+	INT_VISION,
 	LANE_HALF_WIDTH,
 	MARKED_RANGE,
 	PASS_MARKED,
@@ -95,11 +96,13 @@ export const passProbabilities = (
 	if (marker) logit -= PASS_MARKED * (1 - md / MARKED_RANGE) * (1 + SHADOW_SKILL * (marker.attrs.shadowing - 50));
 	logit -= 0.5 * (opts.mistakeGain - 1);
 	const pComplete = sigmoid(logit);
+	// A passer with vision throws away from the defender in the lane: interception odds fall with vision.
 	const interceptors = laneDefenders(from, to, defenders).map((ld) => ({
 		player: ld.player,
 		p: sigmoid(
 			INT_BASE +
 				INT_SKILL * (ld.player.attrs.interception - passer.attrs.passAccuracy) -
+				INT_VISION * (passer.attrs.vision - 50) -
 				INT_PERP * ld.perp +
 				INT_ANTICIPATION * (ld.player.attrs.laneReading / 100),
 		),

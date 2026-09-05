@@ -77,7 +77,7 @@ export const READ_EDGE_EV = 0.3;
 /** Vision bonus on pass EV per unit z50: playmakers see the pass. */
 export const VISION_EV = 0.02;
 /** Vision lowers the perceived risk of a pass (the playmaker sees the lane), per unit z50. */
-export const VISION_RISK = 0.6;
+export const VISION_RISK = 0.3;
 /** Work-rate swing on chase speed. */
 export const WORKRATE_CHASE = 0.3;
 /** Ground-ball skill swing on chase speed. */
@@ -144,6 +144,8 @@ export const INT_BASE = -4.2;
 export const INT_SKILL = 0.04;
 export const INT_PERP = 1.6;
 export const INT_ANTICIPATION = 0.5;
+/** Passer vision lowers the interception logit per rating point. */
+export const INT_VISION = 0.04;
 /** Lane corridor half-width, m. */
 export const LANE_HALF_WIDTH = 1.6;
 /** Long passes that fail may clear the coping. */

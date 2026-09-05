@@ -439,7 +439,11 @@ export class MatchLoop {
 		if (b.action?.kind === "releaseRecover") {
 			if (s.t >= b.action.recoverT - 1e-9) {
 				const near = onPitchPlayers(s, otherSide(c.side)).filter((d) => dist(d.pos, c.pos) <= 1.0);
-				const stolen = near.length > 0 && this.rng.chance(Math.max(0, RELEASE_STEAL_P * fatigueEffects(c.fatigue).mistakeGain * (1 - 0.6 * z50(c.attrs.security, centerOf("security")))));
+				const stolen =
+					near.length > 0 &&
+					this.rng.chance(
+						Math.max(0, RELEASE_STEAL_P * fatigueEffects(c.fatigue).mistakeGain * (1 - 0.6 * z50(c.attrs.security, centerOf("security"))) * (1 + 0.8 * z50(near[0]!.attrs.stripping, centerOf("stripping")))),
+					);
 				if (stolen) {
 					const d = near[0]!;
 					this.sink.emit({ kind: "turnover", side: c.side, player: c.id, cause: "strip", by: d.id });
