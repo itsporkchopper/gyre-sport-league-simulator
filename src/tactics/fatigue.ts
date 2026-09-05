@@ -16,14 +16,14 @@ import { z50 } from "../attributes/scale";
 export const SPRINT_SPEED_REF = 7.5;
 /** Fatigue per second at full sprint. */
 export const BASE_RATE = 1 / 420;
-export const STAMINA_GAIN = 0.35;
+export const STAMINA_GAIN = 0.8;
 /** Fatigue per revolution orbited as Warden. */
 export const ORBIT_COST = 0.012;
 export const ORBIT_GAIN = 0.45;
 export const REC_RATE = 1 / 150;
 export const F_OUT = 0.3;
 export const F_MIST = 0.5;
-export const F_SPD = 0.25;
+export const F_SPD = 0.4;
 export const F_REACH = 0.35;
 
 export interface FatigueEffects {

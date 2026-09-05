@@ -189,7 +189,7 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		return { kind: "hold", untilT: state.t + Math.max(0.1, secondsLeft), action: "hold" };
 	}
 	// At the forced-release point a carrier can freeze and take the violation (3.3).
-	if (mustRelease && rng.chance(Math.max(0, FREEZE_P * fx.mistakeGain * (1 - 0.6 * z50((c.attrs.decision + c.attrs.composure) / 2, centerOf("decision")))))) {
+	if (mustRelease && rng.chance(Math.max(0, FREEZE_P * fx.mistakeGain * (1 - 1.5 * z50(c.attrs.decision, centerOf("decision")) - 0.5 * z50(c.attrs.composure, centerOf("composure")))))) {
 		return { kind: "hold", untilT: state.t + Math.max(0.1, secondsLeft + 0.05), action: "hold" };
 	}
 
