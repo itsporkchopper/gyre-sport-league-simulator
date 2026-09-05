@@ -78,7 +78,7 @@ export const passProbabilities = (
 		PASS_CATCH * (receiver.attrs.catching - 50) -
 		PASS_DISTANCE * Math.max(0, d - PASS_DISTANCE_FREE) -
 		PASS_MOVING * moving;
-	if (opts.wall) logit -= PASS_WALL_PENALTY + 0.02 * (50 - passer.attrs.wallPass);
+	if (opts.wall) logit -= PASS_WALL_PENALTY + 0.05 * (50 - passer.attrs.wallPass);
 	logit -= 0.5 * (opts.mistakeGain - 1);
 	const pComplete = sigmoid(logit);
 	const interceptors = laneDefenders(from, to, defenders).map((ld) => ({

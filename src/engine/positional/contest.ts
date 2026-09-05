@@ -13,7 +13,7 @@ import { centerOf } from "../../attributes/centers";
 import { sigmoid, z50 } from "../../attributes/scale";
 import type { Rng } from "../../rng/Rng";
 import { fatigueEffects } from "../../tactics/fatigue";
-import { FOUL_AGGRESSION_GAIN, FOUL_DISCIPLINE_SWING, HIGH_CONTACT_P, PICKUP_RADIUS, STRIP_FOUL_P, STRIP_RANGE, STRIP_RATE, STRIP_SKILL, STRIP_SUCCESS } from "./constants";
+import { FOUL_AGGRESSION_GAIN, FOUL_DISCIPLINE_SWING, HIGH_CONTACT_P, PICKUP_RADIUS, PICKUP_RADIUS_SWING, STRIP_FOUL_P, STRIP_RANGE, STRIP_RATE, STRIP_SKILL, STRIP_SUCCESS } from "./constants";
 import { offsetFromHeading } from "../../geometry/angles";
 import { dist, onPitchPlayers, otherSide, polarOf, radiusOf, type MatchState, type PlayerLive } from "./state";
 
@@ -60,7 +60,7 @@ export const groundContest = (state: MatchState, pos: { x: number; y: number }, 
 	for (const p of state.players.values()) {
 		if (!p.onPitch || p.id === blocked) continue;
 		if (p.mode === "gate") continue;
-		if (dist(p.pos, pos) <= PICKUP_RADIUS) near.push(p);
+		if (dist(p.pos, pos) <= PICKUP_RADIUS + PICKUP_RADIUS_SWING * z50(p.attrs.groundBall, centerOf("groundBall"))) near.push(p);
 	}
 	if (near.length === 0) return null;
 	if (near.length === 1) return { picker: near[0]!, contested: false, contestants: near };

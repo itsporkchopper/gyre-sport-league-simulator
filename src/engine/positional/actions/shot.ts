@@ -103,7 +103,8 @@ export const shotProbabilities = (
 	const flight = flightTimeSec(d, ballSpeedForDistance(d));
 	// The heading advances toward the leading edge during flight, so the arrival offset shrinks by the sweep.
 	const arrival = g.offsetDeg - g.rotationDegPerSec * flight;
-	let sigma = (AIM_SIGMA_RAD - AIM_SIGMA_SWING * z50(shooter.shotAccuracy, centerOf("shotAccuracy"))) * d * (1 + AIM_SD_DISTANCE_GROWTH * Math.max(0, d - 12));
+	const range = RANGE_BASE + RANGE_GAIN * (shooter.shotRange / 100);
+	let sigma = (AIM_SIGMA_RAD - AIM_SIGMA_SWING * z50(shooter.shotAccuracy, centerOf("shotAccuracy"))) * d * (1 + AIM_SD_DISTANCE_GROWTH * Math.max(0, d - range));
 	sigma /= fx.outputMult;
 	sigma *= 1 - (extra.nightForm ?? 0) - (extra.clutchAdj ?? 0);
 	sigma = Math.max(0.06, sigma);
@@ -114,7 +115,6 @@ export const shotProbabilities = (
 	const pRim = Math.max(0, pRimOrBetter - pLateral);
 
 	const skill = d <= 6 ? shooter.jabShot : shooter.lobShot;
-	const range = RANGE_BASE + RANGE_GAIN * (shooter.shotRange / 100);
 	const pVertical = sigmoid(VERT_BASE + VERT_SKILL * (skill - 50) - VERT_RANGE_PENALTY * Math.max(0, d - range));
 
 	let pBlockWarden = 0;

@@ -18,7 +18,7 @@ export const MAX_TICKS_PER_TURN = 40_000;
 /** Sprint speed of a fresh player with speed 100, m/s. */
 export const SPRINT_SPEED = 7.5;
 /** vmax = SPRINT_SPEED * speedCap(fatigue) * (SPEED_FLOOR + (1 - SPEED_FLOOR) * speed/100). */
-export const SPEED_FLOOR = 0.55;
+export const SPEED_FLOOR = 0.45;
 /** amax = ACCEL_BASE + ACCEL_GAIN * acceleration/100, m/s^2. */
 export const ACCEL_BASE = 3;
 export const ACCEL_GAIN = 4;
@@ -80,11 +80,11 @@ export const AIM_SD_DISTANCE_GROWTH = 0.04;
 /** Fraction of the required lead a shooter compensates at windowTiming 0 and 100. */
 export const LEAD_COMP_FLOOR = 0.5;
 /** Vertical gate logit terms. */
-export const VERT_BASE = 2.2;
-export const VERT_SKILL = 0.03;
+export const VERT_BASE = 1.7;
+export const VERT_SKILL = 0.05;
 export const VERT_RANGE_PENALTY = 0.25;
 /** Comfortable range, m: RANGE_BASE + RANGE_GAIN * shotRange/100. */
-export const RANGE_BASE = 8;
+export const RANGE_BASE = 6;
 export const RANGE_GAIN = 8;
 /** Warden block logit terms. */
 export const BLOCK_BASE = -0.8;
@@ -153,8 +153,9 @@ export const STRIP_SKILL = 0.04;
 export const STRIP_SUCCESS = 0.4;
 /** Foul probability per strip attempt at discipline centre. */
 export const STRIP_FOUL_P = 0.08;
-/** Ground-ball pickup radius, m, and reaction delay at anticipation 0. */
+/** Ground-ball pickup radius, m, at groundBall centre, plus its skill swing. */
 export const PICKUP_RADIUS = 0.7;
+export const PICKUP_RADIUS_SWING = 0.25;
 export const GROUND_REACTION = 0.3;
 /** Contested Spout: an opponent within this distance of the collector at pickup. */
 export const SPOUT_CONTEST_RANGE = 1.5;
