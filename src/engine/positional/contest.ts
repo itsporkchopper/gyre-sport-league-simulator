@@ -13,7 +13,7 @@ import { centerOf } from "../../attributes/centers";
 import { sigmoid, z50 } from "../../attributes/scale";
 import type { Rng } from "../../rng/Rng";
 import { fatigueEffects } from "../../tactics/fatigue";
-import { FOUL_AGGRESSION_GAIN, FOUL_DISCIPLINE_SWING, FOUL_TROUBLE_DAMP, HIGH_CONTACT_P, PICKUP_RADIUS, PICKUP_RADIUS_SWING, STRIP_FOUL_P, STRIP_RANGE, STRIP_RATE, STRIP_SKILL, STRIP_SUCCESS } from "./constants";
+import { FOUL_AGGRESSION_GAIN, FOUL_DISCIPLINE_SWING, FOUL_TROUBLE_DAMP, HIGH_CONTACT_P, PICKUP_BEAT_SEC, PICKUP_RADIUS, PICKUP_RADIUS_SWING, STRIP_FOUL_P, STRIP_RANGE, STRIP_RATE, STRIP_SKILL, STRIP_SUCCESS } from "./constants";
 import { offsetFromHeading } from "../../geometry/angles";
 import { dist, onPitchPlayers, otherSide, polarOf, radiusOf, type MatchState, type PlayerLive } from "./state";
 
@@ -58,15 +58,24 @@ export interface GroundResult {
 	contestants: PlayerLive[];
 }
 
-/** Who picks up a ground ball at `pos`, if anyone is within reach. */
+/**
+ * Who picks up a ground ball at `pos`, if anyone is within reach. Nobody
+ * picks up until someone is in range now; once one is, everyone who reaches
+ * range within the beat at his current velocity contests it.
+ */
 export const groundContest = (state: MatchState, pos: { x: number; y: number }, rng: Rng, blocked: string | null): GroundResult | null => {
 	const near: PlayerLive[] = [];
+	let inRangeNow = false;
 	for (const p of state.players.values()) {
 		if (!p.onPitch || p.id === blocked) continue;
 		if (p.mode === "gate") continue;
-		if (dist(p.pos, pos) <= PICKUP_RADIUS + PICKUP_RADIUS_SWING * z50(p.attrs.groundBall, centerOf("groundBall"))) near.push(p);
+		const reach = PICKUP_RADIUS + PICKUP_RADIUS_SWING * z50(p.attrs.groundBall, centerOf("groundBall"));
+		const now = dist(p.pos, pos) <= reach;
+		const withinBeat = now || dist({ x: p.pos.x + p.vel.x * PICKUP_BEAT_SEC, y: p.pos.y + p.vel.y * PICKUP_BEAT_SEC }, pos) <= reach;
+		if (now) inRangeNow = true;
+		if (withinBeat) near.push(p);
 	}
-	if (near.length === 0) return null;
+	if (!inRangeNow) return null;
 	if (near.length === 1) return { picker: near[0]!, contested: false, contestants: near };
 	const weights = near.map((p) => Math.exp(0.06 * (p.attrs.groundBall + p.attrs.strength - 100)));
 	const picker = rng.weightedPick(near, weights);

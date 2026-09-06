@@ -29,6 +29,7 @@ import {
 	ARRIVE_TOL,
 	CUT_EVAL_SEC,
 	CUT_TRIGGER_M,
+	DT,
 	EDGE_SHADE_DEG,
 	EXPLOIT_CUT_BONUS,
 	HELP_REACT_SEC,
@@ -46,12 +47,12 @@ import {
 	WORKRATE_CHASE,
 	GROUNDBALL_CHASE,
 } from "./constants";
+import { interceptPoint, reachOf } from "../physics/reach";
 import { believedPosition, chooseCut, markerOf } from "./marks";
 import { dist, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
 
-// 0.65 m bodies plus interpolation clearance; substeps resolve contact before bodies cross.
+// 0.65 m bodies plus interpolation clearance; at DT a sprinter covers 0.15 m per step, so contact resolves before bodies cross.
 const BODY_DIAMETER_M = 0.68;
-const MOTION_STEP_SEC = 1 / 60;
 const ROUTE_CLEARANCE_M = 0.55;
 const GATE_CLEARANCE_M = 0.35;
 
@@ -214,11 +215,21 @@ export const assignTargets = (state: MatchState): void => {
 				p.target = vecOf({ r: state.rs.cinderRadiusM + 0.6, bearing: spoutBearing + (p.slot === "A" ? -18 : 18) });
 				continue;
 			}
-			if (state.ball.kind === "flight" && (
-				state.ball.intended === id || (state.ball.resolution.kind === "intercept" && state.ball.resolution.by === id)
-			)) {
-				p.target = state.ball.to;
-				continue;
+			if (state.ball.kind === "flight" && state.ball.trajectory && state.ball.hands && p.id in state.ball.hands && state.ball.resolution.kind === "pass") {
+				// A receiver or a reading defender runs to the earliest point of the flight he can reach before the ball.
+				const reactAt = state.ball.hands[p.id]!;
+				const now = state.ball.timeBase === "elapsed" ? state.elapsedSec : state.t;
+				if (now >= reactAt - 1e-9 && !(state.ball.contacts ?? []).some((c) => c.by === p.id)) {
+					const meet = interceptPoint(state.ball.trajectory, { pos: p.pos, vmax: vmaxOf(p), reach: reachOf(p.attrs) }, reactAt);
+					if (meet) {
+						p.target = meet.pos;
+						continue;
+					}
+					if (state.ball.intended === id) {
+						p.target = state.ball.to;
+						continue;
+					}
+				}
 			}
 			if (p.mode === "ball") {
 				p.target = ball ?? p.pos;
@@ -566,12 +577,12 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 	}
 };
 
-/** Integrate at fixed small motion steps even when the decision scheduler advances by half a second. */
+/** One motion step per simulation tick; a longer dt (none in the loop today) is split into DT-sized steps rather than integrated coarsely. */
 export const integrateMovement = (state: MatchState, dt: number, options: { runningClock?: boolean } = {}): void => {
 	if (!(dt > 0)) return;
 	const active = [...state.players.values()].filter(p => p.onPitch || p.transition !== undefined);
 	const hasTransitions = active.some(p => p.transition !== undefined);
-	const count = Math.max(1, Math.ceil(dt / MOTION_STEP_SEC - 1e-9));
+	const count = Math.max(1, Math.ceil(dt / DT - 1e-9));
 	for (let i = 0; i < count; i++) integrateStep(state, dt / count, hasTransitions ? active.filter(p => p.onPitch || p.transition !== undefined) : active, options.runningClock !== false);
 	for (const p of state.players.values()) if (!p.onPitch && !p.transition) p.fatigue = recoverBench(p.fatigue, dt, p.attrs);
 };

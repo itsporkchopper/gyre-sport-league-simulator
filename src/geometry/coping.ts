@@ -17,8 +17,14 @@ const pointOnWall = (bearing: number, radius: number): Vec2 => ({
 	y: radius * Math.cos(bearing * DEG),
 });
 
-/** Signed mismatch between incidence and reflection angles at wall bearing b. */
-const mismatch = (a: Vec2, b: Vec2, bearing: number, radius: number): number => {
+/**
+ * Signed mismatch between incidence and reflection angles at wall bearing b.
+ * With `tangentOverNormal` above one the wall keeps more of the tangential
+ * speed than of the normal speed (section 5: restitution 0.58 on the normal,
+ * a padded wall drags less along it), so the outgoing ray leaves at a
+ * steeper angle from the normal: tan(out) = ratio * tan(in).
+ */
+const mismatch = (a: Vec2, b: Vec2, bearing: number, radius: number, tangentOverNormal: number): number => {
 	const p = pointOnWall(bearing, radius);
 	// Inward normal at p points to the centre.
 	const nx = -p.x / radius;
@@ -34,7 +40,8 @@ const mismatch = (a: Vec2, b: Vec2, bearing: number, radius: number): number => 
 	const tb = Math.atan2(bx * ny - by * nx, bx * nx + by * ny);
 	void la;
 	void lb;
-	return ta + tb; // zero when the rays are mirror images about the normal
+	if (tangentOverNormal === 1) return ta + tb; // zero when the rays are mirror images about the normal
+	return Math.tan(tb) + tangentOverNormal * Math.tan(ta);
 };
 
 export interface WallReflection {
@@ -49,7 +56,7 @@ export interface WallReflection {
  * Returns null when no usable reflection exists (points nearly collinear with
  * the centre, or one of them outside the wall).
  */
-export const wallReflection = (from: Polar, to: Polar, radius: number = PITCH_RADIUS_M): WallReflection | null => {
+export const wallReflection = (from: Polar, to: Polar, radius: number = PITCH_RADIUS_M, tangentOverNormal: number = 1): WallReflection | null => {
 	if (from.r >= radius || to.r >= radius) return null;
 	const a = toVec(from);
 	const b = toVec(to);
@@ -57,12 +64,12 @@ export const wallReflection = (from: Polar, to: Polar, radius: number = PITCH_RA
 	// Bracket the root on either side of the midpoint bearing.
 	let lo = mid - 89;
 	let hi = mid + 89;
-	let flo = mismatch(a, b, lo, radius);
-	const fhi = mismatch(a, b, hi, radius);
+	let flo = mismatch(a, b, lo, radius, tangentOverNormal);
+	const fhi = mismatch(a, b, hi, radius, tangentOverNormal);
 	if (Number.isNaN(flo) || Number.isNaN(fhi) || Math.sign(flo) === Math.sign(fhi)) return null;
 	for (let i = 0; i < 40; i++) {
 		const m = (lo + hi) / 2;
-		const fm = mismatch(a, b, m, radius);
+		const fm = mismatch(a, b, m, radius, tangentOverNormal);
 		if (Math.sign(fm) === Math.sign(flo)) {
 			lo = m;
 			flo = fm;

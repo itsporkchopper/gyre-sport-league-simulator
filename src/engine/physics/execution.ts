@@ -18,7 +18,9 @@ import {
 	AIM_SD_DISTANCE_GROWTH,
 	AIM_SIGMA_RAD,
 	AIM_SIGMA_SWING,
+	CATCH_BAND,
 	CATCH_BASE,
+	CATCH_EASY_SPEED,
 	CATCH_HEIGHT,
 	CATCH_IDEAL_HEIGHT,
 	CATCH_MARKED,
@@ -32,6 +34,7 @@ import {
 	INTERCEPT_BASE,
 	INTERCEPT_KNOCK,
 	INTERCEPT_SKILL,
+	LANE_HAND_SD,
 	MARKED_RANGE,
 	PASS_DISTANCE_FREE,
 	PASS_DISTANCE_GROWTH,
@@ -128,10 +131,14 @@ export const laneReactionSec = (attrs: Pick<GyreAttributes, "laneReading">): num
 	Math.max(0.05, REACT_LANE - REACT_LANE_SWING * z50(attrs.laneReading, centerOf("laneReading")));
 
 /** Hand placement error at the crossing point, m; `spareSec` is the time the hand had in hand before the ball arrived. */
-export const handPlacementSd = (attrs: Pick<GyreAttributes, "blockTiming">, spareSec: number): number => {
+export const handPlacementSd = (attrs: Pick<GyreAttributes, "blockTiming">, spareSec: number, baseSd: number = HAND_SD): number => {
 	const rushed = Math.max(0, Math.min(1, 1 - spareSec / HAND_SETTLE_SEC));
-	return Math.max(0.05, HAND_SD - HAND_SD_SWING * z50(attrs.blockTiming, centerOf("blockTiming")) + HAND_LATE_SD * rushed);
+	return Math.max(0.05, baseSd - HAND_SD_SWING * z50(attrs.blockTiming, centerOf("blockTiming")) + HAND_LATE_SD * rushed);
 };
+
+/** A defender's hand into a passing lane: the lane base with the interception attribute as the hand skill. */
+export const laneHandSd = (attrs: Pick<GyreAttributes, "interception">, spareSec: number): number =>
+	handPlacementSd({ blockTiming: attrs.interception - centerOf("interception") + centerOf("blockTiming") }, spareSec, LANE_HAND_SD);
 
 /** Probability a receiver holds a ball arriving at `relSpeed` m/s relative to his hands at `height`, moving or not, with a marker at `markerDistM` (null: none). */
 export const catchQuality = (attrs: Pick<GyreAttributes, "catching">, fatigue: number, relSpeed: number, height: number, moving: boolean, marker: { distM: number; shadowing: number } | null): number => {
@@ -140,8 +147,8 @@ export const catchQuality = (attrs: Pick<GyreAttributes, "catching">, fatigue: n
 	const logit =
 		CATCH_BASE +
 		CATCH_SKILL * (attrs.catching - centerOf("catching")) -
-		CATCH_SPEED * relSpeed -
-		CATCH_HEIGHT * Math.abs(height - CATCH_IDEAL_HEIGHT) -
+		CATCH_SPEED * Math.max(0, relSpeed - CATCH_EASY_SPEED) -
+		CATCH_HEIGHT * Math.max(0, Math.abs(height - CATCH_IDEAL_HEIGHT) - CATCH_BAND) -
 		(moving ? CATCH_MOVING : 0) -
 		marked -
 		0.5 * (fx.mistakeGain - 1);

@@ -1,37 +1,24 @@
 /**
- * The pass model: direct passes and wall passes off the coping (3.7, 10.3).
+ * The pass price: what a passer believes a throw will do (3.7, 10.3).
  *
- * Completion is a logistic in passer accuracy, catcher hands, distance and
- * whether the receiver is on the move; interception is checked per defender
- * in a corridor along the lane, nearest first, so a lane through traffic is
- * priced by every body in it. Wall passes reflect off the 18 m circle with
- * the ball's coefficient of restitution and pay an extra landing error.
+ * Until engine 0.3 this file also resolved passes, with the same logits it
+ * priced them by, so the AI was perfectly calibrated to a model that was not
+ * the physics. Passes are now resolved by the flight resolver: a release with
+ * execution error, a receiver who must reach the ball, defenders who must get
+ * a hand in the lane in time. This adapter prices that model with the
+ * closed forms in `physics/estimate.ts`: lateral and vertical arrival spreads
+ * against the receiver's reach, the catch quality, and per lane defender a
+ * reach race and a take quality. The shape `select.ts` reads is unchanged.
  */
 
-import { sigmoid } from "../../../attributes/scale";
-import { BALL_COR } from "../../../geometry/constants";
-import type { Rng } from "../../../rng/Rng";
-import {
-	INT_ANTICIPATION,
-	INT_BASE,
-	INT_PERP,
-	INT_SKILL,
-	INT_VISION,
-	LANE_HALF_WIDTH,
-	MARKED_RANGE,
-	PASS_MARKED,
-	SHADOW_SKILL,
-	PASS_ACC,
-	PASS_BASE,
-	PASS_CATCH,
-	PASS_DISTANCE,
-	PASS_DISTANCE_FREE,
-	PASS_LONG_M,
-	PASS_MOVING,
-	PASS_OVER_COPING_P,
-	PASS_SPEED,
-	PASS_WALL_PENALTY,
-} from "../constants";
+import { BALL_COR, WINDOW_SILL_M } from "../../../geometry/constants";
+import { pHandRace, pReachInTime, pWithin } from "../../physics/estimate";
+import { catchQuality, interceptQuality, laneHandSd, laneReactionSec, passError } from "../../physics/execution";
+import { solveWallAim } from "../../physics/launch";
+import { reachOf } from "../../physics/reach";
+import { HAND_HEIGHT } from "../ballMotion";
+import { BALL_GRAVITY, FINGER_R, HAND_SPEED, HAND_UP_M, MARKED_RANGE, PALM_R, PASS_SPEED, WALL_TANGENT } from "../constants";
+import { vmaxOf } from "../movement";
 import type { PlayerLive, Vec2 } from "../state";
 
 export interface LaneDefender {
@@ -40,8 +27,8 @@ export interface LaneDefender {
 	perp: number;
 }
 
-/** Defenders inside the corridor between `from` and `to`, ordered along the lane. */
-export const laneDefenders = (from: Vec2, to: Vec2, defenders: readonly PlayerLive[]): LaneDefender[] => {
+/** Defenders whose reach the lane between `from` and `to` passes near, ordered along the lane. */
+export const laneDefenders = (from: Vec2, to: Vec2, defenders: readonly PlayerLive[], marginM = 0.5): LaneDefender[] => {
 	const dx = to.x - from.x;
 	const dy = to.y - from.y;
 	const len = Math.hypot(dx, dy);
@@ -55,7 +42,7 @@ export const laneDefenders = (from: Vec2, to: Vec2, defenders: readonly PlayerLi
 		const along = px * ux + py * uy;
 		if (along < 0.5 || along > len - 0.3) continue;
 		const perp = Math.abs(px * uy - py * ux);
-		if (perp <= LANE_HALF_WIDTH) out.push({ player: d, along, perp });
+		if (perp <= reachOf(d.attrs).radiusM + marginM) out.push({ player: d, along, perp });
 	}
 	return out.sort((a, b) => a.along - b.along);
 };
@@ -66,56 +53,62 @@ export interface PassProbabilities {
 	flightSec: number;
 }
 
+const erfc = (x: number): number => {
+	const s = x < 0 ? -1 : 1;
+	const a = Math.abs(x);
+	const t = 1 / (1 + 0.3275911 * a);
+	const y = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-a * a);
+	return s < 0 ? 2 - y : y;
+};
+
+/** P(low <= N(mean, sd) <= high). */
+const pBetween = (low: number, high: number, mean: number, sd: number): number =>
+	Math.max(0, 0.5 * (erfc((low - mean) / (sd * Math.SQRT2)) - erfc((high - mean) / (sd * Math.SQRT2))));
+
 export const passProbabilities = (
 	passer: PlayerLive,
 	receiver: PlayerLive,
 	from: Vec2,
 	to: Vec2,
 	defenders: readonly PlayerLive[],
-	opts: { wall: boolean; legs?: [number, number]; outputMult: number; mistakeGain: number },
+	opts: { wall: boolean; legs?: [number, number]; wallPoint?: Vec2; outputMult: number; mistakeGain: number },
 ): PassProbabilities => {
 	const d = opts.wall && opts.legs ? opts.legs[0] + opts.legs[1] : Math.hypot(to.x - from.x, to.y - from.y);
-	const moving = Math.hypot(receiver.vel.x, receiver.vel.y) > 1.5 ? 1 : 0;
-	let logit =
-		PASS_BASE +
-		PASS_ACC * (passer.attrs.passAccuracy - 50) * opts.outputMult +
-		PASS_CATCH * (receiver.attrs.catching - 50) -
-		PASS_DISTANCE * Math.max(0, d - PASS_DISTANCE_FREE) -
-		PASS_MOVING * moving;
-	if (opts.wall) logit -= PASS_WALL_PENALTY + 0.05 * (50 - passer.attrs.wallPass);
-	// A marked receiver is a harder catch; the marker's shadowing sets how hard (denial).
-	let marker: PlayerLive | null = null;
-	let md = MARKED_RANGE;
-	for (const d of defenders) {
-		const x = Math.hypot(d.pos.x - to.x, d.pos.y - to.y);
-		if (x <= md) {
-			md = x;
-			marker = d;
-		}
+	const receiverSpeed = Math.hypot(receiver.vel.x, receiver.vel.y);
+	const moving = receiverSpeed > 1;
+	const err = passError(passer.attrs, passer.fatigue, d, receiverSpeed, opts.wall);
+	const reach = reachOf(receiver.attrs);
+	// Lateral: the yaw spread over the whole flight against the receiver's reach.
+	const pLat = pWithin(reach.radiusM, Math.max(0.02, err.yawSd * d));
+	// Vertical: a flat pass arrives about hand height; a wall pass arrives where the bounce puts it.
+	const wallAim = opts.wall && opts.wallPoint ? solveWallAim(from, HAND_HEIGHT, opts.wallPoint, to, HAND_HEIGHT, PASS_SPEED, BALL_COR, WALL_TANGENT, BALL_GRAVITY) : null;
+	const arriveZ = opts.wall ? (wallAim ? wallAim.arriveZ : 0) : HAND_HEIGHT;
+	const flightSec = wallAim ? wallAim.legSec[0] + wallAim.legSec[1] : opts.wall && opts.legs ? opts.legs[0] / PASS_SPEED + opts.legs[1] / (PASS_SPEED * BALL_COR) : d / PASS_SPEED;
+	const sigmaZ = Math.max(0.05, Math.hypot(d * err.pitchSd, ((BALL_GRAVITY * d * d) / (PASS_SPEED * PASS_SPEED)) * err.speedSdFrac));
+	const pZ = pBetween(0.3, reach.heightM, arriveZ, sigmaZ);
+	// The catch itself.
+	let marker: { distM: number; shadowing: number } | null = null;
+	for (const x of defenders) {
+		const m = Math.hypot(x.pos.x - to.x, x.pos.y - to.y);
+		if (m < MARKED_RANGE && (!marker || m < marker.distM)) marker = { distM: m, shadowing: x.attrs.shadowing };
 	}
-	if (marker) logit -= PASS_MARKED * (1 - md / MARKED_RANGE) * (1 + SHADOW_SKILL * (marker.attrs.shadowing - 50));
-	logit -= 0.5 * (opts.mistakeGain - 1);
-	const pComplete = sigmoid(logit);
-	// A passer with vision throws away from the defender in the lane: interception odds fall with vision.
-	const interceptors = laneDefenders(from, to, defenders).map((ld) => ({
-		player: ld.player,
-		p: sigmoid(
-			INT_BASE +
-				INT_SKILL * (ld.player.attrs.interception - passer.attrs.passAccuracy) -
-				INT_VISION * (passer.attrs.vision - 50) -
-				INT_PERP * ld.perp +
-				INT_ANTICIPATION * (ld.player.attrs.laneReading / 100),
-		),
-	}));
-	const flightSec = opts.wall && opts.legs ? opts.legs[0] / PASS_SPEED + opts.legs[1] / (PASS_SPEED * BALL_COR) : d / PASS_SPEED;
+	const quality = catchQuality(receiver.attrs, receiver.fatigue, opts.wall ? PASS_SPEED * BALL_COR : PASS_SPEED, Math.max(WINDOW_SILL_M, arriveZ), moving, marker);
+	const pComplete = pLat * pZ * quality * (1 - 0.15 * Math.max(0, opts.mistakeGain - 1));
+	// Lane defenders: a hand in the lane in time, then a take.
+	const lanes = opts.wall && opts.wallPoint
+		? [...laneDefenders(from, opts.wallPoint, defenders), ...laneDefenders(opts.wallPoint, to, defenders).map((l) => ({ ...l, along: l.along + (opts.legs ? opts.legs[0] : 0) }))]
+		: laneDefenders(from, to, defenders);
+	const interceptors = lanes.map((ld) => {
+		const ballSec = ld.along / PASS_SPEED;
+		const dr = reachOf(ld.player.attrs);
+		const react = laneReactionSec(ld.player.attrs) + Math.max(0, dr.radiusM - HAND_UP_M) / HAND_SPEED;
+		const pReach = pReachInTime(ld.perp, vmaxOf(ld.player), react, ballSec, dr.radiusM);
+		// A hand that gets there still has to land on the ball's line: a palm takes or knocks, a fingertip knocks.
+		const spare = ballSec - react - Math.max(0, ld.perp - dr.radiusM) / Math.max(1e-6, vmaxOf(ld.player));
+		const hand = pHandRace(spare, laneHandSd(ld.player.attrs, spare), PALM_R, FINGER_R);
+		const q = interceptQuality(ld.player.attrs, ld.player.fatigue);
+		void pReach;
+		return { player: ld.player, p: hand.pPalm + hand.pTip * q.pKnock };
+	});
 	return { pComplete, interceptors, flightSec };
-};
-
-export type PassSample = { kind: "catch" } | { kind: "intercept"; by: string } | { kind: "drop" } | { kind: "copingOut" };
-
-export const samplePass = (rng: Rng, p: PassProbabilities, distanceM: number): PassSample => {
-	for (const i of p.interceptors) if (rng.chance(i.p)) return { kind: "intercept", by: i.player.id };
-	if (rng.chance(p.pComplete)) return { kind: "catch" };
-	if (distanceM >= PASS_LONG_M && rng.chance(PASS_OVER_COPING_P)) return { kind: "copingOut" };
-	return { kind: "drop" };
 };

@@ -1,15 +1,20 @@
 /**
  * The match loop.
  *
- * A variable-dt event loop: each tick advances to the next instant of
- * interest (a ball arrival, the Keep releasing a scored ball, the carrier's
- * action ending, the possession clock, an exclusion ending, the Turn end),
- * integrates the Keep, every player and the ball over that interval, then
- * resolves whatever fired. Time is a conserved quantity: the last tick of a
- * Turn is clamped so the Turn ends at exactly its length (law 1.1), and
- * stoppage procedures spend wall time, never match time. The loop draws
- * from one stream in a fixed per-tick order; tactics and procedures draw on
- * their own forks; telemetry observes after the draws.
+ * A fixed-timestep loop at SIM_HZ (constants.ts): every tick integrates the
+ * Keep, every player and the ball over DT, then resolves whatever instant of
+ * interest that tick reached (a ball arrival, the Keep releasing a scored
+ * ball, the carrier's action ending, the possession clock, an exclusion
+ * ending). Instants resolve on the first tick at or past them, never by
+ * shortening a tick to land on them; the earlier variable-dt loop did, which
+ * tied the physics step to event density and gave a paced consumer no tick
+ * it could map wall time onto. Time is a conserved quantity: the last tick
+ * of a Turn is clamped so the Turn ends at exactly its length (law 1.1),
+ * and stoppage procedures spend elapsed time, never match time, at the same
+ * DT. The generator yields each tick's length; `run` drains it headless at
+ * full speed and `advanceTo` consumes whole ticks up to a supplied time. The
+ * loop draws from one stream in a fixed per-tick order; tactics and
+ * procedures draw on their own forks; telemetry observes after the draws.
  */
 
 import { centerOf } from "../../attributes/centers";
@@ -31,9 +36,13 @@ import type { EventSink, RotationDirection, Side, TurnLine, TurnNumber } from ".
 import { offsetBin, radiusBin } from "../events";
 import type { MatchTelemetry } from "../telemetry";
 import type { TurnScore } from "../types";
-import { samplePass, passProbabilities } from "./actions/pass";
-import { BALL_RADIUS, HAND_HEIGHT, canContactBall, canEnterWindow, constrainFlight, launchRebound, sampleBall, sampleTrajectory, trajectorySegment, windowPoint } from "./ballMotion";
-import { sampleShot, shotProbabilities, reachM } from "./actions/shot";
+import { BALL_COR, KEEP_RADIUS_M, WINDOW_HEIGHT_M, WINDOW_SILL_M } from "../../geometry/constants";
+import { blockReactionSec, laneReactionSec, passError, shotError } from "../physics/execution";
+import { flatThrow, perturbLaunch, segmentFromVelocity, solveLaunch, solveWallAim, timeToHeight, type Vec3 } from "../physics/launch";
+import { firstSurfaceHit, reflect } from "../physics/surfaces";
+import { BALL_RADIUS, HAND_HEIGHT, canContactBall, constrainFlight, launchRebound, sampleBall, sampleTrajectory, trajectorySegment, windowPoint } from "./ballMotion";
+import { shotProbabilities, reachM } from "./actions/shot";
+import { passHands, shotHands, stepFlight, type FlightOutcome } from "./flight";
 import {
 	ADVANTAGE_SEC,
 	BALL_GROUND_HZ,
@@ -43,17 +52,19 @@ import {
 	CLUTCH_SECONDS,
 	CLUTCH_SWING,
 	DRUM_REBOUND,
-	DT_MAX,
+	DT,
+	ENGAGED_RANGE,
+	ENGAGED_REACT,
 	GROUND_DECEL,
 	GROUND_FOUL_P,
 	MARK_FOUL_RANGE,
 	MARK_FOUL_RATE,
 	MAX_TICKS_PER_TURN,
-	MISS_REBOUND_MAX,
-	MISS_REBOUND_MIN,
 	PASS_SPEED,
-	PLUG_P,
+	LEAD_COMP,
+	LEAD_COMP_SWING,
 	REACT_BASE,
+	REACT_BLOCK_OTHER,
 	REACT_GAIN,
 	RELEASE_STEAL_P,
 	REORGANISE_LEAD_SEC,
@@ -64,6 +75,9 @@ import {
 	TRANSIT_SD,
 	WARDEN_CONTACT_RANGE,
 	WARDEN_CONTACT_RATE,
+	WALL_AIM_HEIGHT,
+	WALL_TANGENT,
+	WARDEN_SET_RANGE,
 } from "./constants";
 import { contestFoulP, groundContest, stripHazard } from "./contest";
 import { exclusionLength, recordFoul, removeFromPitch, rulingContext } from "./fouls";
@@ -71,7 +85,7 @@ import { markerOf, refreshMarks } from "./marks";
 import { assignTargets, integrateMovement, placeAt, startGateTransition } from "./movement";
 import { observePossessionEnd, observeTick, observeTurnEnd } from "./observe";
 import { advanceProcedure, finishStillShot, freePass, nearestOf, reenter, spin, startInterval, stillShot, stillShooter } from "./restarts";
-import { PROCEDURE_DT, TURN_INTERVAL_SEC } from "./procedureConstants";
+import { TURN_INTERVAL_SEC } from "./procedureConstants";
 import { rosterTick, shootoutNominees } from "./roster";
 import { decide, type Decision } from "./select";
 import {
@@ -87,8 +101,12 @@ import {
 	secondsLeftMatch,
 	vecOf,
 	wardenOf,
+	type BallState,
+	type BallTrajectorySegment,
+	type FlightResolution,
 	type MatchState,
 	type PlayerLive,
+	type ShotAttempt,
 	type TeamLive,
 	type Vec2,
 } from "./state";
@@ -231,10 +249,10 @@ export class MatchLoop {
 		// A substitution is complete only after its replacement has actually entered.
 		while (s.teams.home.sub || s.teams.away.sub || s.teams.home.band || s.teams.away.band || [...s.players.values()].some(p => p.transition)) {
 			rosterTick(s, this.sink, this.rng, { onCrowding() {} }, false);
-			yield PROCEDURE_DT;
-			integrateMovement(s, PROCEDURE_DT, { runningClock: false });
-			s.elapsedSec += PROCEDURE_DT;
-			s.stoppedSec += PROCEDURE_DT;
+			yield DT;
+			integrateMovement(s, DT, { runningClock: false });
+			s.elapsedSec += DT;
+			s.stoppedSec += DT;
 			syncSink(s, this.sink);
 			checkProgress();
 			this.onFrame?.(s);
@@ -243,8 +261,8 @@ export class MatchLoop {
 		s.stoppage!.startedSec = startedSec;
 		this.onFrame?.(this.state);
 		while (this.state.stoppage) {
-			yield PROCEDURE_DT;
-			advanceProcedure(this.state, this.sink, this.rng, PROCEDURE_DT);
+			yield DT;
+			advanceProcedure(this.state, this.sink, this.rng, DT);
 			checkProgress();
 			this.onFrame?.(this.state);
 		}
@@ -371,20 +389,16 @@ export class MatchLoop {
 				stillShot(s, this.sink, rng, side, "shootout", shooter);
 				this.onFrame?.(s);
 				while (s.stoppage) {
-					yield PROCEDURE_DT;
-					advanceProcedure(s, this.sink, rng, PROCEDURE_DT);
+					yield DT;
+					advanceProcedure(s, this.sink, rng, DT);
 					this.onFrame?.(s);
 				}
 				while (s.ball.kind === "flight") {
-					const dt = Math.min(PROCEDURE_DT, s.ball.arriveT - s.elapsedSec);
-					yield dt;
-					s.elapsedSec += dt;
-					s.stoppedSec += dt;
+					yield DT;
+					s.elapsedSec += DT;
+					s.stoppedSec += DT;
 					syncSink(s, this.sink);
-					if (s.elapsedSec >= s.ball.arriveT - 1e-9) {
-						if (s.ball.resolution.kind === "stillShot") finishStillShot(s, this.sink, rng);
-						else this.resolveArrival();
-					}
+					this.stepFlightAndRecord(s.elapsedSec - DT, s.elapsedSec, rng);
 					this.onFrame?.(s);
 				}
 				syncSink(s, this.sink);
@@ -411,20 +425,20 @@ export class MatchLoop {
 		team.band = null;
 		startGateTransition(s, outgoing, "leaving");
 		const move = (): void => {
-			integrateMovement(s, PROCEDURE_DT, { runningClock: false });
-			s.elapsedSec += PROCEDURE_DT;
-			s.stoppedSec += PROCEDURE_DT;
+			integrateMovement(s, DT, { runningClock: false });
+			s.elapsedSec += DT;
+			s.stoppedSec += DT;
 			syncSink(s, this.sink);
 			this.onFrame?.(s);
 		};
-		while (outgoing.transition) { yield PROCEDURE_DT; move(); }
+		while (outgoing.transition) { yield DT; move(); }
 		outgoing.slot = null;
 		if (!team.bench.includes(outgoing.id)) team.bench.push(outgoing.id);
 		nominee.slot = slot;
 		team.slots[slot] = nominee.id;
 		startGateTransition(s, nominee, "entering");
 		this.onFrame?.(s);
-		while (nominee.transition) { yield PROCEDURE_DT; move(); }
+		while (nominee.transition) { yield DT; move(); }
 		this.sink.emit({ kind: "sub", side: nominee.side, out: outgoing.id, in: nominee.id });
 		team.subsMade += 1;
 		team.lastEntryT[nominee.id] = s.t;
@@ -432,30 +446,11 @@ export class MatchLoop {
 
 	// --- the tick -------------------------------------------------------------
 
+	/** The fixed step, shortened only by the running clock so a Turn ends on its length exactly. */
 	private nextDt(): number {
 		const s = this.state;
-		if (s.stoppage) return s.stoppage.stoppedClock ? PROCEDURE_DT : Math.min(PROCEDURE_DT, s.clock);
-		let dt = DT_MAX;
-		const consider = (until: number): void => {
-			const d = until - s.t;
-			if (d > 1e-9 && d < dt) dt = d;
-		};
-		const b = s.ball;
-		if (b.kind === "flight") {
-			consider(b.arriveT);
-			if (b.touch && !b.touch.resolved) consider(b.touch.atT);
-		}
-		else if (b.kind === "transit") consider(b.exitT);
-		else if (b.kind === "held") {
-			consider(b.heldSinceT + s.rs.possessionSeconds);
-			if (b.actionEndT !== null) consider(b.actionEndT);
-			else consider(player(s, b.by).reactUntilT);
-			if (b.action?.kind === "releaseRecover") consider(b.action.recoverT);
-		}
-		for (const p of s.players.values()) if (p.excludedUntilT !== null) consider(p.excludedUntilT);
-		if (s.advantage) consider(s.advantage.sinceT + ADVANTAGE_SEC);
-		if (dt > s.clock) dt = s.clock;
-		return dt;
+		if (s.stoppage?.stoppedClock) return DT;
+		return Math.min(DT, s.clock);
 	}
 
 	private tick(): void {
@@ -499,8 +494,8 @@ export class MatchLoop {
 		this.onFrame?.(s);
 	}
 
-	private resolveStillShotArrival(): void {
-		const made = finishStillShot(this.state, this.sink, this.rng);
+	private resolveStillShotArrival(made: boolean, entryHeading: number, rng: Rng): void {
+		finishStillShot(this.state, this.sink, rng, made, entryHeading);
 		if (this.tel) { this.tel.stillShots.attempts += 1; if (made) this.tel.stillShots.made += 1; }
 		if (made && this.state.sudden) this.suddenScored = true;
 	}
@@ -600,25 +595,11 @@ export class MatchLoop {
 		const s = this.state;
 		const b = s.ball;
 		switch (b.kind) {
-			case "flight":
-				if (b.touch && !b.touch.resolved && s.t >= b.touch.atT - 1e-9) {
-					b.touch.resolved = true;
-					const at = sampleBall(s);
-					if (!canContactBall(player(s, b.touch.by), at.pos!, at.height)) {
-						if (b.resolution.kind === "shot") {
-							b.resolution.outcome = "miss_wide";
-							b.resolution.blocker = null;
-							b.resolution.deflected = false;
-							b.resolution.tipped = false;
-						}
-						b.to = at.pos!;
-						b.arriveT = s.t;
-						this.resolveArrival();
-						return;
-					}
-				}
-				if (s.t >= b.arriveT - 1e-9) this.resolveArrival();
+			case "flight": {
+				const base = b.timeBase === "elapsed" ? s.elapsedSec : s.t;
+				this.stepFlightAndRecord(base - dt, base);
 				return;
+			}
 			case "transit":
 				if (s.t >= b.exitT - 1e-9) this.spoutExit();
 				return;
@@ -726,90 +707,74 @@ export class MatchLoop {
 
 	// --- passes ------------------------------------------------------------------
 
+	/** Segments of a throw from `from` with velocity `v`: to the floor, or off the coping once and on. */
+	private throwLegs(from: Vec2, height: number, v: Vec3, startT: number): { legs: BallTrajectorySegment[]; copingBearing: number | null } {
+		const s = this.state;
+		const legs: BallTrajectorySegment[] = [];
+		let copingBearing: number | null = null;
+		let at = from;
+		let z = height;
+		let vel = v;
+		let t = startT;
+		for (let leg = 0; leg < 2; leg++) {
+			const toFloor = timeToHeight(z, vel.z, BALL_RADIUS) ?? 0.05;
+			const seg = segmentFromVelocity(at, z, vel, t, t + Math.max(0.05, toFloor));
+			const hit = firstSurfaceHit(seg, s.rs);
+			if (!hit || hit.kind !== "coping" || hit.overCoping) {
+				legs.push(seg);
+				break;
+			}
+			legs.push(trajectorySegment(seg.from, hit.pos, seg.startT, hit.t, seg.startHeight, hit.height, seg.gravity));
+			copingBearing = polarOf(hit.pos).bearing;
+			const sample = sampleTrajectory([legs[legs.length - 1]!], hit.t);
+			vel = reflect(sample.velocity, hit.normal, BALL_COR, WALL_TANGENT);
+			at = hit.pos;
+			z = hit.height;
+			t = hit.t;
+		}
+		return { legs, copingBearing };
+	}
+
 	private releasePass(c: PlayerLive, to: PlayerLive, wall: { point: Vec2; bearing: number; legs: [number, number] } | null): void {
 		const s = this.state;
 		if (wall) wall = { ...wall, point: vecOf({ r: s.rs.pitchRadiusM - BALL_RADIUS, bearing: wall.bearing }) };
-		const fx = fatigueEffects(c.fatigue);
-		const opp = onPitchPlayers(s, otherSide(c.side));
 		const legs = wall ? wall.legs : null;
-		const flightGuess = legs ? legs[0] / PASS_SPEED + legs[1] / (PASS_SPEED * 0.58) : dist(c.pos, to.pos) / PASS_SPEED;
+		const flightGuess = legs ? legs[0] / PASS_SPEED + legs[1] / (PASS_SPEED * BALL_COR) : dist(c.pos, to.pos) / PASS_SPEED;
 		let target = { x: to.pos.x + to.vel.x * flightGuess, y: to.pos.y + to.vel.y * flightGuess };
 		const targetRadius = radiusOf(target);
 		if (targetRadius > s.rs.pitchRadiusM - 0.6) target = vecOf({ r: s.rs.pitchRadiusM - 0.6, bearing: polarOf(target).bearing });
-		const probs = passProbabilities(c, to, c.pos, target, opp, { wall: !!wall, ...(legs ? { legs } : {}), outputMult: fx.outputMult, mistakeGain: fx.mistakeGain });
-		if (wall) {
-			// Lane contests follow the two real legs, not the shortcut through the pitch.
-			const first = passProbabilities(c, to, c.pos, wall.point, opp, { wall: false, outputMult: fx.outputMult, mistakeGain: fx.mistakeGain });
-			const second = passProbabilities(c, to, wall.point, target, opp, { wall: false, outputMult: fx.outputMult, mistakeGain: fx.mistakeGain });
-			probs.interceptors = [...first.interceptors, ...second.interceptors];
-		}
-		const sample = samplePass(this.rng, probs, legs ? legs[0] + legs[1] : dist(c.pos, target));
-		const resolution =
-			sample.kind === "catch"
-				? ({ kind: "catch", receiver: to.id } as const)
-				: sample.kind === "intercept"
-					? ({ kind: "intercept", by: sample.by } as const)
-					: sample.kind === "drop"
-						? ({ kind: "drop" } as const)
-						: ({ kind: "copingOut" } as const);
+		const distanceM = legs ? legs[0] + legs[1] : dist(c.pos, target);
 		s.teams[c.side].freePassPending = false;
 		s.possession.passes += 1;
-		const floorFraction = wall ? Math.min(0.4, 1.5 / Math.max(0.1, dist(c.pos, wall.point))) : 0;
-		const floorPoint = wall ? { x: c.pos.x + (wall.point.x - c.pos.x) * floorFraction, y: c.pos.y + (wall.point.y - c.pos.y) * floorFraction } : c.pos;
-		const floorT = s.t + 0.3;
-		const bounceT = wall ? floorT + dist(floorPoint, wall.point) / PASS_SPEED : s.t;
-		let arriveT = wall ? bounceT + dist(wall.point, target) / (PASS_SPEED * 0.58) : s.t + Math.max(0.15, dist(c.pos, target) / PASS_SPEED);
-		let trajectory = wall
-			? [trajectorySegment(c.pos, floorPoint, s.t, floorT, HAND_HEIGHT, BALL_RADIUS), trajectorySegment(floorPoint, wall.point, floorT, bounceT, BALL_RADIUS, BALL_RADIUS, 0), trajectorySegment(wall.point, target, bounceT, arriveT, BALL_RADIUS, BALL_RADIUS, 0)]
-			: [trajectorySegment(c.pos, target, s.t, arriveT, HAND_HEIGHT, HAND_HEIGHT)];
-		if (sample.kind === "copingOut") {
-			const aim = wall?.point ?? target;
-			const dx = aim.x - c.pos.x;
-			const dy = aim.y - c.pos.y;
-			const distance = Math.hypot(dx, dy);
-			const ux = distance > 1e-9 ? dx / distance : 0;
-			const uy = distance > 1e-9 ? dy / distance : 1;
-			const along = c.pos.x * ux + c.pos.y * uy;
-			const radius = s.rs.pitchRadiusM + BALL_RADIUS;
-			const travel = -along + Math.sqrt(Math.max(0, along * along + radius * radius - c.pos.x * c.pos.x - c.pos.y * c.pos.y));
-			target = { x: c.pos.x + ux * travel, y: c.pos.y + uy * travel };
-			arriveT = s.t + Math.max(0.15, travel / PASS_SPEED);
-			trajectory = [trajectorySegment(c.pos, target, s.t, arriveT, HAND_HEIGHT, 1.2)];
-		}
-		if (sample.kind === "intercept") {
-			const defender = player(s, sample.by);
-			for (let i = 0; i < trajectory.length; i++) {
-				const segment = trajectory[i]!;
-				const dx = segment.to.x - segment.from.x;
-				const dy = segment.to.y - segment.from.y;
-				const fraction = Math.max(0.05, Math.min(0.95, ((defender.pos.x - segment.from.x) * dx + (defender.pos.y - segment.from.y) * dy) / Math.max(1e-9, dx * dx + dy * dy)));
-				const contactT = segment.startT + fraction * (segment.endT - segment.startT);
-				const contact = sampleTrajectory([segment], contactT);
-				if (dist(contact.pos, defender.pos) > 1.1 || contact.height > 2.7) continue;
-				target = contact.pos;
-				arriveT = contactT;
-				trajectory = [...trajectory.slice(0, i), trajectorySegment(segment.from, target, segment.startT, arriveT, segment.startHeight, contact.height, segment.gravity)];
-				break;
-			}
-		}
+		// The release: aim at the receiver's hands (or at the coping for a wall pass), then execute with error.
+		const err = passError(c.attrs, c.fatigue, distanceM, Math.hypot(to.vel.x, to.vel.y), !!wall);
+		const draw = { yaw: this.rng.gauss(0, err.yawSd), pitch: this.rng.gauss(0, err.pitchSd), speedFrac: this.rng.gauss(0, err.speedSdFrac) };
+		const aim = wall ? wall.point : target;
+		const wallAim = wall ? solveWallAim(c.pos, HAND_HEIGHT, wall.point, target, HAND_HEIGHT, PASS_SPEED, BALL_COR, WALL_TANGENT) : null;
+		const aimHeight = wall ? (wallAim?.aimZ ?? WALL_AIM_HEIGHT) : HAND_HEIGHT;
+		const ideal = solveLaunch(c.pos, HAND_HEIGHT, aim, aimHeight, PASS_SPEED) ?? flatThrow(c.pos, aim, PASS_SPEED);
+		const v = perturbLaunch(ideal, draw);
+		const thrown = this.throwLegs(c.pos, HAND_HEIGHT, v, s.t);
+		const last = thrown.legs[thrown.legs.length - 1]!;
 		s.ball = {
 			kind: "flight",
 			by: c.id,
 			side: c.side,
 			purpose: wall ? "wallPass" : "pass",
 			from: { ...c.pos },
-			to: target,
+			to: { ...last.to },
 			releaseT: s.t,
-			arriveT,
-			trajectory,
+			arriveT: last.endT,
+			trajectory: thrown.legs,
 			intended: to.id,
-			copingBearing: wall ? wall.bearing : null,
-			resolution,
+			copingBearing: wall ? (thrown.copingBearing ?? wall.bearing) : null,
+			hands: passHands(s, c, to, s.t, (d) => laneReactionSec(d.attrs)),
+			resolution: { kind: "pass", receiver: to.id, distanceM },
 		};
 		constrainFlight(s);
 		c.mode = "formation";
 		c.target = null;
-		if (this.tel) this.tel.passDistancesM.push(legs ? legs[0] + legs[1] : dist(c.pos, target));
+		if (this.tel) this.tel.passDistancesM.push(distanceM);
 		if (this.tel && wall) this.tel.wallPassAttempts += 1;
 	}
 
@@ -820,7 +785,7 @@ export class MatchLoop {
 		const cp = polarOf(c.pos);
 		const offset = offsetFromHeading(cp.bearing, s.heading, s.dir);
 		const w = wardenOf(s, otherSide(c.side));
-		// Nearest other defender to the shot line within range of the shooter.
+		// Nearest other defender to the shot line within range of the shooter (for the price the telemetry records).
 		let other: { attrs: PlayerLive["attrs"]; perpM: number; id: string } | null = null;
 		const ux = -c.pos.x / Math.max(1e-6, cp.r);
 		const uy = -c.pos.y / Math.max(1e-6, cp.r);
@@ -835,69 +800,36 @@ export class MatchLoop {
 		}
 		const team = s.teams[c.side];
 		const clutch = isClutch(s, CLUTCH_SECONDS, CLUTCH_MARGIN) ? CLUTCH_SWING * 0.2 * z50(c.attrs.composure, centerOf("composure")) : 0;
+		const nightForm = nightFormOf(team.nightForm, c.id);
 		const probs = shotProbabilities(
 			c.attrs,
 			c.fatigue,
 			{
 				distanceM: cp.r,
 				offsetDeg: offset,
-				warden: w ? { attrs: w.attrs, bearing: polarOf(w.pos).bearing, r: polarOf(w.pos).r, fatigue: w.fatigue, distM: dist(w.pos, c.pos) } : null,
+				warden: w ? { attrs: w.attrs, bearing: polarOf(w.pos).bearing, r: polarOf(w.pos).r, fatigue: w.fatigue, distM: dist(w.pos, c.pos), reacquiring: s.t < w.reacquireUntilT } : null,
 				otherBlocker: other ? { attrs: other.attrs, perpM: other.perpM } : null,
 				shooterBearing: cp.bearing,
 				rotationDegPerSec: s.keepStopped ? 0 : s.rs.rotationDegPerSec,
 			},
 			s.rs,
-			{ nightForm: nightFormOf(team.nightForm, c.id), clutchAdj: clutch },
+			{ nightForm, clutchAdj: clutch },
 		);
-		const sample = sampleShot(this.rng, probs, cp.r);
 		const wardenOnAxis = !!w && Math.abs(signedDelta(polarOf(w.pos).bearing, s.heading)) <= 15 && probs.wardenInReach;
 		if (w && wardenOnAxis) w.line.wardenOnAxisShotsFaced += 1;
-		// Plugging risk on a reach-block (5.4, B.7).
-		let plugging = false;
-		if (w && probs.wardenInReach && (sample.outcome === "blocked_warden" || sample.deflected)) {
-			plugging = this.rng.chance(Math.max(0, PLUG_P * (1 - z50(w.attrs.discipline, centerOf("discipline")))));
-		}
-		const ruling = ruleShotValue(rulingContext(s), {
-			releaseRadiusM: cp.r,
-			kicked: false,
-			defenderPropelled: sample.deflected,
-			defenderTipped: sample.tipped,
-			stillShot: false,
-		});
-		const flight = Math.max(0.15, (cp.r - 0.8) / ballSpeedForDistance(cp.r));
 		const assist = s.lastPasser && s.lastPasser.id !== c.id && s.t - s.lastPasser.t <= 2.5 ? s.lastPasser.id : null;
 		const wall = s.lastPasser !== null && s.lastPasser.wall;
-		let landing: Vec2;
-		if (sample.outcome === "blocked_warden" && w) landing = vecOf({ r: Math.max(s.rs.ringRadiusM + 0.3, polarOf(w.pos).r + 0.8), bearing: wrapDeg(polarOf(w.pos).bearing + this.rng.gauss(0, 12)) });
-		else if (sample.outcome === "blocked_other" && other) {
-			const o = player(s, other.id);
-			landing = vecOf({ r: Math.max(s.rs.ringRadiusM + 0.3, radiusOf(o.pos) + 0.6), bearing: wrapDeg(polarOf(o.pos).bearing + this.rng.gauss(0, 15)) });
-		} else landing = vecOf({ r: MISS_REBOUND_MIN + this.rng.next() * (MISS_REBOUND_MAX - MISS_REBOUND_MIN), bearing: wrapDeg(cp.bearing + this.rng.gauss(0, 25)) });
-		const blocker = sample.outcome === "blocked_warden" ? w : sample.outcome === "blocked_other" && other ? player(s, other.id) : null;
-		let endpoint = sample.outcome === "score" ? windowPoint(s.heading + s.omega * flight, BALL_RADIUS) : vecOf({ r: 0.9, bearing: cp.bearing });
-		let endHeight = sample.outcome === "miss_short" ? 0.7 : sample.outcome === "rim" ? 1.2 : 1.5;
-		let flightSec = flight;
-		if (blocker) {
-			endpoint = { ...blocker.pos };
-			flightSec = Math.max(0.06, dist(c.pos, endpoint) / ballSpeedForDistance(cp.r));
-			endHeight = Math.min(2.2, 1.9 + 0.3 * blocker.attrs.reach / 100);
-		}
-		if (sample.overCoping) {
-			endpoint = vecOf({ r: s.rs.pitchRadiusM + BALL_RADIUS, bearing: cp.bearing + 100 });
-			flightSec = dist(c.pos, endpoint) / ballSpeedForDistance(cp.r);
-			endHeight = 1.2;
-		}
-		let trajectory = [trajectorySegment(c.pos, endpoint, s.t, s.t + flightSec, HAND_HEIGHT, endHeight)];
-		let touch: { by: string; atT: number; resolved: boolean } | undefined;
-		if (sample.outcome === "score" && (sample.deflected || sample.tipped) && w) {
-			const contactSec = Math.max(0.06, dist(c.pos, w.pos) / ballSpeedForDistance(cp.r));
-			const remainingSec = Math.max(0.1, dist(w.pos, endpoint) / ballSpeedForDistance(cp.r));
-			flightSec = contactSec + remainingSec;
-			endpoint = windowPoint(s.heading + s.omega * flightSec, BALL_RADIUS);
-			const contactHeight = 1.5;
-			trajectory = [trajectorySegment(c.pos, w.pos, s.t, s.t + contactSec, HAND_HEIGHT, contactHeight), trajectorySegment(w.pos, endpoint, s.t + contactSec, s.t + flightSec, contactHeight, 1.5)];
-			touch = { by: w.id, atT: s.t + contactSec, resolved: false };
-		}
+		// The release: aim through the Throat where the Window will be when the ball arrives (8.3), then execute with error.
+		const speed = ballSpeedForDistance(cp.r);
+		const flightSec = Math.max(0.15, (cp.r - KEEP_RADIUS_M) / speed);
+		const compensation = LEAD_COMP + LEAD_COMP_SWING * z50(c.attrs.windowTiming, centerOf("windowTiming"));
+		const aimHeading = s.keepStopped ? s.heading : s.heading + s.omega * flightSec * compensation;
+		const aim = windowPoint(aimHeading, s.rs.throatDepthM / 2);
+		const err = shotError(c.attrs, c.fatigue, cp.r, { nightForm, clutchAdj: clutch });
+		const ideal = solveLaunch(c.pos, HAND_HEIGHT, aim, WINDOW_SILL_M + WINDOW_HEIGHT_M / 2, speed) ?? flatThrow(c.pos, aim, speed);
+		const v = perturbLaunch(ideal, { yaw: this.rng.gauss(0, err.yawSd), pitch: this.rng.gauss(0, err.pitchSd), speedFrac: this.rng.gauss(0, err.speedSdFrac) });
+		const toFloor = timeToHeight(HAND_HEIGHT, v.z, BALL_RADIUS) ?? 0.5;
+		const seg = segmentFromVelocity(c.pos, HAND_HEIGHT, v, s.t, s.t + Math.max(0.05, toFloor));
 		s.possession.shots += 1;
 		if (this.tel) this.tel.shotDistancesM.push(cp.r);
 		s.ball = {
@@ -906,120 +838,108 @@ export class MatchLoop {
 			side: c.side,
 			purpose: "shot",
 			from: { ...c.pos },
-			to: endpoint,
+			to: { ...seg.to },
 			releaseT: s.t,
-			arriveT: s.t + flightSec,
-			trajectory,
-			...(touch ? { touch } : {}),
+			arriveT: seg.endT,
+			trajectory: [seg],
 			intended: null,
 			copingBearing: null,
+			hands: shotHands(
+				s,
+				c,
+				s.t,
+				(warden) => (dist(warden.pos, c.pos) <= WARDEN_SET_RANGE ? 0 : blockReactionSec(warden.attrs, c.attrs, s.t < warden.reacquireUntilT)),
+				(d) => (dist(d.pos, c.pos) <= ENGAGED_RANGE ? ENGAGED_REACT : REACT_BLOCK_OTHER),
+			),
 			resolution: {
 				kind: "shot",
-				outcome: sample.outcome,
-				blocker: sample.outcome === "blocked_warden" ? (w?.id ?? null) : sample.outcome === "blocked_other" ? (other?.id ?? null) : null,
-				deflected: ruling.deflected,
-				tipped: ruling.tipped,
-				releaseRadiusM: cp.r,
-				offsetDeg: offset,
-				value: cp.r > s.rs.cinderRadiusM ? s.rs.outsidePoints : s.rs.insidePoints,
-				assist,
-				wall,
-				overCoping: sample.overCoping,
-				landing,
+				attempt: {
+					shooter: c.id,
+					side: c.side,
+					releaseRadiusM: cp.r,
+					offsetDeg: offset,
+					value: cp.r > s.rs.cinderRadiusM ? s.rs.outsidePoints : s.rs.insidePoints,
+					assist,
+					wall,
+				},
+				blocker: null,
+				deflected: false,
+				tipped: false,
 			},
 		};
 		constrainFlight(s);
 		c.mode = "formation";
 		c.target = null;
-		if (plugging && w) {
-			// The arm was inside the Throat: Plugging, major, always; the shot is dead.
-			this.majorFoul(w, c, "plugging", false);
-		}
 	}
 
-	private resolveArrival(): void {
+	// --- the flight, tick by tick --------------------------------------------------
+
+	/** Resolve the slice (t0, t1] of the flight in the air and record what it produced. */
+	private stepFlightAndRecord(t0: number, t1: number, rng: Rng = this.rng): void {
 		const s = this.state;
 		if (s.ball.kind !== "flight") return;
 		const f = s.ball;
-		const shooter = player(s, f.by);
-		const res = f.resolution;
-		if (res.kind === "stillShot") { this.resolveStillShotArrival(); return; }
-		const contact = sampleBall(s);
-		if (res.kind === "surface") {
-			if (f.purpose === "pass" || f.purpose === "wallPass") {
-				if (f.purpose === "wallPass") this.sink.emit({ kind: "wallPass", side: f.side, from: f.by, to: f.intended ?? f.by, distanceM: dist(f.from, f.to), complete: false, copingBearing: f.copingBearing ?? 0 });
-				else this.sink.emit({ kind: "pass", side: f.side, from: f.by, to: f.intended ?? f.by, distanceM: dist(f.from, f.to), complete: false });
-			}
-			if (res.boundary === "roof") {
-				launchRebound(s, contact.pos!, contact.height, { ...contact.velocity, z: Math.abs(contact.velocity.z) * 0.58 }, "loose", f.by, f.side, false);
+		const ctx = { by: f.by, side: f.side, intended: f.intended, copingBearing: f.copingBearing, resolution: f.resolution };
+		const step = stepFlight(s, rng, t0, t1);
+		if (step.plugging) {
+			// The arm was inside the Throat: Plugging, major, always; the shot is dead (5.4, B.7).
+			this.majorFoul(player(s, step.plugging), player(s, ctx.by), "plugging", false);
+			return;
+		}
+		if (step.outcome) this.onFlightOutcome(step.outcome, ctx, rng);
+	}
+
+	private emitPass(ctx: { by: string; side: Side; intended: string | null; copingBearing: number | null; resolution: FlightResolution }, complete: boolean): void {
+		const distanceM = ctx.resolution.kind === "pass" ? ctx.resolution.distanceM : 0;
+		if (ctx.copingBearing !== null) {
+			this.sink.emit({ kind: "wallPass", side: ctx.side, from: ctx.by, to: ctx.intended ?? ctx.by, distanceM, complete, copingBearing: ctx.copingBearing });
+			if (this.tel && complete) this.tel.wallPassComplete += 1;
+		} else this.sink.emit({ kind: "pass", side: ctx.side, from: ctx.by, to: ctx.intended ?? ctx.by, distanceM, complete });
+	}
+
+	private attemptFields(attempt: ShotAttempt) {
+		const s = this.state;
+		return {
+			side: attempt.side,
+			player: attempt.shooter,
+			value: attempt.value,
+			radiusM: attempt.releaseRadiusM,
+			radiusBin: radiusBin(attempt.releaseRadiusM),
+			offsetDeg: attempt.offsetDeg,
+			offsetBin: offsetBin(attempt.offsetDeg),
+			inCone: Math.abs(attempt.offsetDeg) <= s.rs.practicalHalfAngleDeg,
+			kicked: false,
+			...(attempt.assist ? { assist: attempt.assist } : {}),
+			...(attempt.wall ? { wall: true as const } : {}),
+		};
+	}
+
+	private onFlightOutcome(o: NonNullable<FlightOutcome>, ctx: { by: string; side: Side; intended: string | null; copingBearing: number | null; resolution: FlightResolution }, rng: Rng): void {
+		const s = this.state;
+		switch (o.kind) {
+			case "stillShot":
+				this.resolveStillShotArrival(o.made, o.entryHeading, rng);
 				return;
-			}
-			const r = radiusOf(contact.pos!);
-			const nx = contact.pos!.x / r;
-			const ny = contact.pos!.y / r;
-			const dot = contact.velocity.x * nx + contact.velocity.y * ny;
-			launchRebound(s, contact.pos!, contact.height, { x: contact.velocity.x - 2 * dot * nx, y: contact.velocity.y - 2 * dot * ny, z: contact.velocity.z }, "loose", f.by, f.side);
-			return;
-		}
-		if (res.kind === "copingOut" && f.purpose === "rebound") {
-			this.overCoping(shooter);
-			return;
-		}
-		if (res.kind === "loose") {
-			s.ball = { kind: "ground", pos: contact.pos!, vel: { x: contact.velocity.x, y: contact.velocity.y }, lastTouch: f.by, lastTouchSide: f.side, sinceT: s.t, fromSpout: null, decel: GROUND_DECEL, origin: res.origin };
-			return;
-		}
-		if (res.kind === "recover") {
-			const owner = player(s, res.player);
-			const contestants = onPitchPlayers(s, otherSide(owner.side)).filter((p) => canContactBall(p, contact.pos!, contact.height));
-			const thief = contestants[0];
-			if (thief && this.rng.chance(RELEASE_STEAL_P)) {
-				this.sink.emit({ kind: "turnover", side: owner.side, player: owner.id, cause: "strip", by: thief.id });
-				this.takePossession(thief, "strip");
-			} else if (canContactBall(owner, contact.pos!, contact.height)) {
-				this.sink.emit({ kind: "recover", side: owner.side, player: owner.id });
-				this.hold(owner);
-				const held = s.ball as import("./state").BallState;
-				if (held.kind === "held") held.releaseUsed = true;
-			} else launchRebound(s, contact.pos!, contact.height, contact.velocity, "loose", owner.id, owner.side);
-			return;
-		}
-		if (res.kind === "shot") {
-			if (res.outcome === "score" && !canEnterWindow(s, f)) {
-				res.outcome = "rim";
-				res.deflected = false;
-				res.tipped = false;
-			}
-			const inCone = Math.abs(res.offsetDeg) <= s.rs.practicalHalfAngleDeg;
-			const attempt = {
-				side: shooter.side,
-				player: shooter.id,
-				value: res.value,
-				radiusM: res.releaseRadiusM,
-				radiusBin: radiusBin(res.releaseRadiusM),
-				offsetDeg: res.offsetDeg,
-				offsetBin: offsetBin(res.offsetDeg),
-				inCone,
-				kicked: false,
-				...(res.assist ? { assist: res.assist } : {}),
-				...(res.wall ? { wall: true as const } : {}),
-			};
-			const oppTeam = s.teams[otherSide(shooter.side)];
-			if (oppTeam.intel) recordOppShot(oppTeam.intel, res.offsetDeg, res.releaseRadiusM, shooter.id);
-			if (res.outcome === "score") {
+			case "score": {
+				const res = s.ball.kind === "flight" ? s.ball.resolution : ctx.resolution;
+				const attempt = res.kind === "shot" ? res.attempt : res.kind === "loose" && res.shot ? res.shot.attempt : null;
+				if (!attempt) return;
+				const shooter = player(s, attempt.shooter);
+				const oppTeam = s.teams[otherSide(shooter.side)];
+				if (oppTeam.intel) recordOppShot(oppTeam.intel, attempt.offsetDeg, attempt.releaseRadiusM, shooter.id);
 				const ruling = ruleShotValue(rulingContext(s), {
-					releaseRadiusM: res.releaseRadiusM,
+					releaseRadiusM: attempt.releaseRadiusM,
 					kicked: false,
-					defenderPropelled: res.deflected,
-					defenderTipped: res.tipped,
+					defenderPropelled: o.deflected,
+					defenderTipped: o.tipped,
 					stillShot: false,
 				});
 				this.addScore(shooter.side, ruling.points);
 				this.sink.emit({
 					kind: "score",
-					...attempt,
+					...this.attemptFields(attempt),
 					points: ruling.points,
-					headingAtEntry: s.heading,
+					headingAtEntry: o.entryHeading,
 					deflected: ruling.deflected,
 					...(ruling.tipped ? { tipped: true as const } : {}),
 				});
@@ -1031,78 +951,80 @@ export class MatchLoop {
 				observePossessionEnd(this.tel, s, "score");
 				s.advantage = null;
 				this.closePossession();
-				const transit = Math.max(1.2, Math.min(1.8, this.rng.gauss(s.rs.transitSeconds, TRANSIT_SD)));
-				s.ball = { kind: "transit", enteredT: s.t, exitT: s.t + transit, entryHeading: s.heading, scoredBy: shooter.side };
+				const transit = Math.max(1.2, Math.min(1.8, rng.gauss(s.rs.transitSeconds, TRANSIT_SD)));
+				s.ball = { kind: "transit", enteredT: s.t, exitT: s.t + transit, entryHeading: o.entryHeading, scoredBy: shooter.side };
 				if (s.sudden) this.suddenScored = true;
 				return;
 			}
-			if (res.blocker && !canContactBall(player(s, res.blocker), contact.pos!, contact.height)) {
-				res.blocker = null;
-				res.outcome = "miss_wide";
-			}
-			this.sink.emit({ kind: "shot", ...attempt, outcome: res.outcome, ...(res.blocker ? { blocker: res.blocker } : {}) });
-			const team = s.teams[shooter.side];
-			if (team.intel) recordShotResult(team.intel, shooter.id, false);
-			if (oppTeam.intel) recordShotResult(oppTeam.intel, shooter.id, false);
-			if (res.blocker && res.outcome === "blocked_warden") {
-				const w = player(s, res.blocker);
-				if (Math.abs(signedDelta(polarOf(w.pos).bearing, s.heading)) <= 15) w.line.wardenOnAxisBlocks += 1;
-			}
-			if (res.overCoping) {
-				this.overCoping(shooter);
+			case "shot": {
+				const res = ctx.resolution;
+				const attempt = res.kind === "shot" ? res.attempt : res.kind === "loose" && res.shot ? res.shot.attempt : null;
+				if (!attempt) return;
+				const shooter = player(s, attempt.shooter);
+				const oppTeam = s.teams[otherSide(shooter.side)];
+				if (oppTeam.intel) recordOppShot(oppTeam.intel, attempt.offsetDeg, attempt.releaseRadiusM, shooter.id);
+				this.sink.emit({ kind: "shot", ...this.attemptFields(attempt), outcome: o.outcome, ...(o.blocker ? { blocker: o.blocker } : {}) });
+				const team = s.teams[shooter.side];
+				if (team.intel) recordShotResult(team.intel, shooter.id, false);
+				if (oppTeam.intel) recordShotResult(oppTeam.intel, shooter.id, false);
+				if (o.blocker && o.outcome === "blocked_warden") {
+					const w = player(s, o.blocker);
+					if (Math.abs(signedDelta(polarOf(w.pos).bearing, s.heading)) <= 15) w.line.wardenOnAxisBlocks += 1;
+				}
+				if (o.overCoping) this.overCoping(o.blocker ? player(s, o.blocker) : shooter);
 				return;
 			}
-			const incoming = { ...contact.velocity };
-			if (res.blocker) { incoming.x *= -1; incoming.y *= -1; }
-			if (f.contactSurface === "roof") incoming.z = Math.abs(incoming.z) * 0.58;
-			launchRebound(s, contact.pos!, contact.height, incoming, res.blocker ? "block" : "miss", res.blocker ?? shooter.id, res.blocker ? otherSide(shooter.side) : shooter.side, f.contactSurface !== "roof" && (!!res.blocker || radiusOf(contact.pos!) < 1.2));
-			return;
-		}
-		// Passes.
-		const passer = shooter;
-		const distanceM = f.copingBearing !== null ? dist(f.from, vecOf({ r: s.rs.pitchRadiusM, bearing: f.copingBearing })) + dist(vecOf({ r: s.rs.pitchRadiusM, bearing: f.copingBearing }), f.to) : dist(f.from, f.to);
-		const emitPass = (complete: boolean): void => {
-			if (f.copingBearing !== null) {
-				this.sink.emit({ kind: "wallPass", side: passer.side, from: passer.id, to: f.intended ?? passer.id, distanceM, complete, copingBearing: f.copingBearing });
-				if (this.tel && complete) this.tel.wallPassComplete += 1;
-			} else this.sink.emit({ kind: "pass", side: passer.side, from: passer.id, to: f.intended ?? passer.id, distanceM, complete });
-		};
-		if (res.kind === "catch") {
-			const r = player(s, res.receiver);
-			if (!canContactBall(r, contact.pos!, contact.height)) {
-				emitPass(false);
-				launchRebound(s, contact.pos!, contact.height, contact.velocity, "drop", passer.id, passer.side, false);
+			case "caught": {
+				const r = player(s, o.by);
+				this.emitPass(ctx, true);
+				const rp = polarOf(r.pos);
+				this.sink.emit({ kind: "catch", side: r.side, player: r.id, radiusM: rp.r, bearing: rp.bearing });
+				if (Math.abs(offsetFromHeading(rp.bearing, s.heading, s.dir)) <= s.rs.practicalHalfAngleDeg) this.noteBeaten(r);
+				s.lastPasser = { id: ctx.by, t: s.t, wall: ctx.copingBearing !== null };
+				this.hold(r);
+				this.occupancyOnPlay(r, false);
 				return;
 			}
-			emitPass(true);
-			const rp = polarOf(r.pos);
-			this.sink.emit({ kind: "catch", side: r.side, player: r.id, radiusM: rp.r, bearing: rp.bearing });
-			if (Math.abs(offsetFromHeading(rp.bearing, s.heading, s.dir)) <= s.rs.practicalHalfAngleDeg) this.noteBeaten(r);
-			s.lastPasser = { id: passer.id, t: s.t, wall: f.copingBearing !== null };
-			this.hold(r);
-			this.occupancyOnPlay(r, false);
-			return;
-		}
-		if (res.kind === "intercept") {
-			emitPass(false);
-			const d = player(s, res.by);
-			if (!canContactBall(d, contact.pos!, contact.height)) {
-				launchRebound(s, contact.pos!, contact.height, contact.velocity, "drop", passer.id, passer.side, false);
+			case "intercepted": {
+				const d = player(s, o.by);
+				this.emitPass(ctx, false);
+				this.sink.emit({ kind: "turnover", side: ctx.side, player: ctx.by, cause: "intercept", by: d.id });
+				observePossessionEnd(this.tel, s, "turnover");
+				this.takePossession(d, "intercept");
 				return;
 			}
-			this.sink.emit({ kind: "turnover", side: passer.side, player: passer.id, cause: "intercept", by: d.id });
-			observePossessionEnd(this.tel, s, "turnover");
-			this.takePossession(d, "intercept");
-			return;
+			case "fumbled":
+				this.emitPass(ctx, false);
+				this.sink.emit({ kind: "drop", side: ctx.side, player: o.by });
+				return;
+			case "knocked":
+				this.emitPass(ctx, false);
+				return;
+			case "passEnded":
+				this.emitPass(ctx, false);
+				if (o.overCoping) this.overCoping(player(s, ctx.by));
+				return;
+			case "looseEnded":
+				if (o.overCoping) this.overCoping(player(s, ctx.by));
+				return;
+			case "recoverEnded": {
+				if (s.ball.kind !== "flight" || ctx.resolution.kind !== "recover") return;
+				const contact = sampleBall(s);
+				const owner = player(s, ctx.resolution.player);
+				const contestants = onPitchPlayers(s, otherSide(owner.side)).filter((p) => canContactBall(p, contact.pos!, contact.height));
+				const thief = contestants[0];
+				if (thief && rng.chance(RELEASE_STEAL_P)) {
+					this.sink.emit({ kind: "turnover", side: owner.side, player: owner.id, cause: "strip", by: thief.id });
+					this.takePossession(thief, "strip");
+				} else if (canContactBall(owner, contact.pos!, contact.height)) {
+					this.sink.emit({ kind: "recover", side: owner.side, player: owner.id });
+					this.hold(owner);
+					const held = s.ball as BallState;
+					if (held.kind === "held") held.releaseUsed = true;
+				} else launchRebound(s, contact.pos!, contact.height, contact.velocity, "loose", owner.id, owner.side);
+				return;
+			}
 		}
-		if (res.kind === "copingOut") {
-			emitPass(false);
-			this.overCoping(passer);
-			return;
-		}
-		emitPass(false);
-		if (f.intended && canContactBall(player(s, f.intended), contact.pos!, contact.height)) this.sink.emit({ kind: "drop", side: passer.side, player: f.intended });
-		launchRebound(s, contact.pos!, contact.height, contact.velocity, "drop", passer.id, passer.side, false);
 	}
 
 	// --- ground balls and the Spout ----------------------------------------------

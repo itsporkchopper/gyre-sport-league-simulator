@@ -85,3 +85,65 @@ export const timeToHeight = (fromZ: number, vz: number, z: number, gravity: numb
 	const t = (vz + Math.sqrt(disc)) / gravity;
 	return t >= 0 ? t : null;
 };
+
+/** A level throw toward `to` at `speed`: the fallback when no ballistic solution reaches the target. */
+export const flatThrow = (from: Vec2, to: Vec2, speed: number): Vec3 => {
+	const dx = to.x - from.x;
+	const dy = to.y - from.y;
+	const d = Math.hypot(dx, dy);
+	if (d < 1e-9) return { x: 0, y: speed, z: 0 };
+	return { x: (dx / d) * speed, y: (dy / d) * speed, z: 0 };
+};
+
+/**
+ * The height on the coping to aim a wall pass at so that the ball comes off
+ * the wall and reaches `receiver` at `arriveZ`: a bisection on the aim
+ * height through the reflection law (normal times `corNormal`, tangent times
+ * `keepTangent`). Returns the aim height, and the arrival height it actually
+ * achieves (below the target when no aim height reaches it).
+ */
+export const solveWallAim = (
+	from: Vec2,
+	fromZ: number,
+	wall: Vec2,
+	receiver: Vec2,
+	arriveZ: number,
+	speed: number,
+	corNormal: number,
+	keepTangent: number,
+	gravity: number = BALL_GRAVITY,
+	maxAimZ = 0.8,
+): { aimZ: number; arriveZ: number; legSec: [number, number] } | null => {
+	const radius = Math.hypot(wall.x, wall.y) || 1;
+	const normal = { x: -wall.x / radius, y: -wall.y / radius };
+	const leg2 = Math.hypot(receiver.x - wall.x, receiver.y - wall.y);
+	const arrivalFor = (aimZ: number): { z: number; legSec: [number, number] } | null => {
+		const v = solveLaunch(from, fromZ, wall, aimZ, speed, gravity);
+		if (!v) return null;
+		const leg1 = Math.hypot(wall.x - from.x, wall.y - from.y);
+		const t1 = leg1 / Math.hypot(v.x, v.y);
+		const vz = v.z - gravity * t1;
+		const dot = v.x * normal.x + v.y * normal.y;
+		const out = { x: (v.x - dot * normal.x) * keepTangent - dot * normal.x * corNormal, y: (v.y - dot * normal.y) * keepTangent - dot * normal.y * corNormal, z: vz * keepTangent };
+		const t2 = leg2 / Math.max(1e-6, Math.hypot(out.x, out.y));
+		return { z: aimZ + out.z * t2 - gravity * t2 * t2 / 2, legSec: [t1, t2] };
+	};
+	let lo = 0.2;
+	let hi = maxAimZ;
+	const atHi = arrivalFor(hi);
+	if (!atHi) return null;
+	if (atHi.z < arriveZ) return { aimZ: hi, arriveZ: atHi.z, legSec: atHi.legSec };
+	let best = atHi;
+	for (let i = 0; i < 24; i++) {
+		const mid = (lo + hi) / 2;
+		const at = arrivalFor(mid);
+		if (!at) {
+			lo = mid;
+			continue;
+		}
+		best = at;
+		if (at.z < arriveZ) lo = mid;
+		else hi = mid;
+	}
+	return { aimZ: hi, arriveZ: best.z, legSec: best.legSec };
+};

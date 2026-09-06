@@ -30,12 +30,12 @@ describe("physical player movement", () => {
 		}
 	});
 
-	it("shot support positioning cannot depend on whether the sampled shot succeeds", () => {
-		const targets = (made: boolean) => {
+	it("shot support positioning reads the flight, not an outcome", () => {
+		const targets = (tipped: boolean) => {
 			const s = createMatchState(fixtureRequest(), resolveRuleset(), new Rng("shot-support"));
 			const shooter = s.teams.home.slots.S1!;
 			s.ball = { kind: "flight", by: shooter, side: "home", purpose: "shot", from: { x: 0, y: 9 }, to: { x: 0, y: 0.8 }, releaseT: 0, arriveT: 1, intended: null, copingBearing: null,
-				resolution: { kind: "stillShot", side: "home", shooter, made, context: "major", bearing: 0 } };
+				resolution: { kind: "shot", attempt: { shooter, side: "home", releaseRadiusM: 9, offsetDeg: 0, value: 2, assist: null, wall: false }, blocker: null, deflected: false, tipped } };
 			assignTargets(s);
 			return ["A", "R"].map(slot => s.players.get(s.teams.home.slots[slot as "A" | "R"]!)!.target);
 		};

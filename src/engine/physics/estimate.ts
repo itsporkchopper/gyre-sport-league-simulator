@@ -39,12 +39,19 @@ const sigmoid = (x: number): number => 1 / (1 + Math.exp(-x));
  * arrival angle less the ball (8.1). `pRim` is the band one ball radius
  * beyond the clear width where the ball clips the Throat.
  */
-export const pLateral = (yawSd: number, distanceM: number, arrivalOffsetDeg: number, cone: ConeSpec, ballDiameterM: number): { pIn: number; pRim: number } => {
+export const pLateral = (yawSd: number, distanceM: number, arrivalOffsetDeg: number, cone: ConeSpec, ballDiameterM: number, biasM = 0): { pIn: number; pRim: number } => {
 	const sigmaM = Math.max(0.01, yawSd * Math.max(1, distanceM));
 	const slack = projectedWidth(arrivalOffsetDeg, cone) - ballDiameterM;
-	const pIn = pWithin(slack / 2, sigmaM);
-	const pRimOrBetter = pWithin(slack / 2 + ballDiameterM / 2, sigmaM);
+	const pIn = pBand(slack / 2, sigmaM, biasM);
+	const pRimOrBetter = pBand(slack / 2 + ballDiameterM / 2, sigmaM, biasM);
 	return { pIn, pRim: Math.max(0, pRimOrBetter - pIn) };
+};
+
+/** P(|N(bias, sd)| <= h). */
+const pBand = (h: number, sd: number, bias: number): number => {
+	if (h <= 0) return 0;
+	const phi = (x: number): number => 0.5 * (1 + erf(x / Math.SQRT2));
+	return Math.max(0, phi((h - bias) / sd) - phi((-h - bias) / sd));
 };
 
 /**

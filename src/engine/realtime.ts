@@ -1,11 +1,23 @@
-/** Wall-clock pacing was absent: batch matches completed before consumers could observe play. */
+/**
+ * Wall-clock pacing over the fixed timestep.
+ *
+ * Batch matches completed before a consumer could observe play. Here wall
+ * time times the speed accumulates into match time; the loop consumes as
+ * many whole DT ticks as that covers and the remainder carries to the next
+ * update, so the physics step never depends on the caller's frame rate.
+ * `alpha` is the fraction of the next tick already elapsed, for a renderer
+ * that interpolates between the last resolved snapshot and the next.
+ */
 import type { Rng } from "../rng/Rng";
 import { createLiveMatch } from "./engine";
+import { DT } from "./positional/constants";
 import type { LiveMatchFrame } from "./live";
 import type { MatchRequest } from "./types";
 
 export interface RealtimeMatchFrame extends LiveMatchFrame {
 	timeSec: number;
+	/** Fraction of the next tick already elapsed, in [0, 1); 0 once the match is over. */
+	alpha: number;
 	paused: boolean;
 	speed: number;
 }
@@ -33,7 +45,8 @@ export const createRealtimeMatch = (request: MatchRequest, rng: Rng): RealtimeMa
 		lastMs = nowMs;
 		done = frame.result !== null;
 		timeSec = nextTime;
-		return { ...frame, timeSec: frame.result ? frame.snapshot.elapsedSec : timeSec, paused, speed };
+		const alpha = frame.result ? 0 : Math.min(1, Math.max(0, (timeSec - frame.snapshot.elapsedSec) / DT));
+		return { ...frame, timeSec: frame.result ? frame.snapshot.elapsedSec : timeSec, alpha, paused, speed };
 	};
 	return {
 		update,

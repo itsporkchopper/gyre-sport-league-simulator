@@ -23,7 +23,14 @@ import { goldenRequests } from "./fixtures/teams";
 // reacquire cost, clock and foul management, and possession re-calls on the
 // `play:<team>:<poss>:w<n>` fork moved the stream again (baseline behaviour,
 // not a gated layer); every original band still passes at 400 matches.
-export const GOLDEN = "ffed26ac";
+// 2026-09-06, fixed timestep: the loop steps at SIM_HZ = 50 (DT = 0.02 s)
+// everywhere, play, procedures, the interval and the shootout, and no longer
+// shortens a tick to land on an instant of interest; movement integrates
+// once per tick instead of at 60 Hz substeps, and the ground-ball contest
+// window is a physical beat (PICKUP_BEAT_SEC) rather than one tick. Every
+// instant now resolves on the first tick at or past it, so the whole stream
+// moved; every band still passes at 400 matches.
+export const GOLDEN = "c611716c";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

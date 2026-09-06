@@ -363,7 +363,7 @@ export const SHOT_RANGE_GROWTH = 0.06;
 export const LEAD_COMP = 0.75;
 export const LEAD_COMP_SWING = 0.5;
 /** Pass yaw error sd at the passAccuracy centre, its swing, and its growth per metre beyond PASS_DISTANCE_FREE. */
-export const PASS_YAW_SD = 0.03;
+export const PASS_YAW_SD = 0.026;
 export const PASS_YAW_SWING = 0.012;
 export const PASS_DISTANCE_GROWTH = 0.05;
 /** Pass pitch and speed error sd, and the swing of both on passAccuracy (throwTouch reaches it through the passing composite). */
@@ -391,33 +391,46 @@ export const REACT_BLOCK_OTHER = 0.42;
 /** Lane reaction to a pass release at the laneReading centre and its swing. */
 export const REACT_LANE = 0.35;
 export const REACT_LANE_SWING = 0.15;
-/** Hand travel speed toward the crossing point, m/s. */
+/** Hand travel speed toward the crossing point, m/s, and how far out the hands already are when a player is set. */
 export const HAND_SPEED = 5;
+export const HAND_UP_M = 0.5;
+/** A defender within this range of the shooter has his hands up already and reacts in ENGAGED_REACT rather than REACT_BLOCK_OTHER. */
+export const ENGAGED_RANGE = 1.5;
+export const ENGAGED_REACT = 0.05;
 /** Hand placement error at the crossing point, m: base at the blockTiming centre, swing, and the extra for a rushed hand. */
-export const HAND_SD = 0.32;
-export const HAND_SD_SWING = 0.1;
-export const HAND_LATE_SD = 0.5;
+export const HAND_SD = 0.22;
+export const HAND_SD_SWING = 0.08;
+export const HAND_LATE_SD = 0.35;
+/** A hand thrust into a passing lane lands less precisely than a set Warden's: its base placement error, m. */
+export const LANE_HAND_SD = 0.35;
 /** A hand with this much spare time is settled; less is rushed in proportion. */
-export const HAND_SETTLE_SEC = 0.25;
+export const HAND_SETTLE_SEC = 0.2;
+/** A Warden with a shooter inside this range (the Cinder) is set: arm out over the Collar and moving on the release, not after a read (5.4). */
+export const WARDEN_SET_RANGE = 8;
+/** Floor bounces a pass may take before it is a ground ball; the horizontal share a bounce keeps (section 5). */
+export const PASS_BOUNCES = 2;
+export const BOUNCE_TANGENT = 0.8;
 /** Palm radius (a block or a deflection) and fingertip radius (a tip) about the hand's centre, m. */
 export const PALM_R = 0.11;
 export const FINGER_R = 0.24;
 /** Restitution of a palmed ball and the tangential share it keeps; a tip adds this much random deflection, rad. */
 export const BLOCK_COR = 0.35;
 export const BLOCK_TANGENT = 0.6;
-export const TIP_DEFLECT_RAD = 0.06;
+export const TIP_DEFLECT_RAD = 0.15;
 /** A fumbled ball comes off the hands at this share of its speed. */
 export const FUMBLE_COR = 0.3;
-/** Catch quality logit: base at the catching centre, skill per rating point, cost per m/s of ball speed relative to the hands, per metre from the ideal height, for a moving receiver, and for a marker within MARKED_RANGE. */
-export const CATCH_BASE = 2.6;
+/** Catch quality logit: base at the catching centre, skill per rating point, cost per m/s of ball speed above CATCH_EASY_SPEED relative to the hands, per metre outside the comfortable height band about CATCH_IDEAL_HEIGHT, for a moving receiver, and for a marker within MARKED_RANGE. */
+export const CATCH_BASE = 3.9;
 export const CATCH_SKILL = 0.04;
-export const CATCH_SPEED = 0.08;
-export const CATCH_HEIGHT = 1.2;
-export const CATCH_IDEAL_HEIGHT = 1.4;
-export const CATCH_MOVING = 0.4;
+export const CATCH_SPEED = 0.12;
+export const CATCH_EASY_SPEED = 9;
+export const CATCH_HEIGHT = 1.5;
+export const CATCH_IDEAL_HEIGHT = 1.5;
+export const CATCH_BAND = 0.45;
+export const CATCH_MOVING = 0.3;
 export const CATCH_MARKED = 0.5;
 /** Intercept quality: logit of a clean take at the interception centre, per rating point, and the share of failed takes that knock the ball down. */
-export const INTERCEPT_BASE = 0.4;
+export const INTERCEPT_BASE = -0.6;
 export const INTERCEPT_SKILL = 0.04;
 export const INTERCEPT_KNOCK = 0.5;
 /** Softness of the estimator's reach races, s: the physics is a step, the price is a logistic. */
