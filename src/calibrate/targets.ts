@@ -108,21 +108,26 @@ export const LIVENESS_KEYS = [
 ] as const;
 export type LivenessKey = (typeof LIVENESS_KEYS)[number];
 
-/** Per-match counts, both sides. Centres measured over 160 matches, seed "gyre", 2026-09-06. */
+/**
+ * Per-match counts, both sides. Centres measured over 160 matches, seed "gyre",
+ * 2026-09-06, on a CLEAN checkout -- the first set was taken in a working tree
+ * that carried another branch's engine changes and had wall passes at twice
+ * their real rate.
+ */
 export const LIVENESS: Readonly<Record<LivenessKey, { band: Band; source: string }>> = {
-	passes: { band: [400, 2200], source: "liveness: measured 1111" },
-	possessions: { band: [60, 300], source: "liveness: measured 138.8" },
-	turnovers: { band: [20, 130], source: "liveness: measured 60.5" },
-	fouls: { band: [5, 45], source: "liveness: measured 18.3" },
-	substitutions: { band: [8, 60], source: "liveness: measured 28.2" },
+	passes: { band: [400, 2200], source: "liveness: measured 1086" },
+	possessions: { band: [60, 300], source: "liveness: measured 135.0" },
+	turnovers: { band: [20, 130], source: "liveness: measured 59.7" },
+	fouls: { band: [5, 45], source: "liveness: measured 19.6" },
+	substitutions: { band: [8, 60], source: "liveness: measured 28.9" },
 	"band switches": { band: [2, 25], source: "liveness: measured 8.5; TDD 5.2 the Warden band" },
-	intercepts: { band: [12, 90], source: "liveness: measured 41.2; TDD 12.2" },
-	strips: { band: [0.4, 8], source: "liveness: measured 2.0; TDD 7.1 ball-only" },
-	"Warden blocks": { band: [4, 35], source: "liveness: measured 14.4; TDD 5.4" },
-	"one-point makes": { band: [3, 26], source: "liveness: measured 10.9; TDD 4.2 the Cinder shot" },
-	"two-point makes": { band: [2, 20], source: "liveness: measured 7.0; TDD 4.2 the Shelf shot" },
-	"Still Shot attempts": { band: [0.2, 6], source: "liveness: measured 1.4; TDD 9.4" },
-	"wall passes": { band: [12, 120], source: "liveness: measured 53.0; TDD 3.3 the coping rebound" },
+	intercepts: { band: [12, 90], source: "liveness: measured 37.9; TDD 12.2" },
+	strips: { band: [0.6, 9], source: "liveness: measured 2.7; TDD 7.1 ball-only" },
+	"Warden blocks": { band: [4, 35], source: "liveness: measured 14.5; TDD 5.4" },
+	"one-point makes": { band: [4, 26], source: "liveness: measured 12.5; TDD 4.2 the Cinder shot" },
+	"two-point makes": { band: [2, 20], source: "liveness: measured 7.2; TDD 4.2 the Shelf shot" },
+	"Still Shot attempts": { band: [0.2, 6], source: "liveness: measured 1.3; TDD 9.4" },
+	"wall passes": { band: [8, 80], source: "liveness: measured 25.7; TDD 3.3 the coping rebound" },
 };
 
 /**
