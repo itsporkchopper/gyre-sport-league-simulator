@@ -61,6 +61,8 @@ import {
 	MARK_FOUL_RATE,
 	MAX_TICKS_PER_TURN,
 	PASS_SPEED,
+	PASS_VERGE_AIM,
+	PASS_VERGE_BAND,
 	LEAD_COMP,
 	LEAD_COMP_SWING,
 	REACT_BASE,
@@ -751,7 +753,9 @@ export class MatchLoop {
 		const draw = { yaw: this.rng.gauss(0, err.yawSd), pitch: this.rng.gauss(0, err.pitchSd), speedFrac: this.rng.gauss(0, err.speedSdFrac) };
 		const aim = wall ? wall.point : target;
 		const wallAim = wall ? solveWallAim(c.pos, HAND_HEIGHT, wall.point, target, HAND_HEIGHT, PASS_SPEED, BALL_COR, WALL_TANGENT) : null;
-		const aimHeight = wall ? (wallAim?.aimZ ?? WALL_AIM_HEIGHT) : HAND_HEIGHT;
+		// A receiver against the Verge is passed to low: at hand height the yaw and pitch spread puts too many misses over the 0.9 m coping.
+		const flatAim = !wall && radiusOf(target) > s.rs.pitchRadiusM - PASS_VERGE_BAND ? PASS_VERGE_AIM : HAND_HEIGHT;
+		const aimHeight = wall ? (wallAim?.aimZ ?? WALL_AIM_HEIGHT) : flatAim;
 		const ideal = solveLaunch(c.pos, HAND_HEIGHT, aim, aimHeight, PASS_SPEED) ?? flatThrow(c.pos, aim, PASS_SPEED);
 		const v = perturbLaunch(ideal, draw);
 		const thrown = this.throwLegs(c.pos, HAND_HEIGHT, v, s.t);

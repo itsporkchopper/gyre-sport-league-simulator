@@ -24,7 +24,7 @@ import { blockReactionSec, handPlacementSd, shotError } from "../../physics/exec
 import { flatThrow, solveLaunch } from "../../physics/launch";
 import { reachOf } from "../../physics/reach";
 import { HAND_HEIGHT } from "../ballMotion";
-import { ENGAGED_REACT, FINGER_R, HAND_SPEED, HAND_UP_M, LEAD_COMP, LEAD_COMP_SWING, PALM_R, REACH_BASE, REACH_GAIN, WARDEN_SET_RANGE } from "../constants";
+import { ENGAGED_REACT, FINGER_R, HAND_SETTLE_SEC, HAND_SPEED, HAND_UP_M, LEAD_COMP, LEAD_COMP_SWING, PALM_R, REACH_BASE, REACH_GAIN, REACQUIRE_HAND, WARDEN_SET_RANGE } from "../constants";
 import type { PlayerLive } from "../state";
 
 export { AIM_SIGMA_RAD, AIM_SIGMA_SWING } from "../constants";
@@ -57,11 +57,12 @@ export interface ShotProbabilities {
 export const reachM = (attrs: PlayerLive["attrs"]): number => REACH_BASE + REACH_GAIN * (attrs.reach / 100);
 
 /** The palm and fingertip probabilities of a hand `perpM` off a shot line that the ball passes `alongM` from the shooter. */
-const handChance = (hand: { attrs: PlayerLive["attrs"]; reachRadiusM: number }, perpM: number, alongM: number, speed: number, reactSec: number, set = false): { pPalm: number; pTip: number; inReach: boolean } => {
+const handChance = (hand: { attrs: PlayerLive["attrs"]; reachRadiusM: number }, perpM: number, alongM: number, speed: number, reactSec: number, set = false, reacquiring = false): { pPalm: number; pTip: number; inReach: boolean } => {
 	if (perpM > hand.reachRadiusM) return { pPalm: 0, pTip: 0, inReach: false };
 	const ballSec = Math.max(0, alongM) / speed;
-	const spare = ballSec - reactSec - (set ? 0 : Math.max(0, hand.reachRadiusM - HAND_UP_M) / HAND_SPEED);
-	const race = pHandRace(spare, handPlacementSd(hand.attrs, spare), PALM_R, FINGER_R);
+	// A set hand is already out at the crossing point; only a hand still travelling is rushed by a quick shot.
+	const spare = set ? Math.max(HAND_SETTLE_SEC, ballSec - reactSec) : ballSec - reactSec - Math.max(0, hand.reachRadiusM - HAND_UP_M) / HAND_SPEED;
+	const race = pHandRace(spare, handPlacementSd(hand.attrs, spare) * (reacquiring ? 1 + REACQUIRE_HAND : 1), PALM_R, FINGER_R);
 	return { pPalm: race.pPalm, pTip: race.pTip, inReach: true };
 };
 
@@ -98,7 +99,7 @@ export const shotProbabilities = (
 		const base = blockReactionSec(w.attrs, shooter, !!w.reacquiring);
 		const set = w.distM <= WARDEN_SET_RANGE;
 		const react = set ? 0 : base;
-		const hand = handChance({ attrs: w.attrs, reachRadiusM: reachM(w.attrs) * fatigueEffects(w.fatigue).reachMult }, perpM, alongM, speed, react, set);
+		const hand = handChance({ attrs: w.attrs, reachRadiusM: reachM(w.attrs) * fatigueEffects(w.fatigue).reachMult }, perpM, alongM, speed, react, set, !!w.reacquiring);
 		wardenInReach = hand.inReach;
 		pBlockWarden = hand.pPalm;
 	}

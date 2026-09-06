@@ -188,40 +188,18 @@ export const REORGANISE_POSSESSIONS = 2;
  * metres is this times the distance, so a 4 m jab is far more forgiving than
  * a 12 m lob (8.4: "the two-point shot is a lob and the one-point shot a jab").
  */
-export const AIM_SIGMA_RAD = 0.034;
+export const AIM_SIGMA_RAD = 0.025;
 export const AIM_SIGMA_SWING = 0.011;
 /** Aim error grows by this extra fraction per metre beyond the comfortable range (the lob gets wild). */
 export const AIM_SD_DISTANCE_GROWTH = 0.04;
-/** Fraction of the required lead a shooter compensates at windowTiming 0 and 100. */
-export const LEAD_COMP_FLOOR = 0.5;
-/** Vertical gate logit terms. */
-export const VERT_BASE = 1.7;
-export const VERT_SKILL = 0.05;
-export const VERT_RANGE_PENALTY = 0.25;
 /** Comfortable range, m: RANGE_BASE + RANGE_GAIN * shotRange/100. */
 export const RANGE_BASE = 6;
 export const RANGE_GAIN = 8;
-/** Warden block logit terms. */
-export const BLOCK_BASE = -0.8;
-export const BLOCK_SKILL = 0.04;
-export const BLOCK_GAP = 2.0;
-export const BLOCK_EARLY = 0.8;
 /** Warden reach over the Collar, m: REACH_BASE + REACH_GAIN * reach/100. */
 export const REACH_BASE = 0.9;
 export const REACH_GAIN = 0.5;
-/** Other-blocker logit terms (a defender within BLOCK_OTHER_RANGE m of the shot line near the shooter). */
-export const BLOCK_OTHER_BASE = -2.4;
-export const BLOCK_OTHER_SKILL = 0.04;
+/** A defender within this distance of the shot line near the shooter is a candidate blocker. */
 export const BLOCK_OTHER_RANGE = 1.5;
-/** Probability a wide miss from >= 12 m clears the coping (3.8; section 14 wants <= 3 per match). */
-export const OVER_COPING_P = 0.04;
-/** A Warden palm that redirects the ball into the Window (4.4, B.2). */
-export const DEFLECT_IN_P = 0.05;
-/** A fingertip touch that does not redirect (4.3, B.1). */
-export const TIP_P = 0.08;
-/** Rebound of a missed ball off the matte drum lands this far out, m. */
-export const MISS_REBOUND_MIN = 1.8;
-export const MISS_REBOUND_MAX = 3.6;
 /** The defending Warden rests when the carrier is further than this from the heading (the accordion, 10.2). */
 export const WARDEN_REST_OFFSET_DEG = 70;
 /** The defending Warden retargets only when the wanted bearing moves by more than this. */
@@ -232,32 +210,14 @@ export const SHOT_MIN_P = 0.12;
 export const SHOT_CONE_MARGIN_DEG = 4;
 
 // --- Pass model --------------------------------------------------------------------
-export const PASS_BASE = 3.8;
-export const PASS_ACC = 0.04;
-export const PASS_CATCH = 0.02;
-export const PASS_DISTANCE = 0.14;
+/** Passes beyond this distance carry growing release error (PASS_DISTANCE_GROWTH). */
 export const PASS_DISTANCE_FREE = 6;
-export const PASS_MOVING = 0.5;
-export const PASS_WALL_PENALTY = 0.4;
-/** Interception logit terms per defender in the lane corridor. */
-export const INT_BASE = -4.2;
-export const INT_SKILL = 0.04;
-export const INT_PERP = 1.6;
-export const INT_ANTICIPATION = 0.5;
-/** Passer vision lowers the interception logit per rating point. */
-export const INT_VISION = 0.06;
 /** Lane corridor half-width, m. */
 export const LANE_HALF_WIDTH = 1.6;
-/** Long passes that fail may clear the coping. */
-export const PASS_OVER_COPING_P = 0.02;
-export const PASS_LONG_M = 12;
 /** Passes longer than this are not considered (a throw across the pitch is a turnover waiting to happen). */
 export const PASS_MAX_M = 16;
 /** A lane passing closer than this to the axis hits the drum (4.1: 2 m tall, no lob over it). */
 export const KEEP_LANE_CLEARANCE = 1.1;
-/** Wall-pass landing error, m: WALL_ERR_BASE - WALL_ERR_SKILL * z50(wallPass). */
-export const WALL_ERR_BASE = 0.9;
-export const WALL_ERR_SKILL = 0.5;
 /** Pass release speed, m/s. */
 export const PASS_SPEED = 12;
 
@@ -282,7 +242,6 @@ export const PICKUP_RADIUS_SWING = 1.5;
  * amplified pace and positioning over ground-ball skill and strength.
  */
 export const PICKUP_BEAT_SEC = 0.1;
-export const GROUND_REACTION = 0.3;
 /** Contested Spout: an opponent within this distance of the collector at pickup. */
 export const SPOUT_CONTEST_RANGE = 1.5;
 /** Ground-ball rolling deceleration for dropped balls, m/s^2 (the Spout roll uses SPOUT_DECEL). */
@@ -337,10 +296,16 @@ export const GATE_HALF_ANGLE = 6.4;
 export const PROCEDURE_TIMEOUT = 8;
 
 // --- Calibration anchors (design 12.5) -----------------------------------------------
-/** Reference make probabilities the shot model is tuned to; MEASURED: false. */
-export const ANCHOR_P_9M_OPEN = 0.45;
-export const ANCHOR_P_9M_WARDEN = 0.3;
-export const ANCHOR_P_4M_JAB = 0.4;
+/**
+ * Reference make probabilities of the shot model, at the fixture population's
+ * attributes, dead centre on the heading, the Warden on the shot line at the
+ * Ring. MEASURED: engine 0.3.0, `node --run probe:physics -- --n 600`,
+ * 2026-09-06 -- these are readings of the flight resolver, not inputs to it.
+ * `probePhysics.test.ts` pins them.
+ */
+export const ANCHOR_P_9M_OPEN = 0.43;
+export const ANCHOR_P_9M_WARDEN = 0.185;
+export const ANCHOR_P_4M_JAB = 0.31;
 
 /**
  * Execution and hands (engine 0.3, physics-first ball).
@@ -352,15 +317,15 @@ export const ANCHOR_P_4M_JAB = 0.4;
  * re-centres. Angles in radians, speeds as fractions, times in seconds.
  */
 /** Shot pitch (elevation) error sd at the jab/lob skill centre and its swing per unit z50. */
-export const SHOT_PITCH_SD = 0.012;
+export const SHOT_PITCH_SD = 0.009;
 export const SHOT_PITCH_SWING = 0.005;
 /** Shot speed error sd as a fraction of the release speed, and its swing on lobShot. */
-export const SHOT_SPEED_SD = 0.03;
+export const SHOT_SPEED_SD = 0.02;
 export const SHOT_SPEED_SWING = 0.012;
 /** Pitch and speed error growth per metre beyond the comfortable range (8.4: the lob gets wild). */
 export const SHOT_RANGE_GROWTH = 0.06;
 /** Share of the required Window lead a shooter compensates at the windowTiming centre, and its swing (8.3). */
-export const LEAD_COMP = 0.75;
+export const LEAD_COMP = 0.85;
 export const LEAD_COMP_SWING = 0.5;
 /** Pass yaw error sd at the passAccuracy centre, its swing, and its growth per metre beyond PASS_DISTANCE_FREE. */
 export const PASS_YAW_SD = 0.026;
@@ -371,7 +336,10 @@ export const PASS_PITCH_SD = 0.02;
 export const PASS_SPEED_SD = 0.04;
 export const TOUCH_SWING = 0.4;
 /** Extra yaw error per m/s of the receiver's speed: leading a runner is harder than hitting a standing man. */
-export const PASS_LEAD_ERR = 0.004;
+export const PASS_LEAD_ERR = 0.003;
+/** A receiver this close to the coping is passed to low, at PASS_VERGE_AIM rather than hand height: a miss at hand height by the Verge clears the 0.9 m wall. */
+export const PASS_VERGE_BAND = 2;
+export const PASS_VERGE_AIM = 1.2;
 /** Wall pass: yaw error multiplier at the wallPass centre and its swing; the coping is aimed at this height. */
 export const WALL_YAW_MULT = 1.6;
 export const WALL_SKILL_SWING = 0.5;
@@ -398,15 +366,17 @@ export const HAND_UP_M = 0.5;
 export const ENGAGED_RANGE = 1.5;
 export const ENGAGED_REACT = 0.05;
 /** Hand placement error at the crossing point, m: base at the blockTiming centre, swing, and the extra for a rushed hand. */
-export const HAND_SD = 0.22;
+export const HAND_SD = 0.27;
 export const HAND_SD_SWING = 0.08;
 export const HAND_LATE_SD = 0.35;
 /** A hand thrust into a passing lane lands less precisely than a set Warden's: its base placement error, m. */
-export const LANE_HAND_SD = 0.35;
+export const LANE_HAND_SD = 0.45;
 /** A hand with this much spare time is settled; less is rushed in proportion. */
 export const HAND_SETTLE_SEC = 0.2;
 /** A Warden with a shooter inside this range (the Cinder) is set: arm out over the Collar and moving on the release, not after a read (5.4). */
 export const WARDEN_SET_RANGE = 8;
+/** Extra share of hand placement error while a Warden is reacquiring after a band switch (10.3). A set Warden's reaction is already zero, so REACQUIRE_SEC could not reach him through blockReactionSec; the cost of not knowing who he is on has to land on the hand, not the clock. */
+export const REACQUIRE_HAND = 0.5;
 /** Floor bounces a pass may take before it is a ground ball; the horizontal share a bounce keeps (section 5). */
 export const PASS_BOUNCES = 2;
 export const BOUNCE_TANGENT = 0.8;
@@ -430,7 +400,7 @@ export const CATCH_BAND = 0.45;
 export const CATCH_MOVING = 0.3;
 export const CATCH_MARKED = 0.5;
 /** Intercept quality: logit of a clean take at the interception centre, per rating point, and the share of failed takes that knock the ball down. */
-export const INTERCEPT_BASE = -0.6;
+export const INTERCEPT_BASE = -1.1;
 export const INTERCEPT_SKILL = 0.04;
 export const INTERCEPT_KNOCK = 0.5;
 /** Softness of the estimator's reach races, s: the physics is a step, the price is a logistic. */

@@ -26,7 +26,7 @@ import { contactAt, reachOf, type Reach } from "../physics/reach";
 import { reflect } from "../physics/surfaces";
 import { reachM } from "./actions/shot";
 import { constrainFlight, launchRebound, sampleTrajectory, trajectorySegment } from "./ballMotion";
-import { BLOCK_COR, BLOCK_TANGENT, BOUNCE_TANGENT, FINGER_R, FUMBLE_COR, GROUND_DECEL, HAND_SPEED, HAND_UP_M, MARKED_RANGE, PALM_R, PASS_BOUNCES, PLUG_P, TIP_DEFLECT_RAD, WARDEN_SET_RANGE } from "./constants";
+import { BLOCK_COR, BLOCK_TANGENT, BOUNCE_TANGENT, FINGER_R, FUMBLE_COR, GROUND_DECEL, HAND_SETTLE_SEC, HAND_SPEED, HAND_UP_M, MARKED_RANGE, PALM_R, PASS_BOUNCES, PLUG_P, REACQUIRE_HAND, TIP_DEFLECT_RAD, WARDEN_SET_RANGE } from "./constants";
 import { dist, onPitchPlayers, otherSide, player, radiusOf, type FlightContactKind, type FlightState, type MatchState, type PlayerLive, type ShotOutcomeKind, type Vec2 } from "./state";
 
 export type FlightOutcome =
@@ -141,8 +141,12 @@ const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, p
 		// How much time the hand had in hand before the ball arrived.
 		const reactAt = f.hands![c.p.id]!;
 		const set = c.role === "warden" && dist(c.p.pos, player(s, f.by).pos) <= WARDEN_SET_RANGE;
-		const spare = c.t - reactAt - (set ? 0 : Math.max(0, c.reach.radiusM - HAND_UP_M) / HAND_SPEED);
-		const placement = rng.gauss(0, handPlacementSd(c.p.attrs, spare));
+		// A set Warden's arm is already out over the Collar, so the rushed term (a hand still travelling) does not apply to him however quick the shot.
+		const travel = set ? 0 : Math.max(0, c.reach.radiusM - HAND_UP_M) / HAND_SPEED;
+		const spare = set ? Math.max(HAND_SETTLE_SEC, c.t - reactAt) : c.t - reactAt - travel;
+		// A Warden still reacquiring after a band switch does not know whose hands to read; the arm goes up as fast but lands worse (10.3).
+		const reacquiring = c.role === "warden" && s.t < c.p.reacquireUntilT;
+		const placement = rng.gauss(0, handPlacementSd(c.p.attrs, spare) * (reacquiring ? 1 + REACQUIRE_HAND : 1));
 		const off = Math.abs(placement);
 		if (off >= FINGER_R) {
 			record(f, c.p.id, c.t, "miss");

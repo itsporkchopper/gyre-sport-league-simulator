@@ -67,8 +67,11 @@ describe("estimator", () => {
 		const e = shotError(centred(), 0, 9, { nightForm: 0, clutchAdj: 0 });
 		const v9 = solveLaunch({ x: 0, y: 9 }, 1.7, { x: 0, y: 0.65 }, 1.5, 14.3)!;
 		const p9 = pVertical(e, 8.35, v9, rs.ballDiameterM);
+		// The 0.3 calibration tightened SHOT_PITCH_SD and SHOT_SPEED_SD, which is
+		// the lever that separates a shelf shot from a jab: only a long shot's
+		// vertical gate is near the sill and head at all. At 9 m it is nearly free.
 		expect(p9).toBeGreaterThan(0.6);
-		expect(p9).toBeLessThan(0.95);
+		expect(p9).toBeLessThan(0.99);
 		const e15 = shotError(centred(), 0, 15, { nightForm: 0, clutchAdj: 0 });
 		const v15 = solveLaunch({ x: 0, y: 15 }, 1.7, { x: 0, y: 0.65 }, 1.5, 16)!;
 		expect(pVertical(e15, 14.35, v15, rs.ballDiameterM)).toBeLessThan(p9);
