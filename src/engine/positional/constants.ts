@@ -107,7 +107,34 @@ export const VISION_RISK = 0;
 /** Work-rate swing on chase speed. */
 export const WORKRATE_CHASE = 0.3;
 /** Ground-ball skill swing on chase speed. */
-export const GROUNDBALL_CHASE = 2.0;
+/**
+ * Halved from 2.0 when the clamp below was made symmetric.
+ *
+ * 2.0 was tuned while only the lever's downside was live, so restoring the
+ * upper half at the same gain double-counted it: calibration went from 88.5%
+ * to 96.2% stronger-roster win share, past the 95% talent-respect ceiling.
+ * At 1.0 with [0.75, 1.25] the applied spread matches what the truncated lever
+ * actually produced (sd 0.130 against 0.134) while the mean is restored to
+ * 0.986 from 0.893 -- the same amount of talent, without the standing penalty.
+ */
+export const GROUNDBALL_CHASE = 1.0;
+/**
+ * Bounds on the chase multiplier, SYMMETRIC about 1.
+ *
+ * The term inside is mean-zero by construction (`z50` against the measured
+ * centres) and measures mean 0.967 over starting sevens, so a clamp of
+ * [0.65, 1] did not bound a lever, it deleted its upper half: 48% of on-pitch
+ * players sat exactly on the ceiling, indistinguishable from one another and
+ * never quicker than baseline, and the multiplier ACTUALLY APPLIED averaged
+ * 0.893 -- an 11% slowdown on every loose-ball chase that no constant asked
+ * for, and GROUNDBALL_CHASE could only ever penalise.
+ *
+ * Widening the ceiling alone is not the fix: it doubles the applied spread and
+ * talent respect goes out of band. The gain is halved to compensate, so what
+ * changes is the CENTRE and not how much a good chaser is worth.
+ */
+export const CHASE_MULT_MIN = 0.75;
+export const CHASE_MULT_MAX = 1.25;
 /** Fixed EV cost of any pass: a pass is a risk and a beat, not free. */
 export const PASS_EV_COST = 0.35;
 /** Ground-contest pushing foul probability at discipline centre. */

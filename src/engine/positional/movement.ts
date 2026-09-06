@@ -45,6 +45,8 @@ import {
 	WARDEN_TARGET_HYSTERESIS_DEG,
 	WORKRATE_CHASE,
 	GROUNDBALL_CHASE,
+	CHASE_MULT_MIN,
+	CHASE_MULT_MAX,
 } from "./constants";
 import { believedPosition, chooseCut, markerOf } from "./marks";
 import { dist, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
@@ -458,7 +460,10 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 		let vmax = vmaxOf(p);
 		if (p.isWarden && inRing) vmax = Math.min(vmax, ringCap(p));
 		if (carrierId === p.id) vmax *= CARRY_SPEED_MULT;
-		if (p.mode === "ball") vmax *= Math.max(0.65, Math.min(1, 1 + WORKRATE_CHASE * z50(p.attrs.workRate, centerOf("workRate")) + GROUNDBALL_CHASE * z50(p.attrs.groundBall, centerOf("groundBall"))));
+		if (p.mode === "ball") {
+			const chase = 1 + WORKRATE_CHASE * z50(p.attrs.workRate, centerOf("workRate")) + GROUNDBALL_CHASE * z50(p.attrs.groundBall, centerOf("groundBall"));
+			vmax *= Math.max(CHASE_MULT_MIN, Math.min(CHASE_MULT_MAX, chase));
+		}
 		const amax = amaxOf(p);
 		let desired: Vec2 = { x: 0, y: 0 };
 		if (p.target) {
