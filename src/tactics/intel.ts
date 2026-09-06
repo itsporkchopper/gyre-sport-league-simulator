@@ -20,7 +20,10 @@ export interface MatchIntel {
 	ownPpr: Map<PlayId, Tally>;
 	oppShots: { leading: number; trailing: number; shelf: number; pivot: number; warden: number };
 	oppSpoutPress: { pressed: number; scores: number };
+	/** Points conceded per possession while THIS team ran each defence set. */
 	oppConcededByPlay: Map<PlayId, Tally>;
+	/** How often the opponent has opened with each attack play: the shape the defence can read. */
+	oppPlays: Map<PlayId, number>;
 	hot: Map<string, number>;
 }
 
@@ -34,8 +37,56 @@ export const createMatchIntel = (): MatchIntel => ({
 	oppShots: { leading: 0, trailing: 0, shelf: 0, pivot: 0, warden: 0 },
 	oppSpoutPress: { pressed: 0, scores: 0 },
 	oppConcededByPlay: new Map(),
+	oppPlays: new Map(),
 	hot: new Map(),
 });
+
+/** The defence reads the attack's opening shape once the formation moves; a read of resolved state. */
+export const recordOppPlay = (intel: MatchIntel, play: PlayId): void => {
+	intel.oppPlays.set(play, (intel.oppPlays.get(play) ?? 0) + 1);
+};
+
+export const OPP_PLAY_MIN_SAMPLE = 4;
+
+/** Share of the opponent's possessions opened with `play`; neutral until the sample is real. */
+export const oppPlayShare = (intel: MatchIntel | undefined, play: PlayId): number | null => {
+	if (!intel) return null;
+	let n = 0;
+	for (const v of intel.oppPlays.values()) n += v;
+	if (n < OPP_PLAY_MIN_SAMPLE) return null;
+	return (intel.oppPlays.get(play) ?? 0) / n;
+};
+
+/** Points per possession this team has conceded while running `play` on defence, shrunk toward the anchor. */
+export const concededBandit = (intel: MatchIntel | undefined, play: PlayId): number => {
+	if (!intel) return 1;
+	const t = intel.oppConcededByPlay.get(play);
+	if (!t || t.poss === 0) return 1;
+	const shrink = t.poss / (t.poss + BANDIT_SHRINK_K);
+	const ppr = t.pts / t.poss;
+	// Conceding less than the anchor makes the set more attractive.
+	const m = 1 - BANDIT_GAIN * shrink * (ppr - PPR_ANCHOR);
+	return Math.max(1 / BANDIT_CLAMP, Math.min(BANDIT_CLAMP, m));
+};
+
+/** The opponent's hottest hand on the pitch, 0 when nobody is hot. */
+export const hottest = (intel: MatchIntel | undefined, ids: readonly string[]): { id: string | null; heat: number } => {
+	let best: { id: string | null; heat: number } = { id: null, heat: 0 };
+	if (!intel) return best;
+	for (const id of ids) {
+		const h = intel.hot.get(id) ?? 0;
+		if (h > best.heat) best = { id, heat: h };
+	}
+	return best;
+};
+
+/** Possessions this team has opened; the exploration bonus decays with it. */
+export const ownPossessionsSeen = (intel: MatchIntel | undefined): number => {
+	if (!intel) return 0;
+	let n = 0;
+	for (const t of intel.ownPpr.values()) n += t.poss;
+	return n;
+};
 
 export const recordPossession = (intel: MatchIntel, play: PlayId, pts: number): void => {
 	const t = intel.ownPpr.get(play) ?? { pts: 0, poss: 0 };

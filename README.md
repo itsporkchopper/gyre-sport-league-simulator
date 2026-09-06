@@ -112,6 +112,23 @@ expiring player at a time; `resignDecision`), `freeAgency` (one market round;
 lets CPU policy answer them so `advance season` never stops. Every legal action
 ships with a hint and a worked example inside the observation.
 
+Every club has two persistent identities. A **coach** (name, style, a
+favoured formation, a playbook lean, adaptability and scouting) imprints on
+the personnel profile and runs the match: the need curve, counter reads of the
+opponent's opening plays, momentum, the closing seven by margin, and between-
+Turn adjustments fed by a scouting report folded from the opponent's last six
+box scores. A **front office** (ambition, risk, youth, loyalty, scouting,
+spend) sets a window, contend, retool or rebuild, re-derived every offseason
+with hysteresis, and the window sets the horizon every valuation looks down:
+a rebuilder pays for growth and sells veterans for youth and picks, a
+contender pays up for a starter at its weakest slot. Draft picks for the next
+two seasons are tradeable (`sendPicks` / `receivePicks` on a trade), CPU clubs
+make offers to your club that wait in `observe --sections offers` until you
+`respondTradeOffer` or they expire, every trade evaluation carries each side's
+rationale, coaches are judged against expectation and dismissed by impatient
+owners (never yours), and `observe --sections coaches` lists the offseason
+pool for `hireCoach`. `docs/design/06-ai.md` records the design.
+
 Token economy: the default observation is about 10 KB; `--compact` halves it;
 `--sections clock,pending,legal` is about 3 KB; `--fields roster=id+name+ovr`
 and `--top leaders=10,freeAgents=5` trim tables. Deep detail is pull-only.
@@ -127,7 +144,7 @@ REPL: `node --run gm -- repl league.json` reads the same verbs one per line
 per command as `{"cmd","ok","result"|"error"}`, and writes the save after each
 mutating command. `.help`, `.save`, `.undo`, `.quit`.
 
-The layer is documented in `docs/design/05-league.md`.
+The layer is documented in `docs/design/05-league.md` and `docs/design/06-ai.md`.
 
 ## Architecture
 

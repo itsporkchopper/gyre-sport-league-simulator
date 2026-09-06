@@ -15,7 +15,7 @@ import type { Role, SlotId } from "../../team/types";
 import type { LeaguePhase } from "../phases";
 import type { TradeEvaluation } from "../trades";
 import type { FaOfferOutcome, FaRoundResult, HumanOffer } from "../freeAgency";
-import type { ActionError, Contract, DraftPickRecord, LeaderKey, NewsItem, PendingDecision } from "../types";
+import type { ActionError, Contract, DraftPickRecord, LeaderKey, NewsItem, PendingDecision, DraftPick, TradeOffer, Window } from "../types";
 
 export interface TradeInput {
 	partnerTeamId: string;
@@ -23,10 +23,13 @@ export interface TradeInput {
 	send: string[];
 	/** Players arriving from the partner. */
 	receive: string[];
+	/** Draft picks leaving your club and arriving from the partner. */
+	sendPicks?: DraftPick[];
+	receivePicks?: DraftPick[];
 }
 
 export type GameAction =
-	| { type: "setHumanTeam"; teamId: string }
+	| { type: "setHumanTeam"; teamId: string | null }
 	| { type: "setLineup"; slots: Record<SlotId, string>; bench?: string[] }
 	| { type: "clearLineup" }
 	| { type: "setTactics"; tactics: TacticsOverride }
@@ -38,6 +41,8 @@ export type GameAction =
 	| { type: "draftPick"; playerId: string }
 	| { type: "evalTrade"; trade: TradeInput }
 	| { type: "executeTrade"; trade: TradeInput }
+	| { type: "respondTradeOffer"; offerId: string; accept: boolean }
+	| { type: "hireCoach"; coachId: string }
 	| { type: "setAutoMode"; on: boolean };
 
 export type GameActionType = GameAction["type"];
@@ -51,8 +56,12 @@ export interface ObsLegalAction {
 export interface ActionResult {
 	ok: boolean;
 	error?: ActionError;
-	/** evalTrade / executeTrade */
+	/** evalTrade / executeTrade / respondTradeOffer */
 	trade?: TradeEvaluation;
+	/** respondTradeOffer */
+	offer?: TradeOffer;
+	/** hireCoach */
+	coach?: ObsCoach;
 	/** submitFaOffers / skipFreeAgency */
 	faOutcomes?: FaOfferOutcome[];
 	faRounds?: FaRoundResult[];
@@ -84,8 +93,45 @@ export interface AdvanceReport {
 	legalActions: ObsLegalAction[];
 }
 
-export type ObsSection = "clock" | "you" | "pending" | "standings" | "upcoming" | "recent" | "leaders" | "freeAgents" | "news" | "legal";
-export const OBS_SECTIONS: readonly ObsSection[] = ["clock", "you", "pending", "standings", "upcoming", "recent", "leaders", "freeAgents", "news", "legal"];
+export type ObsSection = "clock" | "you" | "pending" | "standings" | "upcoming" | "recent" | "leaders" | "freeAgents" | "news" | "legal" | "offers" | "coaches";
+export const OBS_SECTIONS: readonly ObsSection[] = ["clock", "you", "pending", "standings", "upcoming", "recent", "leaders", "freeAgents", "news", "legal", "offers", "coaches"];
+
+export interface ObsCoach {
+	id: string;
+	name: string;
+	/** A few words on how the coach plays. */
+	style: string;
+	/** Dials; dropped in compact observations. */
+	adaptability?: number;
+	scouting?: number;
+	imprint?: number;
+	favoured?: string;
+	/** Seasons coached here and the win record against expectation. */
+	tenure?: number;
+	record?: { season: number; wins: number; expected: number }[];
+}
+
+export interface ObsFrontOffice {
+	window: Window;
+	windowSince: number;
+	posture: string;
+	/** Leans 0..1; dropped in compact observations. */
+	leans?: { ambition: number; risk: number; youth: number; loyalty: number; scouting: number; spend: number };
+}
+
+export interface ObsOffer {
+	id: string;
+	from: string;
+	fromName: string;
+	give: { id: string; name: string }[];
+	givePicks: DraftPick[];
+	receive: { id: string; name: string }[];
+	receivePicks: DraftPick[];
+	expiresMatchday: number;
+	rationale: string;
+	/** How a neutral club would price your side of it. */
+	yourDelta: number;
+}
 
 export interface ObsTop {
 	roster?: number;
@@ -159,8 +205,13 @@ export interface ObsYou {
 	payroll: { payroll: number; cap: number; space: number; floor: number };
 	rosterBand: { min: number; max: number; size: number };
 	roster: ObsRosterMember[];
-	lineup: { slots: Record<SlotId, string>; bench: string[]; pinned: boolean };
+	/** Slots are empty while an offseason roster has fewer than seven players. */
+	lineup: { slots: Partial<Record<SlotId, string>>; bench: string[]; pinned: boolean };
 	tactics?: TacticsOverride;
+	coach?: ObsCoach;
+	frontOffice?: ObsFrontOffice;
+	/** Draft picks the club holds for the tradeable seasons. */
+	picks?: DraftPick[];
 }
 
 export interface ObsProspect {
@@ -230,6 +281,10 @@ export interface Observation {
 	freeAgents?: ObsFreeAgent[];
 	news?: NewsItem[];
 	legalActions?: ObsLegalAction[];
+	/** Open CPU offers to your club. */
+	offers?: ObsOffer[];
+	/** Coaches available to hire this offseason. */
+	coaches?: ObsCoach[];
 }
 
 export interface PlayerDetail {

@@ -22,7 +22,7 @@ import { labels } from "../../rng/labels";
 import { ruleOccupancy, ruleShotValue } from "../../rules/rulings";
 import { adjustBetweenTurns } from "../../tactics/adjust";
 import { recoverTurnBreak, fatigueEffects } from "../../tactics/fatigue";
-import { recordConceded, recordOppShot, recordOppSpout, recordPossession, recordShotResult } from "../../tactics/intel";
+import { hottest, recordConceded, recordOppPlay, recordOppShot, recordOppSpout, recordPossession, recordShotResult } from "../../tactics/intel";
 import { nightFormOf } from "../../tactics/nightForm";
 import { buildPlayCall } from "../../tactics/playbook";
 import { chooseAttackPlay, chooseDefencePlay, type Situation } from "../../tactics/playSelect";
@@ -115,20 +115,31 @@ const syncSink = (state: MatchState, sink: EventSink): void => {
 
 const reactionSec = (p: PlayerLive): number => Math.max(0.15, REACT_BASE - REACT_GAIN * (p.attrs.decision / 100));
 
+/** Mean possession length used to turn clock into possessions, s (a first-turn prior; the fold measures the truth). */
+export const POSSESSION_SEC_PRIOR = 24;
+
 const situationFor = (state: MatchState, side: Side): Situation => {
 	const w = wardenOf(state, side);
 	const me = side === "home" ? state.score[0] : state.score[1];
 	const them = side === "home" ? state.score[1] : state.score[0];
+	const team = state.teams[side];
+	const opp = state.teams[otherSide(side)];
+	const left = secondsLeftMatch(state);
+	// Each side gets about half the possessions left.
+	const possessionsLeft = Math.max(1, Math.round(left / POSSESSION_SEC_PRIOR / 2));
 	return {
 		turn: state.turn,
 		secondsLeftTurn: state.clock,
-		secondsLeftMatch: secondsLeftMatch(state),
+		secondsLeftMatch: left,
 		margin: me - them,
-		ownPlayers: state.teams[side].onPitch.length,
-		oppPlayers: state.teams[otherSide(side)].onPitch.length,
+		possessionsLeft,
+		ownPlayers: team.onPitch.length,
+		oppPlayers: opp.onPitch.length,
 		wardenOrbitLoadRevs: w?.orbitLoadRevs ?? 0,
 		wardenFatigue: w?.fatigue ?? 0,
 		sudden: state.sudden,
+		unansweredAgainst: team.unansweredAgainst,
+		oppHot: hottest(team.intel, opp.onPitch).heat,
 	};
 };
 
@@ -248,7 +259,8 @@ export class MatchLoop {
 		for (const side of ["home", "away"] as const) {
 			const team = s.teams[side];
 			team.nextSubCheckT = s.t + 30;
-			team.defenceCall = buildPlayCall(chooseDefencePlay(team.profile, situationFor(s, side), this.rng.fork(labels.play(team.teamId, team.possessionIndex)), team.intel), team.profile, team.onPitch.length);
+			team.defenceCallIndex += 1;
+			team.defenceCall = buildPlayCall(chooseDefencePlay(team.profile, situationFor(s, side), this.rng.fork(labels.defence(team.teamId, team.defenceCallIndex)), team.intel), team.profile, team.onPitch.length);
 		}
 		syncSink(s, this.sink);
 		this.sink.emit({ kind: "turnStart", direction: dirName(dir), durationSec: length });
@@ -288,7 +300,7 @@ export class MatchLoop {
 				const team = s.teams[side];
 				if (!team.plan) continue;
 				const margin = side === "home" ? s.score[0] - s.score[1] : s.score[1] - s.score[0];
-				const adj = adjustBetweenTurns(team.profile, team.plan, margin, team.intel, this.rng.fork(labels.adjust(team.teamId, s.turn)));
+				const adj = adjustBetweenTurns(team.profile, team.plan, margin, team.intel, this.rng.fork(labels.adjust(team.teamId, s.turn)), s.rs.turns - s.turn);
 				team.profile = adj.profile;
 				team.plan = adj.plan;
 			}
@@ -1186,9 +1198,13 @@ export class MatchLoop {
 		const atk = chooseAttackPlay(team.profile, situationFor(s, side), this.rng.fork(labels.play(team.teamId, team.possessionIndex)), team.intel);
 		team.currentPlay = atk;
 		team.attackCall = buildPlayCall(atk, team.profile, team.onPitch.length);
-		const def = chooseDefencePlay(opp.profile, situationFor(s, otherSide(side)), this.rng.fork(labels.play(opp.teamId, team.possessionIndex)), opp.intel);
+		opp.defenceCallIndex += 1;
+		const def = chooseDefencePlay(opp.profile, situationFor(s, otherSide(side)), this.rng.fork(labels.defence(opp.teamId, opp.defenceCallIndex)), opp.intel);
 		opp.currentPlay = def;
 		opp.defenceCall = buildPlayCall(def, opp.profile, opp.onPitch.length);
+		// The defence reads the attack's opening shape once the formation moves: a read of resolved state.
+		if (opp.intel) recordOppPlay(opp.intel, atk);
+		this.sink.emit({ kind: "play", side, attack: atk, defence: def });
 		s.lastPasser = null;
 	}
 
@@ -1202,6 +1218,8 @@ export class MatchLoop {
 		const s = this.state;
 		if (side === "home") s.score = [s.score[0] + points, s.score[1]];
 		else s.score = [s.score[0], s.score[1] + points];
+		s.teams[side].unansweredAgainst = 0;
+		s.teams[otherSide(side)].unansweredAgainst += points;
 		syncSink(s, this.sink);
 	}
 

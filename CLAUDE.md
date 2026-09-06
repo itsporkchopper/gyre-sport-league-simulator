@@ -1,6 +1,6 @@
 # gyre-sport-league-simulator
 
-A deterministic, headless match engine for Gyre: seven-a-side, hands-only, played around one rotating central goal (the Keep). The sport is defined by `docs/gyre-technical-design-document.html` (Rev 1.0). Sections 7 (laws), 8 (scoring geometry), 12 (statistics) and 14 (calibration targets) are normative for the engine, the stats and the calibration bands respectively. The three design documents under `docs/design/` explain the architecture.
+A deterministic, headless match engine for Gyre: seven-a-side, hands-only, played around one rotating central goal (the Keep). The sport is defined by `docs/gyre-technical-design-document.html` (Rev 1.0). Sections 7 (laws), 8 (scoring geometry), 12 (statistics) and 14 (calibration targets) are normative for the engine, the stats and the calibration bands respectively. The design documents under `docs/design/` explain the architecture; `06-ai.md` covers coaches, front offices and the tactical game.
 
 ## Commands
 
@@ -18,7 +18,7 @@ A deterministic, headless match engine for Gyre: seven-a-side, hands-only, playe
 2. The seam (`src/engine/types.ts`) is frozen and value-only. Only `src/index.ts` and `src/cli/engines.ts` name `gyreEngine`/`quickEngine`; the league takes a `MatchEngine` by injection and tests inject `quickEngine`.
 3. Events are the single source of truth: never add a stat that `foldEvents` cannot derive from the stream; add the event instead. The engine folds its own stream.
 4. Observation never draws: events, telemetry and the play-by-play renderer read resolved state only. `simulateDetailed` is bit-identical to `simulate`.
-5. Presence-gated additive layers: an absent optional key is the off state and is byte-identical to the baseline (`tests/gates.test.ts`); the golden fingerprint guards it.
+5. Presence-gated additive layers: an absent optional key is the off state and is byte-identical to the baseline (`tests/gates.test.ts`); the golden fingerprint guards it. `TeamInput.coach` follows the same rule: `NEUTRAL_COACH` (every lean 0.5, imprint 0) is byte-identical to no coach, and the neutral front office (absent) reproduces the pre-identity league policy.
 6. Zero runtime dependencies.
 7. Every TDD number lives in `src/geometry/constants.ts`, `src/engine/ruleset.ts` or `src/calibrate/targets.ts` with its section cited beside it. Engine knobs live in `src/engine/positional/constants.ts`, banner-organised, each with its rationale.
 8. Levers are mean-zero against MEASURED centres (`src/attributes/centers.ts`), never against 50.
@@ -33,4 +33,4 @@ A deterministic, headless match engine for Gyre: seven-a-side, hands-only, playe
 
 ## Layer map
 
-`rng` (sfc32) -> `geometry` (pure trig, TDD 3/4/8) -> `attributes` (raw -> composite seam -> derived vocabulary, centres, claims) -> `player`/`team` (generator, role fit, depth chart) -> `rules/rulings.ts` (laws as pure functions) -> `engine/positional` (state, movement, shot/pass/contest models, decision softmax, restarts, fouls, roster procedures, loop) -> `tactics` (coach profile, formations, playbook, play selection, fatigue, intel, night form, adaptive plan) -> `engine/events`/`telemetry` -> `stats` (fold, derived, invariants) -> `pbp` (renderer, box score) -> `replay` -> `calibrate` (bands, harness, probes) -> `league` (state model, phase pipeline, availability, economy, draft, awards; `league/control` is the GameController + Observation) -> `demo` / `cli` (the GM driver and REPL). See `docs/design/05-league.md`.
+`rng` (sfc32) -> `geometry` (pure trig, TDD 3/4/8) -> `attributes` (raw -> composite seam -> derived vocabulary, centres, claims) -> `player`/`team` (generator, role fit, depth chart) -> `rules/rulings.ts` (laws as pure functions) -> `engine/positional` (state, movement, shot/pass/contest models, decision softmax, restarts, fouls, roster procedures, loop) -> `tactics` (coach identity and imprint, coach profile, formations, playbook, play selection with the need curve and counters, fatigue, intel, night form, adaptive plan) -> `engine/events`/`telemetry` -> `stats` (fold, derived, invariants) -> `pbp` (renderer, box score) -> `replay` -> `calibrate` (bands, harness, probes) -> `league` (state model, phase pipeline, availability, economy, front offices and windows, horizon valuation, coaches, scouting, draft with pick assets, trades with postures and offers, awards; `league/control` is the GameController + Observation) -> `demo` / `cli` (the GM driver and REPL). See `docs/design/05-league.md` and `docs/design/06-ai.md`.

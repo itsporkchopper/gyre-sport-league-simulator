@@ -15,12 +15,13 @@ import type { Rng } from "../rng/Rng";
 import { labels } from "../rng/labels";
 import { attrsOfPlayer } from "../team/generate";
 import { roleFit } from "../team/roles";
-import { DRAFT_AGE_RANGE, DRAFT_PICK_NOISE_SD, DRAFT_QUALITY_SD, GROWTH_CLAMP, LOTTERY_PICKS, LOTTERY_WEIGHTS, TRADE_YOUTH_AGE, TRADE_YOUTH_PREMIUM } from "./constants";
+import { DRAFT_AGE_RANGE, DRAFT_HORIZON_MIN, DRAFT_PICK_NOISE_SD, DRAFT_QUALITY_SD, DRAFT_SCARCITY_GAIN, DRAFT_SCARCITY_POOL, GROWTH_CLAMP, LOTTERY_PICKS, LOTTERY_WEIGHTS, TRADE_YOUTH_AGE, TRADE_YOUTH_PREMIUM } from "./constants";
+import { horizonOf } from "./frontOffice";
 import { teamOf } from "./roster";
 import { standingsTable } from "./standings";
 import { seasonRng } from "./support";
 import type { DraftSlot, LeagueState, LotteryResult, PlayerCareer, SeasonOutcome } from "./types";
-import { valueOfAttrs, weakestSlot } from "./value";
+import { growthRead, projectedValue, valueOfAttrs, weakestSlot } from "./value";
 
 const idOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -88,27 +89,55 @@ export const draftOrderOf = (state: LeagueState, outcome: SeasonOutcome, draftSe
 	return { lottery, roundOne, laterRounds };
 };
 
-export const buildDraftSlots = (order: DraftOrder, rounds: number): DraftSlot[] => {
+export const pickKey = (season: number, round: number, original: string): string => `${season}:${round}:${original}`;
+
+/** Who holds a pick: the original club unless it has been traded. */
+export const pickOwner = (state: LeagueState, season: number, round: number, original: string): string =>
+	state.pickOwnership?.[pickKey(season, round, original)] ?? original;
+
+export const buildDraftSlots = (order: DraftOrder, rounds: number, ownerOf: (round: number, original: string) => string = (_r, t) => t): DraftSlot[] => {
 	const slots: DraftSlot[] = [];
 	let overall = 1;
 	for (let round = 1; round <= rounds; round++) {
 		const clubs = round === 1 ? order.roundOne : order.laterRounds;
-		clubs.forEach((teamId, i) => slots.push({ round, pick: i + 1, overall: overall++, teamId }));
+		clubs.forEach((original, i) => {
+			const teamId = ownerOf(round, original);
+			slots.push(teamId === original ? { round, pick: i + 1, overall: overall++, teamId } : { round, pick: i + 1, overall: overall++, teamId, original });
+		});
 	}
 	return slots;
 };
 
-/** Value plus youth premium plus a need bonus for the club's weakest role, plus noise. */
+/**
+ * A CPU pick: value at the club's horizon (a rebuilder sees four seasons of
+ * growth, a contender two), youth by the club's taste, need at the weakest
+ * role, scarcity of that role in what is left of the class, and scouting
+ * noise that a good staff shrinks. The neutral front office reproduces the
+ * old value-plus-youth pick.
+ */
 export const cpuPick = (rng: Rng, state: LeagueState, teamId: string, prospects: readonly string[]): string => {
-	const team = teamOf(state, teamId);
-	const need = team.players.length >= 7 ? weakestSlot(team.depthChart.starters.slots, team.attrs) : undefined;
+	const team = state.teams[teamId]!.roster.length >= 7 ? teamOf(state, teamId) : undefined;
+	const need = team ? weakestSlot(team.depthChart.starters.slots, team.attrs) : undefined;
+	const fo = state.teams[teamId]?.frontOffice;
+	const horizon = fo ? Math.max(DRAFT_HORIZON_MIN, horizonOf(fo)) : 0;
+	const ids = [...prospects].sort(idOrder);
+	const attrsOf = new Map(ids.map((id) => [id, attrsOfPlayer(state.players[id]!)] as const));
+	// Scarcity: how many prospects left would start at the need role.
+	const atNeed = need ? ids.filter((id) => roleFit(attrsOf.get(id)!, need.role) > need.fit).length : 0;
+	const scarcity = need && atNeed > 0 ? Math.max(0, 1 - atNeed / DRAFT_SCARCITY_POOL) : 0;
 	let best: { id: string; score: number } | undefined;
-	for (const id of [...prospects].sort(idOrder)) {
-		const p = state.players[id];
-		if (!p) continue;
-		const attrs: GyreAttributes = attrsOfPlayer(p);
-		let score = valueOfAttrs(attrs) + TRADE_YOUTH_PREMIUM * Math.max(0, TRADE_YOUTH_AGE - p.age) + rng.gauss(0, DRAFT_PICK_NOISE_SD);
-		if (need) score += 0.15 * Math.max(0, roleFit(attrs, need.role) - need.fit);
+	for (const id of ids) {
+		const p = state.players[id]!;
+		const attrs: GyreAttributes = attrsOf.get(id)!;
+		const growth = fo ? growthRead(state.careers[id]?.growth ?? 0, fo.scouting) : 0;
+		const value = horizon > 0 ? (1 - horizon / (horizon + 2)) * valueOfAttrs(attrs) + (horizon / (horizon + 2)) * projectedValue(p, growth, horizon) : valueOfAttrs(attrs);
+		const youth = TRADE_YOUTH_PREMIUM * (fo ? 0.5 + fo.youth : 1) * Math.max(0, TRADE_YOUTH_AGE - p.age);
+		const noise = rng.gauss(0, DRAFT_PICK_NOISE_SD * (fo ? 1.2 - fo.scouting : 1));
+		let score = value + youth + noise;
+		if (need) {
+			const gain = Math.max(0, roleFit(attrs, need.role) - need.fit);
+			score += (0.15 + DRAFT_SCARCITY_GAIN * scarcity) * gain;
+		}
 		if (!best || score > best.score) best = { id, score };
 	}
 	if (!best) throw new Error(`cpuPick: no prospects left for ${teamId}`);

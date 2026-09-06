@@ -14,7 +14,7 @@ export interface ActionHint {
 }
 
 export const HINTS: Record<GameActionType, ActionHint> = {
-	setHumanTeam: { hint: "Take control of a club { teamId } (ids in standings; t01..)", example: { type: "setHumanTeam", teamId: "t01" } },
+	setHumanTeam: { hint: "Manage club; null observes.", example: { type: "setHumanTeam", teamId: "t01" } },
 	setLineup: {
 		hint: "Pin your seven starters by slot and up to five on the bench { slots: {W,P1,P2,S1,S2,A,R}, bench?[] }; injured starters are replaced automatically on the day",
 		example: { type: "setLineup", slots: { W: "t01-01", P1: "t01-02", P2: "t01-03", S1: "t01-04", S2: "t01-05", A: "t01-06", R: "t01-07" }, bench: ["t01-08", "t01-09", "t01-10", "t01-11", "t01-12"] },
@@ -30,8 +30,10 @@ export const HINTS: Record<GameActionType, ActionHint> = {
 	submitFaOffers: { hint: "Bid in this free-agency round { offers: [{ playerId, amount, years }] }; an empty list bids nothing and moves the round on", example: { type: "submitFaOffers", offers: [{ playerId: "d2-0003", amount: 6.5, years: 3 }] } },
 	skipFreeAgency: { hint: "Sit out the remaining free-agency rounds", example: { type: "skipFreeAgency" } },
 	draftPick: { hint: "Make your pick from pending.board { playerId }", example: { type: "draftPick", playerId: "d2-0001" } },
-	evalTrade: { hint: "Price a trade without executing { trade: { partnerTeamId, send: id[], receive: id[] } }; the partner must gain at least +2 of value to accept", example: { type: "evalTrade", trade: { partnerTeamId: "t05", send: ["t01-09"], receive: ["t05-04"] } } },
-	executeTrade: { hint: "Execute a trade the partner accepts { trade } (same shape as evalTrade)", example: { type: "executeTrade", trade: { partnerTeamId: "t05", send: ["t01-09"], receive: ["t05-04"] } } },
+	evalTrade: { hint: "Price a trade { trade: { partnerTeamId, send, receive, sendPicks?, receivePicks? } }; the partner must gain +2 by its own window to accept", example: { type: "evalTrade", trade: { partnerTeamId: "t05", send: ["t01-09"], receive: ["t05-04"] } } },
+	executeTrade: { hint: "Execute a trade the partner accepts { trade } (shape as evalTrade)", example: { type: "executeTrade", trade: { partnerTeamId: "t05", send: ["t01-09"], receive: ["t05-04"] } } },
+	respondTradeOffer: { hint: "Answer a CPU club's open offer { offerId, accept }; see observe sections offers", example: { type: "respondTradeOffer", offerId: "o1-001", accept: true } },
+	hireCoach: { hint: "Appoint a coach from the offseason pool { coachId }; see observe sections coaches", example: { type: "hireCoach", coachId: "c2-01" } },
 	setAutoMode: { hint: "Let CPU policy answer your pending decisions so advance never stops { on }", example: { type: "setAutoMode", on: true } },
 };
 

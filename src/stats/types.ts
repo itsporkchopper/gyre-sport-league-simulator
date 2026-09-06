@@ -1,3 +1,4 @@
+import type { AttackPlayId, DefencePlayId } from "../tactics/playbook";
 /**
  * Stat lines.
  *
@@ -119,6 +120,12 @@ export interface TeamStatLine {
 	wardenOnAxisBlocks: number;
 	bandSwitches: number;
 	subs: number;
+	/** Possessions opened with each attack play and the points they produced (from `play` events). */
+	playsCalled: Record<AttackPlayId, number>;
+	pointsByPlay: Record<AttackPlayId, number>;
+	/** Possessions defended with each set and the points conceded during them. */
+	setsCalled: Record<DefencePlayId, number>;
+	pointsConcededBySet: Record<DefencePlayId, number>;
 	exclusions: number;
 	dismissals: number;
 	ballsOverCoping: number;

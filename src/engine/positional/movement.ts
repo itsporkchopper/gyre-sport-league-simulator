@@ -24,7 +24,10 @@ import type { Side } from "../events";
 import {
 	ACCEL_BASE,
 	ACCEL_GAIN,
+	ANCHOR_LEAD_DEG,
 	ARRIVE_TOL,
+	HOT_MARK_TIGHTEN,
+	MARK_STANDOFF,
 	CARRY_SPEED_MULT,
 	COLLAR_CLEARANCE,
 	RING_SPEED_BASE,
@@ -37,8 +40,6 @@ import {
 	GROUNDBALL_CHASE,
 } from "./constants";
 import { dist, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
-
-const MARK_STANDOFF = 1.6;
 
 // 0.65 m bodies plus interpolation clearance; substeps resolve contact before bodies cross.
 const BODY_DIAMETER_M = 0.68;
@@ -190,7 +191,17 @@ export const assignTargets = (state: MatchState): void => {
 			if (slot === "S1" || slot === "S2") {
 				const mark = slotPlayer(state, opp, slot);
 				if (mark && !(state.ball.kind === "held" && state.ball.by === mark.id)) {
-					p.target = goalSideOf(mark.pos, MARK_STANDOFF);
+					// A hot hand is a defensive fact (intel.ts): the marker tightens on him.
+					const heat = team.intel ? Math.max(0, team.intel.hot.get(mark.id) ?? 0) : 0;
+					p.target = goalSideOf(mark.pos, MARK_STANDOFF * (1 - HOT_MARK_TIGHTEN * heat));
+					continue;
+				}
+			}
+			if (slot === "A" && state.possession.side === opp) {
+				// Anchor early (10.4): stand where the Spout will be, leading the rotation by the coach's lean.
+				const lead = (call.targets.A.offsetDeg === 180 ? 1 : 0) * ANCHOR_LEAD_DEG * (team.profile.anchorEarly - 0.6);
+				if (lead !== 0) {
+					p.target = targetVec(state, side, { ...ft, offsetDeg: ft.offsetDeg + lead }, team.holdHeading, true);
 					continue;
 				}
 			}
@@ -247,7 +258,9 @@ const innerRadius = (state: MatchState, p: PlayerLive): number =>
 /** A local waypoint around the forbidden disk avoids getting stuck against its near side. */
 const routeTarget = (state: MatchState, p: PlayerLive, target: Vec2): Vec2 => {
 	let minR = innerRadius(state, p);
-	if (radiusOf(target) > state.rs.cinderRadiusM && radiusOf(p.pos) > state.rs.cinderRadiusM && p.mode !== "carry"
+	// The incoming Warden of a band switch replaces the outgoing one inside the Cinder: the occupancy law is not against him.
+	const bandIn = state.teams[p.side].band?.in === p.id;
+	if (!bandIn && radiusOf(target) > state.rs.cinderRadiusM && radiusOf(p.pos) > state.rs.cinderRadiusM && p.mode !== "carry"
 		&& state.t >= state.teams[p.side].occupancySuspendedUntilT && cinderCount(state, p.side, p.id) >= state.rs.cinderOccupancy) {
 		minR = Math.max(minR, state.rs.cinderRadiusM + 0.05);
 	}

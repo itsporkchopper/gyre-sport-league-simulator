@@ -9,26 +9,50 @@
  */
 
 import { resolveComposites } from "../attributes/composites";
-import type { MatchRequest, PlayerInput, TeamInput } from "../engine/types";
+import type { CoachInput, MatchRequest, PlayerInput, TeamInput } from "../engine/types";
+import { buildDepthChart, lineupIds } from "../team/roles";
+import type { TacticsOverride } from "../tactics/types";
 import { matchdaySquad, type MatchdaySquad } from "./availability";
+import { coachOf } from "./coaches";
 import { isHuman } from "./roster";
+import { scoutingReportOf } from "./scouting";
 import type { Fixture } from "./schedule";
 import type { LeagueState, MatchStage, PreparedMatch } from "./types";
 
-const sideInput = (state: LeagueState, teamId: string, squad: MatchdaySquad): TeamInput => {
+/** The club's override plus the depth chart's clutch lineups when the human has not pinned a closing seven. */
+const tacticsFor = (team: LeagueState["teams"][string], squad: MatchdaySquad): TacticsOverride | undefined => {
+	const base = team.tactics ?? {};
+	if (base.closingSeven || base.closingLeading || base.closingTrailing) return team.tactics;
+	const ids = new Set([...Object.values(squad.lineup.slots), ...squad.lineup.bench]);
+	const chart = buildDepthChart(squad.players.filter((p) => ids.has(p.id)).map((p) => ({ id: p.id, attrs: squad.attrs[p.id]! })));
+	return { ...base, closingLeading: lineupIds(chart.closingSeven.leading), closingTrailing: lineupIds(chart.closingSeven.trailing) };
+};
+
+const sideInput = (state: LeagueState, teamId: string, opponentId: string, squad: MatchdaySquad): TeamInput => {
 	const team = state.teams[teamId]!;
 	const roster: PlayerInput[] = squad.players.map((p) => ({
 		playerId: p.id,
 		name: p.name,
 		composites: resolveComposites(p.raw, p.anthro, squad.modifiers[p.id]),
 	}));
+	const coach = coachOf(state, teamId);
+	let coachInput: CoachInput | undefined;
+	if (coach) {
+		const { teamId: _t, hired: _h, record: _r, ...identity } = coach;
+		coachInput = { identity };
+		const scouting = scoutingReportOf(state, opponentId);
+		if (scouting) coachInput.scouting = scouting;
+	}
+	const tactics = tacticsFor(team, squad);
 	return {
 		teamId,
 		name: team.name,
 		abbrev: team.abbrev,
 		roster,
 		lineup: { slots: { ...squad.lineup.slots }, bench: [...squad.lineup.bench] },
-		...(team.tactics ? { tactics: team.tactics } : {}),
+		...(tactics ? { tactics } : {}),
+		...(state.config.matchIntelligence ? { tacticsConfig: { intel: true, adaptive: true, nightForm: true } } : {}),
+		...(coachInput ? { coach: coachInput } : {}),
 	};
 };
 
@@ -41,8 +65,8 @@ export const prepareFixture = (state: LeagueState, fixture: Fixture, stage: Matc
 	const away = matchdaySquad(state, fixture.away);
 	const request: MatchRequest = {
 		matchId: fixture.id,
-		home: sideInput(state, fixture.home, home),
-		away: sideInput(state, fixture.away, away),
+		home: sideInput(state, fixture.home, fixture.away, home),
+		away: sideInput(state, fixture.away, fixture.home, away),
 		...(keepsEvents(state, fixture) ? {} : { options: { events: false } }),
 	};
 	return { fixtureId: fixture.id, stage, matchday: fixture.matchday, request, lineups: { home: home.lineup, away: away.lineup } };

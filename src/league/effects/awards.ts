@@ -12,6 +12,8 @@ import { structuralInvariants } from "../invariants";
 import { updateSeasonRecords } from "../records";
 import { standingsTable } from "../standings";
 import { playerName, pushNews, teamAbbrev } from "../support";
+import { refreshWindows } from "../frontOffice";
+import { reviewCoaches } from "../coaches";
 import { SLOT_IDS, type SlotId } from "../../team/types";
 import type { AwardId, FranchiseSeasonLine, SeasonRecord } from "../types";
 
@@ -57,6 +59,12 @@ export const awardsPhase: PhaseDefinition = {
 		);
 		pushNews(state, { importance: "headline", category: "award", text: `${playerName(state, awards.mvp)} is the season ${state.season} MVP; ${playerName(state, awards.bestWarden)} is Best Warden.`, teamIds: [], playerIds: [awards.mvp, awards.bestWarden] });
 		if (awards.rookieOfYear) pushNews(state, { importance: "high", category: "award", text: `${playerName(state, awards.rookieOfYear)} is Rookie of the Year.`, teamIds: [], playerIds: [awards.rookieOfYear] });
+		// Front offices read the season and set their window; owners judge their coaches.
+		for (const change of refreshWindows(state)) {
+			const word = change.to === "contend" ? "declare themselves contenders" : change.to === "rebuild" ? "begin a rebuild" : "will retool";
+			pushNews(state, { importance: "medium", category: "staff", text: `${teamAbbrev(state, change.teamId)} ${word}.`, teamIds: [change.teamId], playerIds: [] });
+		}
+		reviewCoaches(state);
 		pushNews(state, { importance: "medium", category: "award", text: `All-League seven: ${SLOT_IDS.map((s) => `${s} ${playerName(state, awards.allLeague[s])} (${teamAbbrev(state, state.careers[awards.allLeague[s]]?.teamId ?? "")})`).join(", ")}.`, teamIds: [], playerIds: SLOT_IDS.map((s) => awards.allLeague[s]) });
 	},
 	isComplete() {

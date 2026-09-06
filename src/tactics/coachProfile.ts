@@ -12,6 +12,7 @@ import { centerOf } from "../attributes/centers";
 import type { GyreAttributes } from "../attributes/derive";
 import { clamp, mean, remapClamped, z50 } from "../attributes/scale";
 import type { SlotId } from "../team/types";
+import type { PlayId } from "./playbook";
 import type { FormationId, TacticsOverride } from "./types";
 
 export interface CoachProfile {
@@ -31,7 +32,16 @@ export interface CoachProfile {
 	sixDrop: "S2" | "R";
 	adaptability: number;
 	scoutNoise: number;
+	/** Appetite for the high-variance plays, 0..1; absent is the neutral 0.5. */
+	risk?: number;
+	/** How readily the coach settles the team after a run against, 0..1; absent is 0.5. */
+	settle?: number;
+	/** Emphasis multipliers over the named plays; absent is 1 everywhere. */
+	playbook?: Partial<Record<PlayId, number>>;
 	closingSeven?: string[];
+	/** Clutch lineups when leading and when trailing; `closingSeven` wins when set. */
+	closingLeading?: string[];
+	closingTrailing?: string[];
 	stillShotOrder?: string[];
 }
 
@@ -148,6 +158,8 @@ export const applyTacticsOverride = (p: CoachProfile, o: TacticsOverride): Coach
 	if (o.subs) out.subTightness = o.subs === "tight" ? 0.85 : o.subs === "deep" ? 0.3 : 0.55;
 	if (o.sixDrop) out.sixDrop = o.sixDrop;
 	if (o.closingSeven) out.closingSeven = [...o.closingSeven];
+	if (o.closingLeading) out.closingLeading = [...o.closingLeading];
+	if (o.closingTrailing) out.closingTrailing = [...o.closingTrailing];
 	if (o.stillShotOrder) out.stillShotOrder = [...o.stillShotOrder];
 	return out;
 };

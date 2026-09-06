@@ -23,6 +23,7 @@ src/league/           state model + season engine (Part A)
   ingest.ts           result -> box, table, totals, records, suspensions, injuries, news
   availability.ts     who travels; carry-over reaches the engine only via MatchModifiers
   value.ts contracts.ts trades.ts draft.ts freeAgency.ts development.ts awards.ts
+  frontOffice.ts coaches.ts scouting.ts   club identity, coach careers, opponent reports (see 06-ai.md)
   actions.ts          human mutations: value-returning, never throw, never advance time
   control/            GameController, Observation, GameAction + HINTS, validation, save envelope (Part B)
 src/cli/              gm.ts (one-shot), repl.ts, verbs.ts (one dispatch table), shardSim.ts, args.ts, engines.ts

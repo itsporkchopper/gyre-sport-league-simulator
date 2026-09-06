@@ -64,14 +64,15 @@ export interface RosterMemberView {
 export const rosterView = (state: LeagueState, teamId: string): RosterMemberView[] => {
 	const team = state.teams[teamId];
 	if (!team) return [];
-	const t = teamOf(state, teamId);
+	const t = team.roster.length >= 7 ? teamOf(state, teamId) : null;
 	const slotOf = new Map<string, SlotId>();
-	for (const s of SLOT_IDS) slotOf.set(t.depthChart.starters.slots[s], s);
-	const benchIds = new Set(t.depthChart.bench.slice(0, 5));
+	const lineup = team.lineup ?? (t ? { slots: t.depthChart.starters.slots, bench: t.depthChart.bench.slice(0, 5) } : null);
+	if (lineup) for (const s of SLOT_IDS) slotOf.set(lineup.slots[s], s);
+	const benchIds = new Set(lineup?.bench ?? []);
 	return team.roster.map((pid) => {
 		const p = state.players[pid]!;
 		const career = state.careers[pid]!;
-		const attrs = t.attrs[pid] ?? attrsOfPlayer(p);
+		const attrs = t?.attrs[pid] ?? attrsOfPlayer(p);
 		const fits = roleFits(attrs);
 		const rounded = {} as Record<Role, number>;
 		for (const [k, v] of Object.entries(fits)) rounded[k as Role] = Math.round(v);

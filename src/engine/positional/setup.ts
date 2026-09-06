@@ -10,6 +10,7 @@
 import { deriveAttributes, type GyreAttributes } from "../../attributes/derive";
 import type { Rng } from "../../rng/Rng";
 import { labels } from "../../rng/labels";
+import { imprintCoach } from "../../tactics/coach";
 import { applyTacticsOverride, buildCoachProfile } from "../../tactics/coachProfile";
 import { formMatchPlan } from "../../tactics/adjust";
 import { createMatchIntel } from "../../tactics/intel";
@@ -75,6 +76,8 @@ const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: S
 	const bench = input.lineup.bench.filter((id) => !onPitch.includes(id));
 	for (const id of bench) if (!state.players.has(id)) throw new Error(`bench names unknown player ${id}`);
 	let profile = buildCoachProfile({ slots: input.lineup.slots, bench, attrs });
+	// The coach imprints on the personnel first; the human override then wins.
+	if (input.coach) profile = imprintCoach(profile, input.coach.identity);
 	if (input.tactics) profile = applyTacticsOverride(profile, input.tactics);
 	const stillShotOrder =
 		profile.stillShotOrder ??
@@ -98,6 +101,7 @@ const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: S
 		rushing: false,
 		holdHeading: 0,
 		possessionIndex: 0,
+		defenceCallIndex: 0,
 		currentPlay: "meet",
 		pointsThisPossession: 0,
 		sub: null,
@@ -110,6 +114,8 @@ const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: S
 		gateBearing: side === "home" ? 0 : 180,
 		stillShotOrder,
 		closingSeven: profile.closingSeven ?? null,
+		closingLeading: profile.closingLeading ?? null,
+		closingTrailing: profile.closingTrailing ?? null,
 		unansweredAgainst: 0,
 		sharpenedUntilPossession: 0,
 		lastEntryT: {},
@@ -138,7 +144,7 @@ export const createMatchState = (request: MatchRequest, rs: ResolvedRuleset, rng
 		[away, request.away, home],
 	] as const) {
 		if (!input.tacticsConfig?.adaptive) continue;
-		const { plan, profile } = formMatchPlan(team.profile, opp.slots as Record<SlotId, string>, opp.attrs, rng.fork(labels.plan(team.teamId)));
+		const { plan, profile } = formMatchPlan(team.profile, opp.slots as Record<SlotId, string>, opp.attrs, rng.fork(labels.plan(team.teamId)), input.coach?.scouting);
 		team.plan = plan;
 		team.profile = profile;
 		team.attackCall = buildPlayCall("meet", profile, 7);

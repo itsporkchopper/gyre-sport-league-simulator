@@ -17,6 +17,7 @@ import type { LineupInput, MatchRequest, TurnScore } from "../engine/types";
 import type { Player } from "../player/types";
 import type { RngState } from "../rng/Rng";
 import type { PlayerStatLine, TeamStatLine } from "../stats/types";
+import type { CoachIdentity } from "../tactics/coach";
 import type { TacticsOverride } from "../tactics/types";
 import type { SlotId } from "../team/types";
 import type { LeagueConfig } from "./config";
@@ -137,6 +138,63 @@ export interface FranchiseSeasonLine {
 	runnerUp: boolean;
 }
 
+export type Window = "contend" | "retool" | "rebuild";
+
+/** The club's persistent roster-building identity. Every lean is 0..1 with 0.5 neutral. */
+export interface FrontOffice {
+	/** Owner impatience: how quickly a poor season costs the coach and how hard the club chases now. */
+	ambition: number;
+	risk: number;
+	/** Preference for youth and upside over readiness. */
+	youth: number;
+	/** Willingness to pay a little over the odds to keep its own. */
+	loyalty: number;
+	/** Staff quality: how much of a player's hidden growth the club can see. */
+	scouting: number;
+	/** Appetite to spend to the cap. */
+	spend: number;
+	window: Window;
+	/** Season the current window was set. */
+	windowSince: number;
+}
+
+export interface CoachSeasonLine {
+	season: number;
+	wins: number;
+	/** Wins the roster's strength rank said to expect. */
+	expected: number;
+}
+
+export interface LeagueCoach extends CoachIdentity {
+	/** Absent while in the candidate pool. */
+	teamId?: string;
+	hired: number;
+	record: CoachSeasonLine[];
+}
+
+export interface DraftPick {
+	season: number;
+	round: number;
+	/** The club whose finish sets the slot. */
+	original: string;
+}
+
+/** A CPU club's proposal to the human club; answered by `respondTradeOffer` or left to expire. */
+export interface TradeOffer {
+	id: string;
+	season: number;
+	matchday: number;
+	from: string;
+	/** Players and picks the CPU club sends. */
+	give: string[];
+	givePicks: DraftPick[];
+	/** Players and picks it asks of the human club. */
+	receive: string[];
+	receivePicks: DraftPick[];
+	expiresMatchday: number;
+	rationale: string;
+}
+
 export interface FranchiseState {
 	id: string;
 	name: string;
@@ -149,6 +207,10 @@ export interface FranchiseState {
 	tactics?: TacticsOverride;
 	capCharges: CapCharge[];
 	history: FranchiseSeasonLine[];
+	/** Presence-gated: absent is the neutral front office and the pre-identity policy. */
+	frontOffice?: FrontOffice;
+	/** Presence-gated: absent means the personnel profile coaches the match. */
+	coachId?: string;
 }
 
 export type MatchStage = "regular" | "playoff";
@@ -211,7 +273,10 @@ export interface DraftSlot {
 	round: number;
 	pick: number;
 	overall: number;
+	/** The club on the clock: the owner of the pick. */
 	teamId: string;
+	/** Present when the pick was acquired in a trade. */
+	original?: string;
 }
 
 export type DraftPickRecord = DraftSlot & { playerId: string };
@@ -272,13 +337,14 @@ export type Transaction =
 	| { kind: "resign"; season: number; teamId: string; playerId: string; contract: Contract }
 	| { kind: "release"; season: number; teamId: string; playerId: string }
 	| { kind: "waive"; season: number; teamId: string; playerId: string; charge: number }
-	| { kind: "trade"; season: number; matchday: number; from: string; to: string; give: string[]; receive: string[] }
+	| { kind: "trade"; season: number; matchday: number; from: string; to: string; give: string[]; receive: string[]; givePicks?: DraftPick[]; receivePicks?: DraftPick[] }
 	| { kind: "retire"; season: number; teamId?: string; playerId: string; age: number }
 	| { kind: "injury"; season: number; fixtureId: string; teamId: string; playerId: string; injury: Injury }
-	| { kind: "suspension"; season: number; fixtureId: string; teamId: string; playerId: string; suspension: Suspension };
+	| { kind: "suspension"; season: number; fixtureId: string; teamId: string; playerId: string; suspension: Suspension }
+	| { kind: "coach"; season: number; teamId: string; coachId: string; action: "hired" | "dismissed" };
 
 export type NewsImportance = "low" | "medium" | "high" | "headline";
-export type NewsCategory = "transaction" | "match" | "award" | "milestone" | "injury" | "discipline" | "standings" | "season";
+export type NewsCategory = "transaction" | "match" | "award" | "milestone" | "injury" | "discipline" | "standings" | "season" | "staff";
 
 export interface NewsItem {
 	season: number;
@@ -384,6 +450,15 @@ export interface LeagueState {
 	pending?: PendingDecision;
 	/** The human club's decisions are resolved by CPU policy when present. */
 	autoMode?: true;
+	/** Every coach ever minted, employed or in the pool. */
+	coaches?: Record<string, LeagueCoach>;
+	/** Candidate coaches available to hire this offseason. */
+	coachPool?: string[];
+	/** Open CPU proposals to the human club. */
+	tradeOffers?: TradeOffer[];
+	/** `season:round:original` to owner, for picks that have changed hands. */
+	pickOwnership?: Record<string, string>;
+	nextOfferSeq?: number;
 	history: LeagueHistory;
 	transactions: Transaction[];
 	news: NewsItem[];
@@ -394,6 +469,8 @@ export interface LeagueState {
 
 /** One fixture ready to simulate on any thread: the request and the exact stream it must draw from. */
 export interface PreparedMatch {
+	/** An explicitly selected broadcast keeps its events even in observer mode. */
+	retainEvents?: true;
 	fixtureId: string;
 	stage: MatchStage;
 	matchday: number;

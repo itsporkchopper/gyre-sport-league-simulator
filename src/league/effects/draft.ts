@@ -48,6 +48,10 @@ const finishDraft = (state: LeagueState): void => {
 	const d = state.pendingDraft!;
 	const p = state.draftProgress!;
 	state.history.drafts.push({ season: d.season, lottery: d.lottery, picks: [...p.picks] });
+	if (state.pickOwnership) {
+		for (const key of Object.keys(state.pickOwnership)) if (key.startsWith(`${d.season}:`)) delete state.pickOwnership[key];
+		if (Object.keys(state.pickOwnership).length === 0) delete state.pickOwnership;
+	}
 	delete state.draftProgress;
 	delete state.pendingDraft;
 	if (state.pending?.kind === "draftPick") delete state.pending;

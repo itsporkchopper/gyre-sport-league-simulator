@@ -8,9 +8,13 @@
  * the same derived attributes the depth chart uses, with no RNG anywhere.
  */
 
-import type { GyreAttributes } from "../attributes/derive";
+import { resolveComposites } from "../attributes/composites";
+import { deriveAttributes, type GyreAttributes } from "../attributes/derive";
+import { ATTRIBUTE_KEYS, type RawRatings } from "../attributes/keys";
 import type { Player } from "../player/types";
 import { attrsOfPlayer } from "../team/generate";
+import { expectedDelta, growthBoost } from "./development";
+import { frontOfficeOf, horizonOf } from "./frontOffice";
 import { roleFit, roleFits } from "../team/roles";
 import { ROLES, SLOT_IDS, SLOT_ROLE, type Role, type SlotId } from "../team/types";
 import {
@@ -20,13 +24,21 @@ import {
 	CONTRACT_MAX,
 	CONTRACT_MIN,
 	CONTRACT_YEARS_MAX,
+	GROWTH_READ_BASE,
+	GROWTH_READ_GAIN,
+	PICK_FUTURE_DISCOUNT,
+	PICK_VALUE_R1_SWING,
+	PICK_VALUE_R1_TOP,
+	PICK_VALUE_R2,
+	RATING_CEIL,
+	RATING_FLOOR,
 	TRADE_AGE_DISCOUNT,
 	TRADE_AGE_START,
 	TRADE_SURPLUS_WEIGHT,
 	TRADE_YOUTH_AGE,
 	TRADE_YOUTH_PREMIUM,
 } from "./constants";
-import type { Contract } from "./types";
+import type { Contract, DraftPick, LeagueState } from "./types";
 
 export const valueOfAttrs = (a: GyreAttributes): number => {
 	const fits = Object.values(roleFits(a)).sort((x, y) => y - x);
@@ -36,6 +48,45 @@ export const valueOfAttrs = (a: GyreAttributes): number => {
 };
 
 export const playerValue = (p: Player): number => valueOfAttrs(attrsOfPlayer(p));
+
+/** The generation age curve and the growth boost walked `seasons` ahead, without development noise. RNG-free. */
+export const projectedRaw = (p: Player, growth: number, seasons: number): RawRatings => {
+	const raw: RawRatings = { ...p.raw };
+	for (let i = 0; i < seasons; i++) {
+		const age = p.age + i;
+		const boost = growthBoost(growth, age);
+		for (const key of ATTRIBUTE_KEYS) raw[key] = Math.max(RATING_FLOOR, Math.min(RATING_CEIL, raw[key] + expectedDelta(key, age) + boost));
+	}
+	return raw;
+};
+
+export const projectedValue = (p: Player, growth: number, seasons: number): number =>
+	seasons <= 0 ? playerValue(p) : valueOfAttrs(deriveAttributes(resolveComposites(projectedRaw(p, growth, seasons), p.anthro)));
+
+/** How much of a player's hidden growth a club's scouts can see; the neutral staff reads all of it. */
+export const growthRead = (growth: number, scouting: number): number => growth * Math.min(1, GROWTH_READ_BASE + GROWTH_READ_GAIN * scouting);
+
+/**
+ * What a player is worth to a club looking `horizon` seasons ahead: today's
+ * value blended with the projection at the club's horizon, weighted toward
+ * the projection as the horizon lengthens. Horizon zero is today's value.
+ */
+export const horizonValue = (state: LeagueState, teamId: string, playerId: string): number => {
+	const p = state.players[playerId]!;
+	const fo = state.teams[teamId]?.frontOffice;
+	const h = horizonOf(fo);
+	if (h <= 0) return playerValue(p);
+	const growth = growthRead(state.careers[playerId]?.growth ?? 0, frontOfficeOf(state, teamId).scouting);
+	const w = h / (h + 2);
+	return (1 - w) * playerValue(p) + w * projectedValue(p, growth, h);
+};
+
+/** A draft pick's trade value from the original club's strength share (1 strongest) and the round. */
+export const pickValue = (state: LeagueState, pick: DraftPick, strengthShare: number): number => {
+	const base = pick.round === 1 ? PICK_VALUE_R1_TOP - PICK_VALUE_R1_SWING * strengthShare : PICK_VALUE_R2 - 0.4 * PICK_VALUE_R1_SWING * strengthShare;
+	const distance = Math.max(0, pick.season - (state.season + 1));
+	return round1(base * PICK_FUTURE_DISCOUNT ** distance);
+};
 
 export const bestRole = (a: GyreAttributes): Role => {
 	let best: Role = "W";

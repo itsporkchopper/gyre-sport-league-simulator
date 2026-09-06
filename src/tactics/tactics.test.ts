@@ -20,11 +20,14 @@ const situation = (over: Partial<Situation> = {}): Situation => ({
 	secondsLeftTurn: 600,
 	secondsLeftMatch: 2400,
 	margin: 0,
+	possessionsLeft: 50,
 	ownPlayers: 7,
 	oppPlayers: 7,
 	wardenOrbitLoadRevs: 0,
 	wardenFatigue: 0,
 	sudden: false,
+	unansweredAgainst: 0,
+	oppHot: 0,
 	...over,
 });
 

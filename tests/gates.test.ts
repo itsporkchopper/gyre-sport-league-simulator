@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { gyreEngine } from "../src/engine/engine";
 import { Rng } from "../src/rng/Rng";
+import { labels } from "../src/rng/labels";
+import { NEUTRAL_COACH, generateCoach } from "../src/tactics/coach";
 import { fixtureRequest } from "./fixtures/teams";
 
 const walk = (dir: string, out: string[] = []): string[] => {
@@ -26,6 +28,14 @@ describe("presence gates", () => {
 		const a = gyreEngine.simulate(fixtureRequest("g"), new Rng("gate"));
 		const b = gyreEngine.simulate(fixtureRequest("g", { home: { tacticsConfig: {} }, away: { tacticsConfig: {} } }), new Rng("gate"));
 		expect(b).toEqual(a);
+	});
+
+	it("the neutral coach is byte-identical to no coach", () => {
+		const a = gyreEngine.simulate(fixtureRequest("g"), new Rng("gate"));
+		const b = gyreEngine.simulate(fixtureRequest("g", { home: { coach: { identity: NEUTRAL_COACH } }, away: { coach: { identity: NEUTRAL_COACH } } }), new Rng("gate"));
+		expect(b).toEqual(a);
+		const c = gyreEngine.simulate(fixtureRequest("g", { home: { coach: { identity: generateCoach(new Rng("gate").fork(labels.genCoach("c")), "c") } } }), new Rng("gate"));
+		expect(c).not.toEqual(a);
 	});
 
 	it("an empty tactics override is inert", () => {

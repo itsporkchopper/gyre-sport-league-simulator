@@ -90,6 +90,8 @@ export interface TeamLive {
 	/** Heading at possession start: hold-mode targets are anchored to it. */
 	holdHeading: number;
 	possessionIndex: number;
+	/** Defence sets called by this side; keys the defence fork (labels.defence). */
+	defenceCallIndex: number;
 	currentPlay: PlayId;
 	pointsThisPossession: number;
 	intel?: MatchIntel;
@@ -107,6 +109,9 @@ export interface TeamLive {
 	gateBearing: number;
 	stillShotOrder: string[];
 	closingSeven: string[] | null;
+	closingLeading: string[] | null;
+	closingTrailing: string[] | null;
+	/** Opponent points since this team last scored: the run the coach may settle against. */
 	unansweredAgainst: number;
 	sharpenedUntilPossession: number;
 	lastEntryT: Record<string, number>;

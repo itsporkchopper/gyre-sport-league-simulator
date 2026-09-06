@@ -52,6 +52,8 @@ export interface LeagueConfig {
 	eventWindow: number;
 	boxScoreSeasonsKept: number;
 	validateInvariants: boolean;
+	/** Switch on the engine's intel, adaptive and night-form layers for every league fixture. */
+	matchIntelligence: boolean;
 	/** Absent means every club is CPU-run and nothing ever pends. */
 	humanTeamId?: string;
 }
@@ -92,6 +94,7 @@ export const resolveLeagueConfig = (input?: LeagueConfigInput): LeagueConfig => 
 		eventWindow: input?.eventWindow ?? EVENT_WINDOW_DEFAULT,
 		boxScoreSeasonsKept: input?.boxScoreSeasonsKept ?? BOX_SCORE_SEASONS_KEPT,
 		validateInvariants: input?.validateInvariants ?? true,
+		matchIntelligence: input?.matchIntelligence ?? true,
 	};
 	if (config.rosterMin < 7) throw new Error(`LeagueConfig: rosterMin must be at least 7, got ${config.rosterMin}`);
 	if (config.rosterMax < config.rosterMin) throw new Error("LeagueConfig: rosterMax below rosterMin");

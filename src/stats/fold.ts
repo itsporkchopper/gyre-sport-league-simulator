@@ -15,6 +15,7 @@ import type { ResolvedRuleset } from "../engine/ruleset";
 import type { MatchRequest } from "../engine/types";
 import { emptyZoneSeconds } from "../geometry/zones";
 import { resolveRuleset } from "../engine/ruleset";
+import { ATTACK_PLAYS, DEFENCE_PLAYS } from "../tactics/playbook";
 import type { MatchStats, PlayerStatLine, TeamStatLine } from "./types";
 
 export interface FoldSide {
@@ -156,6 +157,10 @@ export const emptyTeamLine = (side: Side, teamId: string): TeamStatLine => ({
 	wardenOnAxisBlocks: 0,
 	bandSwitches: 0,
 	subs: 0,
+	playsCalled: zeroRecord(ATTACK_PLAYS),
+	pointsByPlay: zeroRecord(ATTACK_PLAYS),
+	setsCalled: zeroRecord(DEFENCE_PLAYS),
+	pointsConcededBySet: zeroRecord(DEFENCE_PLAYS),
 	exclusions: 0,
 	dismissals: 0,
 	ballsOverCoping: 0,
@@ -200,6 +205,7 @@ export const foldEvents = (events: readonly MatchEvent[], ctx: FoldContext): Mat
 	let lastScore: [number, number] = [0, 0];
 	let leader: Side | null = null;
 	let turnStartScore: [number, number] = [0, 0];
+	const currentPlay: Record<Side, { attack: MatchEvent & { kind: "play" } } | null> = { home: null, away: null };
 
 	const closePossession = (t: number): void => {
 		if (!poss.open) return;
@@ -309,6 +315,11 @@ export const foldEvents = (events: readonly MatchEvent[], ctx: FoldContext): Mat
 				break;
 			}
 			case "score": {
+				const call = currentPlay[e.side];
+				if (call) {
+					T(e.side).pointsByPlay[call.attack.attack] += e.points;
+					T(other(e.side)).pointsConcededBySet[call.attack.defence] += e.points;
+				}
 				const line = P(e.player);
 				const tl = T(e.side);
 				creditAttempt(line, tl, e);
@@ -391,6 +402,12 @@ export const foldEvents = (events: readonly MatchEvent[], ctx: FoldContext): Mat
 				P(e.outgoing).bandsOut += 1;
 				P(e.incoming).bandsIn += 1;
 				T(e.side).bandSwitches += 1;
+				break;
+			}
+			case "play": {
+				currentPlay[e.side] = { attack: e };
+				T(e.side).playsCalled[e.attack] += 1;
+				T(other(e.side)).setsCalled[e.defence] += 1;
 				break;
 			}
 			case "sub": {

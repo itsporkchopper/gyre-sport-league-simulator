@@ -21,7 +21,7 @@ import type { EventSink, Side } from "../events";
 import { PROCEDURE_TIMEOUT } from "./constants";
 import { startGateTransition } from "./movement";
 import { gatePoint, wardenOffset } from "./restarts";
-import { dist, isClutch, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive } from "./state";
+import { dist, isClutch, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive } from "./state";
 import { CLUTCH_MARGIN, CLUTCH_SECONDS } from "./constants";
 
 export const SUB_EVAL_INTERVAL = 10;
@@ -49,11 +49,33 @@ export interface RosterHooks {
 
 const minutesFraction = (state: MatchState): number => Math.min(1, state.t / (state.rs.turns * state.rs.turnSeconds));
 
-const priority = (state: MatchState, p: PlayerLive, slot: SlotId, target: Record<string, number>, holderFit: number, clutch: boolean, closing: string[] | null): number => {
+/** How much a hot opposing shelf shooter makes a marker's shadowing count, per unit of heat. */
+export const HOT_MATCHUP_GAIN = 0.5;
+
+interface SubContext {
+	target: Record<string, number>;
+	holderFit: number;
+	clutch: boolean;
+	closing: string[] | null;
+	/** Heat of the shooter this slot would mark, 0 when nobody is hot. */
+	markHeat: number;
+	foulDiscipline: number;
+}
+
+const slotFit = (p: PlayerLive, slot: SlotId, markHeat: number): number => {
+	const fit = roleFit(p.attrs, SLOT_ROLE[slot]);
+	// A hot opposing shooter turns the shelf slot into a marking job.
+	if ((slot === "S1" || slot === "S2") && markHeat > 0) return fit + HOT_MATCHUP_GAIN * markHeat * (p.attrs.shadowing - fit);
+	return fit;
+};
+
+const priority = (state: MatchState, p: PlayerLive, slot: SlotId, ctx: SubContext): number => {
+	const { target, holderFit, clutch, closing } = ctx;
 	const debt = (target[p.id] ?? 0) * minutesFraction(state) - p.secsPlayedMatch;
 	const fat = p.fatigue > SUB_FATIGUE_THRESHOLD ? -(p.fatigue - SUB_FATIGUE_THRESHOLD) * 900 : 0;
-	const fit = (roleFit(p.attrs, SLOT_ROLE[slot]) - holderFit) * 8;
-	const foul = p.foulsMajor === 1 && !clutch ? -800 : 0;
+	const fit = (slotFit(p, slot, ctx.markHeat) - holderFit) * 8;
+	// Foul trouble: a disciplined bench sits a player on his first major; a loose one rides him.
+	const foul = p.foulsMajor === 1 && !clutch ? -800 * (0.5 + ctx.foulDiscipline) : 0;
 	const clutchBonus = clutch ? (closing && closing.includes(p.id) ? 5000 : 0) : 0;
 	const margin = Math.abs(state.score[0] - state.score[1]);
 	const garbage = margin >= 8 && state.turn === state.rs.turns && state.clock < 300 ? (p.onPitch ? -1000 : 1000) : 0;
@@ -108,7 +130,9 @@ const decideSub = (state: MatchState, side: Side): void => {
 	if (team.sub || team.band) return;
 	if (state.ball.kind === "dead") return;
 	const clutch = isClutch(state, CLUTCH_SECONDS, CLUTCH_MARGIN);
-	const closing = team.closingSeven;
+	const margin = side === "home" ? state.score[0] - state.score[1] : state.score[1] - state.score[0];
+	const closing = team.closingSeven ?? (margin > 0 ? team.closingLeading : team.closingTrailing);
+	const opp = state.teams[otherSide(side)];
 	const hysteresis = 360 + 480 * team.profile.subTightness;
 	const bench = team.bench.map((id) => player(state, id)).filter((p) => !p.dismissed && p.excludedUntilT === null && !p.transition);
 	if (bench.length === 0) return;
@@ -121,11 +145,13 @@ const decideSub = (state: MatchState, side: Side): void => {
 		if (!holder.onPitch || holder.mode === "gate") continue;
 		if (state.ball.kind === "held" && state.ball.by === holder.id) continue;
 		if (state.t - (team.lastEntryT[holder.id] ?? -1e9) < SUB_COOLDOWN_SEC) continue;
-		const holderFit = roleFit(holder.attrs, SLOT_ROLE[slot]);
-		const holderPri = priority(state, holder, slot, minutesTargets(state, side), holderFit, clutch, closing);
+		const markId = slot === "S1" || slot === "S2" ? opp.slots[slot] : null;
+		const markHeat = markId && team.intel ? Math.max(0, team.intel.hot.get(markId) ?? 0) : 0;
+		const ctx: SubContext = { target: minutesTargets(state, side), holderFit: slotFit(holder, slot, markHeat), clutch, closing, markHeat, foulDiscipline: team.profile.foulDiscipline };
+		const holderPri = priority(state, holder, slot, ctx);
 		for (const cand of bench) {
 			if (cand.fatigue > holder.fatigue + 0.05) continue;
-			const candPri = priority(state, cand, slot, minutesTargets(state, side), holderFit, clutch, closing);
+			const candPri = priority(state, cand, slot, ctx);
 			const gain = candPri - holderPri;
 			if (gain > hysteresis && (!best || gain > best.gain)) best = { out: holder, in: cand, slot, gain };
 		}
@@ -197,8 +223,10 @@ const advanceBand = (state: MatchState, sink: EventSink, side: Side, rng: Rng, h
 			inc.target = out.pos;
 			out.mode = "procedure";
 			out.target = out.pos;
-			if (dist(inc.pos, out.pos) <= 1.0) {
-				if (state.elapsedSec - band.phaseT >= BAND_HANDOFF_SEC) {
+			// An excluded Warden cannot wait forever for a replacement who is boxed out: the bands change hands at the timeout.
+			const forced = band.reason === "exclusion" && state.elapsedSec - band.startedT > PROCEDURE_TIMEOUT * 2;
+			if (dist(inc.pos, out.pos) <= 1.0 || forced) {
+				if (forced || state.elapsedSec - band.phaseT >= BAND_HANDOFF_SEC) {
 					// Hands change: the outgoing Warden takes the incoming pivot's slot.
 					const inSlot = inc.slot;
 					out.isWarden = false;

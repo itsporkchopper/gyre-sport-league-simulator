@@ -168,6 +168,8 @@ export const renderPlayByPlay = (events: readonly MatchEvent[], opts: RenderOpti
 			case "sub":
 				text = fill(pick("sub", index), { team: teamName(e.side), in: name(e.in), out: name(e.out) });
 				break;
+			case "play":
+				return;
 			case "exclusionStart":
 				return;
 			case "exclusionEnd":

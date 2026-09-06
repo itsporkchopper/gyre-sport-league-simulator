@@ -9,7 +9,7 @@
 import { labels } from "../../rng/labels";
 import type { PhaseDefinition } from "../definitions";
 import { retirementHazard } from "../development";
-import { buildDraftSlots, draftOrderOf, mintDraftClass } from "../draft";
+import { buildDraftSlots, draftOrderOf, mintDraftClass, pickOwner } from "../draft";
 import { structuralInvariants } from "../invariants";
 import { removeFromRoster } from "../roster";
 import { playerName, pushNews, pushTransaction, seasonRng, teamAbbrev } from "../support";
@@ -57,7 +57,7 @@ export const draftLotteryPhase: PhaseDefinition = {
 		const draftSeason = state.season + 1;
 		const prospects = mintDraftClass(state, draftSeason, state.config.draftClassSize);
 		const order = draftOrderOf(state, outcome, draftSeason);
-		state.pendingDraft = { season: draftSeason, lottery: order.lottery, order: buildDraftSlots(order, state.config.draftRounds), prospects };
+		state.pendingDraft = { season: draftSeason, lottery: order.lottery, order: buildDraftSlots(order, state.config.draftRounds, (round, original) => pickOwner(state, draftSeason, round, original)), prospects };
 		pushNews(state, {
 			importance: "high",
 			category: "season",

@@ -13,7 +13,8 @@
 import type { Rng } from "../rng/Rng";
 import { labels } from "../rng/labels";
 import { teamStrength } from "../team/strength";
-import { CONTRACT_YEARS_MAX, FA_ASK_DECAY, FA_NEED_PREMIUM, FA_PREF_NOISE_SD, FA_PREF_TEAM_STRENGTH, FA_ROUNDS } from "./constants";
+import { CONTRACT_YEARS_MAX, FA_ASK_DECAY, FA_CONTEND_STARTER_PREMIUM, FA_NEED_PREMIUM, FA_PREF_NOISE_SD, FA_PREF_OPPORTUNITY, FA_PREF_TEAM_STRENGTH, FA_ROUNDS, REBUILD_FA_MAX_AGE, SPEND_SWING } from "./constants";
+import { horizonValue } from "./value";
 import { canSign, capSpace, makeContract, payroll } from "./contracts";
 import { addToRoster, freeAgentIds, isHuman, teamOf } from "./roster";
 import { roleFit } from "../team/roles";
@@ -73,8 +74,57 @@ const signTo = (state: LeagueState, teamId: string, playerId: string, contract: 
 	});
 };
 
-/** One market round. Mutates state and `progress`. */
-export const runFaRound = (state: LeagueState, progress: FaProgress, humanOffers: readonly HumanOffer[] = []): FaRoundResult => {
+interface Bid {
+	teamId: string;
+	amount: number;
+	years: number;
+	appeal: number;
+}
+
+/** Would this player start for the club at his best role? */
+const startsFor = (state: LeagueState, teamId: string, attrs: ReturnType<typeof attrsOfPlayer>): boolean => {
+	if (state.teams[teamId]!.roster.length < 7) return true;
+	const t = teamOf(state, teamId);
+	const need = weakestSlot(t.depthChart.starters.slots, t.attrs);
+	return roleFit(attrs, need.role) > need.fit;
+};
+
+/**
+ * A CPU club's bid: the ask, times the need premium, times the spend lean,
+ * times the window (a contender pays up for a starter at its weakest slot,
+ * a rebuilder sits out on players past its age line), capped by cap space
+ * and what the player is worth at the club's horizon. Years follow window
+ * and age. The neutral front office reproduces the old bid.
+ */
+export const cpuBid = (state: LeagueState, teamId: string, pid: string, ask: number, season: number, wouldStart?: Map<string, boolean>): Bid | undefined => {
+	const team = state.teams[teamId]!;
+	if (team.roster.length >= state.config.rosterMax) return undefined;
+	const player = state.players[pid]!;
+	const attrs = attrsOfPlayer(player);
+	const fo = team.frontOffice;
+	const starts = startsFor(state, teamId, attrs);
+	wouldStart?.set(teamId, starts);
+	const space = capSpace(state, teamId, season);
+	let willing = ask * (starts ? FA_NEED_PREMIUM : 1);
+	let years = askYears(player.age);
+	if (fo) {
+		if (fo.window === "rebuild" && player.age > REBUILD_FA_MAX_AGE && ask > state.config.contractMin) return undefined;
+		willing *= 1 + SPEND_SWING * (fo.spend - 0.5);
+		if (fo.window === "contend" && starts) willing *= FA_CONTEND_STARTER_PREMIUM / FA_NEED_PREMIUM;
+		// Never above what he is worth to us at our horizon, with a little room for a need.
+		const worth = contractAsk(horizonValue(state, teamId, pid)) * (starts ? 1.2 : 1.05);
+		willing = Math.min(willing, Math.max(ask, worth));
+		if (fo.window === "rebuild" && player.age <= 25) years = Math.min(CONTRACT_YEARS_MAX, years + 1);
+		if (fo.window === "contend" && player.age >= 30) years = Math.max(1, years - 1);
+	}
+	const amount = Math.min(space, willing, state.config.contractMax);
+	if (amount + 1e-9 < ask) return undefined;
+	if (!canSign(state, teamId, amount, { season }).ok) return undefined;
+	return { teamId, amount: Math.round(amount * 2) / 2, years, appeal: 0 };
+};
+
+/** One market round. Mutates state and `progress`. The human club bids by CPU policy on autopilot. */
+export const runFaRound = (state: LeagueState, progress: FaProgress, humanOffers: readonly HumanOffer[] = [], cpuHuman = false): FaRoundResult => {
 	const round = progress.round;
 	const season = progress.season;
 	const root = seasonRng(state);
@@ -119,26 +169,12 @@ export const runFaRound = (state: LeagueState, progress: FaProgress, humanOffers
 		const player = state.players[pid]!;
 		const ask = progress.asks[pid] ?? contractAsk(playerValue(player));
 		const attrs = attrsOfPlayer(player);
-		interface Bid {
-			teamId: string;
-			amount: number;
-			years: number;
-			appeal: number;
-		}
 		const bids: Bid[] = [];
+		const wouldStart = new Map<string, boolean>();
 		for (const teamId of state.teamIds) {
-			if (isHuman(state, teamId)) continue;
-			const team = state.teams[teamId]!;
-			if (team.roster.length >= state.config.rosterMax) continue;
-			const space = capSpace(state, teamId, season);
-			const t = teamOf(state, teamId);
-			const need = t.players.length >= 7 ? weakestSlot(t.depthChart.starters.slots, t.attrs) : undefined;
-			const fillsNeed = need !== undefined && roleFit(attrs, need.role) > need.fit;
-			const willing = ask * (fillsNeed ? FA_NEED_PREMIUM : 1);
-			const amount = Math.min(space, willing, state.config.contractMax);
-			if (amount + 1e-9 < ask) continue;
-			if (!canSign(state, teamId, amount, { season }).ok) continue;
-			bids.push({ teamId, amount: Math.round(amount * 2) / 2, years: askYears(player.age), appeal: 0 });
+			if (isHuman(state, teamId) && !cpuHuman) continue;
+			const bid = cpuBid(state, teamId, pid, ask, season, wouldStart);
+			if (bid) bids.push(bid);
 		}
 		const human = humanBy.get(pid);
 		if (human && humanId) bids.push({ teamId: humanId, amount: human.amount, years: human.years, appeal: 0 });
@@ -149,12 +185,14 @@ export const runFaRound = (state: LeagueState, progress: FaProgress, humanOffers
 		}
 		const rng = root.fork(labels.fa(season, round, pid));
 		for (const b of bids.sort((x, y) => idOrder(x.teamId, y.teamId))) {
-			b.appeal = b.amount + FA_PREF_TEAM_STRENGTH * ((strengths.get(b.teamId) ?? meanStrength) - meanStrength) + rng.gauss(0, FA_PREF_NOISE_SD);
+			// Money, a pull toward stronger clubs, the chance to start, and taste.
+			const starts = wouldStart.get(b.teamId) ?? startsFor(state, b.teamId, attrs);
+			b.appeal = b.amount + FA_PREF_TEAM_STRENGTH * ((strengths.get(b.teamId) ?? meanStrength) - meanStrength) + (starts ? FA_PREF_OPPORTUNITY : 0) + rng.gauss(0, FA_PREF_NOISE_SD);
 		}
 		bids.sort((x, y) => y.appeal - x.appeal || idOrder(x.teamId, y.teamId));
 		const winner = bids[0]!;
 		const contract = makeContract(winner.amount, winner.years, season);
-		const mechanism = winner.teamId === humanId ? "human" : "market";
+		const mechanism = winner.teamId === humanId && !cpuHuman ? "human" : "market";
 		signTo(state, winner.teamId, pid, contract, mechanism, round, progress);
 		signings.push({ playerId: pid, teamId: winner.teamId, contract, round });
 		if (human) {
@@ -167,14 +205,14 @@ export const runFaRound = (state: LeagueState, progress: FaProgress, humanOffers
 };
 
 /** Fill every CPU club short of the roster floor or the payroll floor with minimum deals. RNG-free. */
-export const finalizeMarket = (state: LeagueState, progress: FaProgress): void => {
+export const finalizeMarket = (state: LeagueState, progress: FaProgress, cpuHuman = false): void => {
 	const season = progress.season;
 	for (const teamId of state.teamIds) {
-		if (isHuman(state, teamId)) continue;
+		if (isHuman(state, teamId) && !cpuHuman) continue;
 		const team = state.teams[teamId]!;
 		let guard = 0;
 		while ((team.roster.length < state.config.rosterMin || payroll(state, teamId, season) < state.config.capFloor) && team.roster.length < state.config.rosterMax && guard++ < 32) {
-			const pool = [...progress.pool].sort((a, b) => playerValue(state.players[b]!) - playerValue(state.players[a]!) || idOrder(a, b));
+			const pool = [...progress.pool].sort((a, b) => horizonValue(state, teamId, b) - horizonValue(state, teamId, a) || idOrder(a, b));
 			const pid = pool[0];
 			if (!pid) break;
 			const underFloor = payroll(state, teamId, season) < state.config.capFloor;
@@ -186,7 +224,7 @@ export const finalizeMarket = (state: LeagueState, progress: FaProgress): void =
 	}
 };
 
-export const runCpuFreeAgency = (state: LeagueState, progress: FaProgress): void => {
-	while (progress.round <= FA_ROUNDS) runFaRound(state, progress);
-	finalizeMarket(state, progress);
+export const runCpuFreeAgency = (state: LeagueState, progress: FaProgress, cpuHuman = false): void => {
+	while (progress.round <= FA_ROUNDS) runFaRound(state, progress, [], cpuHuman);
+	finalizeMarket(state, progress, cpuHuman);
 };

@@ -13,6 +13,10 @@
 import { GYRE_ATTRIBUTE_KEYS } from "../../attributes/derive";
 import { renderPlayByPlay } from "../../pbp/render";
 import { SLOT_IDS, SLOT_ROLE, type Role, type SlotId } from "../../team/types";
+import { coachOf } from "../coaches";
+import { pickOwner } from "../draft";
+import { postureOf } from "../frontOffice";
+import { evaluateTrade, tradeSeasonsOpen } from "../trades";
 import type { Role as RenderRole } from "../../engine/types";
 import { attrsOfPlayer } from "../../team/generate";
 import { roleFits } from "../../team/roles";
@@ -21,9 +25,10 @@ import { capSpace, payroll } from "../contracts";
 import { legalActions as leagueLegalActions } from "../guards";
 import { boxScore as boxOf, draftBoard, freeAgentPool, rosterView, standings as standingsOf, teamOf, upcomingFor, recentFor } from "../queries";
 import { regularSeasonComplete } from "../effects/regularSeason";
-import { LEADER_KEYS, type LeaderKey, type LeagueState, type PlayerTotals } from "../types";
+import { LEADER_KEYS, type DraftPick, type FrontOffice, type LeaderKey, type LeagueCoach, type LeagueState, type PlayerTotals } from "../types";
 import { bestRole, contractAsk, playerValue, yearsLeft } from "../value";
 import { asPlayerLine } from "../stats";
+import { playerName } from "../support";
 import { wardenBlockRate } from "../../stats/derived";
 import { HINTS } from "./hints";
 import type {
@@ -47,6 +52,9 @@ import type {
 	PlayByPlayView,
 	PlayerDetail,
 	SaveInfo,
+	ObsCoach,
+	ObsFrontOffice,
+	ObsOffer,
 } from "./types";
 
 const DEFAULT_TOP = { roster: 16, leaders: 5, freeAgents: 10, prospects: 12, recent: 5, upcoming: 3, news: 8 } as const;
@@ -91,7 +99,7 @@ export const clockOf = (state: LeagueState): ObsClock => {
 export const legalActionsOf = (state: LeagueState): ObsLegalAction[] => {
 	const types: GameActionType[] = [];
 	const human = state.config.humanTeamId;
-	if (!human) types.push("setHumanTeam");
+	if (!state.pending) types.push("setHumanTeam");
 	const pending = state.pending;
 	for (const a of leagueLegalActions(state)) {
 		switch (a) {
@@ -119,6 +127,9 @@ export const legalActionsOf = (state: LeagueState): ObsLegalAction[] => {
 			case "faOffers":
 				if (pending?.kind === "freeAgency") types.push("submitFaOffers", "skipFreeAgency");
 				break;
+			case "hire":
+				if (human && (state.coachPool ?? []).length > 0) types.push("hireCoach");
+				break;
 			default:
 				break;
 		}
@@ -127,9 +138,79 @@ export const legalActionsOf = (state: LeagueState): ObsLegalAction[] => {
 		if (!types.includes("waive")) types.push("waive");
 		if (!types.includes("signFreeAgent")) types.push("signFreeAgent");
 	}
+	if (human && types.includes("executeTrade") && (state.tradeOffers ?? []).length > 0) types.push("respondTradeOffer");
 	if (human) types.push("setAutoMode");
 	return types.map((type) => ({ type, ...HINTS[type] }));
 };
+
+const coachStyle = (c: LeagueCoach): string => {
+	const words: string[] = [];
+	words.push(c.tempo >= 0.65 ? "fast" : c.tempo <= 0.35 ? "patient" : "measured");
+	if (c.twoPoint >= 0.65) words.push("shoots twos");
+	else if (c.twoPoint <= 0.35) words.push("works inside");
+	if (c.press >= 0.65) words.push("presses the Spout");
+	if (c.axis >= 0.65) words.push("owns the axis");
+	else if (c.axis <= 0.35) words.push("shades the lead");
+	if (c.rotation >= 0.65) words.push("rotates deep");
+	else if (c.rotation <= 0.35) words.push("rides the seven");
+	if (c.risk >= 0.65) words.push("gambles");
+	else if (c.risk <= 0.35) words.push("plays safe");
+	return words.join(", ");
+};
+
+export const coachViewOf = (state: LeagueState, c: LeagueCoach, compact = false): ObsCoach => {
+	const out: ObsCoach = { id: c.id, name: c.name, style: coachStyle(c) };
+	if (!compact) Object.assign(out, { adaptability: c.adaptability, scouting: c.scouting, imprint: c.imprint, favoured: c.favoured });
+	if (c.teamId) {
+		out.tenure = Math.max(0, state.season - c.hired + 1);
+		if (!compact) out.record = c.record.map((r) => ({ ...r }));
+	}
+	return out;
+};
+
+export const frontOfficeViewOf = (fo: FrontOffice, compact = false): ObsFrontOffice => ({
+	window: fo.window,
+	windowSince: fo.windowSince,
+	posture: postureOf(fo),
+	...(compact ? {} : { leans: { ambition: fo.ambition, risk: fo.risk, youth: fo.youth, loyalty: fo.loyalty, scouting: fo.scouting, spend: fo.spend } }),
+});
+
+export const picksOf = (state: LeagueState, teamId: string): DraftPick[] => {
+	const [lo, hi] = tradeSeasonsOpen(state);
+	const out: DraftPick[] = [];
+	for (let season = lo; season <= hi; season++) {
+		for (let round = 1; round <= state.config.draftRounds; round++) {
+			for (const original of state.teamIds) if (pickOwner(state, season, round, original) === teamId) out.push({ season, round, original });
+		}
+	}
+	return out;
+};
+
+export const offersOf = (state: LeagueState): ObsOffer[] => {
+	const human = state.config.humanTeamId;
+	if (!human) return [];
+	return (state.tradeOffers ?? []).map((o) => {
+		const ev = evaluateTrade(state, { from: o.from, to: human, give: o.give, receive: o.receive, givePicks: o.givePicks, receivePicks: o.receivePicks });
+		return {
+			id: o.id,
+			from: o.from,
+			fromName: state.teams[o.from]?.name ?? o.from,
+			give: o.give.map((id) => ({ id, name: playerName(state, id) })),
+			givePicks: o.givePicks.map((p) => ({ ...p })),
+			receive: o.receive.map((id) => ({ id, name: playerName(state, id) })),
+			receivePicks: o.receivePicks.map((p) => ({ ...p })),
+			expiresMatchday: o.expiresMatchday,
+			rationale: o.rationale,
+			yourDelta: ev.toDelta,
+		};
+	});
+};
+
+export const coachPoolOf = (state: LeagueState): ObsCoach[] =>
+	(state.coachPool ?? [])
+		.map((id) => state.coaches?.[id])
+		.filter((c): c is LeagueCoach => !!c && !c.teamId)
+		.map((c) => coachViewOf(state, c));
 
 const pick = <T extends object>(obj: T, fields: string[] | undefined): T => {
 	if (!fields) return obj;
@@ -167,7 +248,7 @@ export const youOf = (state: LeagueState, teamId: string, opts: ObserveOptions):
 	const table = standingsOf(state);
 	const rank = table.findIndex((r) => r.teamId === teamId);
 	const row = table[rank];
-	const t = teamOf(state, teamId);
+	const t = team.roster.length >= 7 ? teamOf(state, teamId) : null;
 	const you: ObsYou = {
 		teamId,
 		name: team.name,
@@ -176,9 +257,16 @@ export const youOf = (state: LeagueState, teamId: string, opts: ObserveOptions):
 		payroll: { payroll: payroll(state, teamId), cap: state.config.salaryCap, space: r1(capSpace(state, teamId)), floor: state.config.capFloor },
 		rosterBand: { min: state.config.rosterMin, max: state.config.rosterMax, size: team.roster.length },
 		roster: rosterOf(state, teamId, opts),
-		lineup: team.lineup ? { slots: { ...team.lineup.slots }, bench: [...team.lineup.bench], pinned: true } : { slots: { ...t.depthChart.starters.slots }, bench: t.depthChart.bench.slice(0, 5), pinned: false },
+		lineup: team.lineup ? { slots: { ...team.lineup.slots }, bench: [...team.lineup.bench], pinned: true } : { slots: { ...t?.depthChart.starters.slots }, bench: t?.depthChart.bench.slice(0, 5) ?? [], pinned: false },
 	};
 	if (team.tactics) you.tactics = team.tactics;
+	const coach = coachOf(state, teamId);
+	// Identity is stable across turns: a compact observation leaves it to the full read.
+	if (!opts.compact) {
+		if (coach) you.coach = coachViewOf(state, coach);
+		if (team.frontOffice) you.frontOffice = frontOfficeViewOf(team.frontOffice);
+		you.picks = picksOf(state, teamId);
+	}
 	return you;
 };
 
@@ -267,6 +355,8 @@ export const buildObservation = (state: LeagueState, opts: ObserveOptions = {}):
 	if (sections.has("freeAgents")) obs.freeAgents = freeAgentsOf(state, top.freeAgents, opts.fields?.freeAgents);
 	if (sections.has("news")) obs.news = state.news.slice(-top.news);
 	if (sections.has("legal")) obs.legalActions = legalActionsOf(state);
+	if (sections.has("offers")) obs.offers = offersOf(state);
+	if (sections.has("coaches")) obs.coaches = coachPoolOf(state);
 	return obs;
 };
 

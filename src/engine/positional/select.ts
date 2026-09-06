@@ -44,6 +44,8 @@ import {
 	TEMP_FATIGUE,
 	TEMP_MAX,
 	TEMP_MIN,
+	TEMPO_EARLY_EV,
+	TEMPO_HOLD_EV,
 	VISION_EV,
 	VISION_RISK,
 	WALL_PASS_EV_PENALTY,
@@ -94,6 +96,8 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 	const mates = onPitchPlayers(state, c.side).filter((m) => m.id !== c.id);
 	const nearestDef = opp.reduce<number>((best, d) => Math.min(best, dist(d.pos, c.pos)), Number.POSITIVE_INFINITY);
 	const bias = (k: ActionKind): number => call.evBias[k] ?? 0;
+	// Tempo: a slow coach values the wait, a fast one the early release. Mean-zero at 0.5.
+	const tempoLean = team.profile.tempo - 0.5;
 	const receiverBias = (m: PlayerLive): number => (m.slot ? (call.receiverBias[m.slot] ?? 0) : 0);
 	const cands: Candidate[] = [];
 	const visionEv = VISION_EV * z50(c.attrs.vision, centerOf("vision"));
@@ -108,7 +112,8 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		const ev = p * pts * EV_PER_POINT - (1 - p) * missCost + bias(kind) + (kind === "shotTrail" ? bias("shot2") * 0.5 : 0);
 		// Readers shoot early into the cone; poor readers are as happy on the trailing edge (8.3).
 		const readEv = READ_EDGE_EV * z50(c.attrs.windowTiming, centerOf("windowTiming")) * Math.max(-1, Math.min(1, offset / state.rs.practicalHalfAngleDeg));
-		if (p >= SHOT_MIN_P || mustRelease) cands.push({ decision: { kind: "shot", action: kind }, ev: ev + readEv, risk: 0.2 });
+		const earlyEv = tempoLean > 0 ? TEMPO_EARLY_EV * 2 * tempoLean : 0;
+		if (p >= SHOT_MIN_P || mustRelease) cands.push({ decision: { kind: "shot", action: kind }, ev: ev + readEv + earlyEv, risk: 0.2 });
 	}
 
 	// Passes.
@@ -175,7 +180,7 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 			}
 		}
 		// Hold: wait for the cone.
-		const holdEv = locationValue(state, c, c.pos) - HOLD_EV_PENALTY * (1 + heldSec) - (nearestDef < STRIP_RANGE ? 0.1 * fx.mistakeGain : 0) + bias("hold");
+		const holdEv = locationValue(state, c, c.pos) - HOLD_EV_PENALTY * (1 + heldSec) - (nearestDef < STRIP_RANGE ? 0.1 * fx.mistakeGain : 0) + bias("hold") - TEMPO_HOLD_EV * 2 * tempoLean;
 		cands.push({ decision: { kind: "hold", untilT: state.t + Math.min(HOLD_STEP, Math.max(0.1, secondsLeft - FORCED_RELEASE_SEC)), action: "hold" }, ev: holdEv, risk: 0.05 });
 		// Release and recover: beat a shadowing defender (3.4).
 		if (!releaseUsed && nearestDef < 1.2 && secondsLeft > 1.5) {

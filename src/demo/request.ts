@@ -5,7 +5,7 @@
  */
 
 import { resolveComposites } from "../attributes/composites";
-import type { MatchRequest, TeamInput } from "../engine/types";
+import type { CoachInput, MatchRequest, TeamInput } from "../engine/types";
 import type { GyreRuleset } from "../engine/ruleset";
 import type { TacticsConfig, TacticsOverride } from "../tactics/types";
 import type { Team } from "../team/types";
@@ -13,6 +13,7 @@ import type { Team } from "../team/types";
 export interface TeamInputOptions {
 	tactics?: TacticsOverride;
 	tacticsConfig?: TacticsConfig;
+	coach?: CoachInput;
 }
 
 export const teamInput = (team: Team, opts: TeamInputOptions = {}): TeamInput => ({
@@ -23,6 +24,7 @@ export const teamInput = (team: Team, opts: TeamInputOptions = {}): TeamInput =>
 	lineup: { slots: { ...team.depthChart.starters.slots }, bench: [...team.depthChart.bench] },
 	...(opts.tactics ? { tactics: opts.tactics } : {}),
 	...(opts.tacticsConfig ? { tacticsConfig: opts.tacticsConfig } : {}),
+	...(opts.coach ? { coach: opts.coach } : {}),
 });
 
 export const buildRequest = (

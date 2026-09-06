@@ -12,6 +12,8 @@
 
 import type { Zone } from "../geometry/zones";
 
+import type { AttackPlayId, DefencePlayId } from "../tactics/playbook";
+
 export type Side = "home" | "away";
 export type PlayerId = string;
 /** 1-3 regulation Turns, 4 the Sudden Turn (law 1.4), 5 the Still Shot shootout. */
@@ -143,6 +145,8 @@ export type MatchEventBody =
 	| { kind: "clockStart" }
 	| { kind: "band"; side: Side; outgoing: PlayerId; incoming: PlayerId; botched?: true }
 	| { kind: "sub"; side: Side; out: PlayerId; in: PlayerId }
+	/** A possession opens: what the attack called and what the defence set against it. */
+	| { kind: "play"; side: Side; attack: AttackPlayId; defence: DefencePlayId }
 	| { kind: "exclusionStart"; side: Side; player: PlayerId; untilT: number }
 	| { kind: "exclusionEnd"; side: Side; player: PlayerId }
 	| { kind: "dismissal"; side: Side; player: PlayerId }
@@ -175,6 +179,7 @@ export const MATCH_EVENT_KINDS: readonly MatchEventKind[] = [
 	"clockStop",
 	"clockStart",
 	"band",
+	"play",
 	"sub",
 	"exclusionStart",
 	"exclusionEnd",

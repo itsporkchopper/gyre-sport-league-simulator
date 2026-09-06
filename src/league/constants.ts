@@ -209,3 +209,67 @@ export const LEADERS_PER_KEY = 5;
 export const EVENT_WINDOW_DEFAULT = 5;
 /** Seasons of per-match box scores retained; totals and records persist forever. */
 export const BOX_SCORE_SEASONS_KEPT = 3;
+
+// ---------------------------------------------------------------------------
+// Front office and coaches. Windows and horizons are club identity; every
+// number here is a design choice recorded in docs/design/06-ai.md.
+// ---------------------------------------------------------------------------
+
+/** Seasons ahead a club values a player by window; the neutral (absent) front office looks at today only. */
+export const HORIZON_BY_WINDOW: Readonly<Record<"contend" | "retool" | "rebuild", number>> = { contend: 1, retool: 2, rebuild: 4 };
+/** Window score thresholds (0..1 composite of strength rank, recent finish, ambition and core age). */
+export const WINDOW_CONTEND_AT = 0.6;
+export const WINDOW_REBUILD_AT = 0.35;
+/** A window younger than this many seasons only flips on an unambiguous reading. */
+export const WINDOW_MIN_SEASONS = 2;
+export const WINDOW_UNAMBIGUOUS = 0.12;
+/** Core age at which the window score starts to fall, and the full penalty. */
+export const CORE_AGE_START = 29;
+export const CORE_AGE_PENALTY = 0.3;
+/** Fraction of hidden growth a neutral front office reads; scouting scales it. */
+export const GROWTH_READ_BASE = 0.4;
+export const GROWTH_READ_GAIN = 1.2;
+/** Rotation size a re-signing club protects: the top nine by fit. */
+export const ROTATION_SIZE = 9;
+/** Age past which a rebuilding club pays only the minimum, and a contender discounts a trade target. */
+export const REBUILD_VETERAN_AGE = 30;
+export const CONTEND_AGE_DISCOUNT_START = 30;
+export const CONTEND_AGE_DISCOUNT = 0.8;
+/** Loyalty premium over willingness at full loyalty. */
+export const LOYALTY_PREMIUM = 0.3;
+/** Willingness swing from the spend lean: 0.85x at frugal, 1.15x at aggressive. */
+export const SPEND_SWING = 0.3;
+/** Starting chance a free agent weighs when choosing a club, in value units. */
+export const FA_PREF_OPPORTUNITY = 1.5;
+/** Age ceiling a rebuilding club bids on in the open market. */
+export const REBUILD_FA_MAX_AGE = 27;
+/** Matchdays a CPU trade offer to the human club stays open. */
+export const TRADE_OFFER_TTL = 4;
+/** Trade-surplus fit floor: a third-deep player below this is not worth shopping. */
+export const TRADE_SURPLUS_FIT_MIN = 55;
+/** Seasons ahead a draft pick may be traded. */
+export const PICK_TRADE_SEASONS = 2;
+/** Pick trade value: a first-round pick from the worst club, the swing to the best club, and the second-round base. */
+export const PICK_VALUE_R1_TOP = 56;
+export const PICK_VALUE_R1_SWING = 10;
+export const PICK_VALUE_R2 = 44;
+/** Discount per season of distance on a pick. */
+export const PICK_FUTURE_DISCOUNT = 0.9;
+/** Coach review: the shortfall of wins against expectation (as a share of matches) that counts as a bad season. */
+export const COACH_UNDERPERFORM_SHARE = 0.1;
+/** Bad seasons before dismissal at neutral ambition; an ambitious owner allows one fewer, a patient one one more. */
+export const COACH_PATIENCE = 2;
+export const COACH_POOL_SIZE = 4;
+/** Expected win share by strength rank: worst club to best club. */
+export const EXPECTED_WIN_LO = 0.3;
+export const EXPECTED_WIN_HI = 0.7;
+/** Even a contender drafts for two seasons out; a prospect is not a starter tomorrow. */
+export const DRAFT_HORIZON_MIN = 2;
+/** Need-role prospects left in the class at which scarcity is nil, and the extra need weight at full scarcity. */
+export const DRAFT_SCARCITY_POOL = 6;
+export const DRAFT_SCARCITY_GAIN = 0.35;
+/** Re-signing: the willingness a club pays over the ask for a starter, and the share of the cap it keeps free next season. */
+export const RESIGN_STARTER_PREMIUM = 0.1;
+export const RESIGN_CAP_HEADROOM = 0.05;
+/** Free agency: the starter premium a contender pays at its weakest slot. */
+export const FA_CONTEND_STARTER_PREMIUM = 1.25;

@@ -9,6 +9,7 @@
 
 import { SLOT_IDS, type SlotId } from "../../team/types";
 import { HINTS } from "./hints";
+import type { DraftPick } from "../types";
 import type { GameAction, GameActionType, TradeInput } from "./types";
 
 export type Validation = { ok: true; action: GameAction } | { ok: false; error: string };
@@ -20,12 +21,20 @@ const finite = (x: unknown): x is number => typeof x === "number" && Number.isFi
 
 const shapeError = (type: GameActionType, detail: string): Validation => ({ ok: false, error: `${type}: ${detail}. ${HINTS[type].hint}. Example: ${JSON.stringify(HINTS[type].example)}` });
 
+const isPick = (x: unknown): x is DraftPick => isRecord(x) && Number.isInteger(x.season) && Number.isInteger(x.round) && isId(x.original);
+const isPickList = (x: unknown): x is DraftPick[] => Array.isArray(x) && x.every(isPick);
+
 const tradeInput = (type: "evalTrade" | "executeTrade", x: unknown): Validation | TradeInput => {
 	if (!isRecord(x)) return shapeError(type, "trade must be an object");
 	if (!isId(x.partnerTeamId)) return shapeError(type, "trade.partnerTeamId must be a club id");
 	if (!isIdList(x.send)) return shapeError(type, "trade.send must be a list of player ids (may be empty)");
 	if (!isIdList(x.receive)) return shapeError(type, "trade.receive must be a list of player ids (may be empty)");
-	return { partnerTeamId: x.partnerTeamId, send: x.send, receive: x.receive };
+	if (x.sendPicks !== undefined && !isPickList(x.sendPicks)) return shapeError(type, "trade.sendPicks must be a list of { season, round, original }");
+	if (x.receivePicks !== undefined && !isPickList(x.receivePicks)) return shapeError(type, "trade.receivePicks must be a list of { season, round, original }");
+	const out: TradeInput = { partnerTeamId: x.partnerTeamId, send: x.send, receive: x.receive };
+	if (x.sendPicks) out.sendPicks = x.sendPicks.map((p) => ({ season: p.season, round: p.round, original: p.original }));
+	if (x.receivePicks) out.receivePicks = x.receivePicks.map((p) => ({ season: p.season, round: p.round, original: p.original }));
+	return out;
 };
 
 export const validateAction = (input: unknown): Validation => {
@@ -35,12 +44,18 @@ export const validateAction = (input: unknown): Validation => {
 	const t = type as GameActionType;
 	switch (t) {
 		case "setHumanTeam":
-			return isId(input.teamId) ? { ok: true, action: { type: t, teamId: input.teamId } } : shapeError(t, "teamId must be a club id");
+			return input.teamId === null || isId(input.teamId) ? { ok: true, action: { type: t, teamId: input.teamId } } : shapeError(t, "teamId must be a club id or null for observer mode");
 		case "clearLineup":
 		case "skipFreeAgency":
 			return { ok: true, action: { type: t } };
 		case "setAutoMode":
 			return typeof input.on === "boolean" ? { ok: true, action: { type: t, on: input.on } } : shapeError(t, "on must be true or false");
+		case "hireCoach":
+			return isId(input.coachId) ? { ok: true, action: { type: t, coachId: input.coachId } } : shapeError(t, "coachId must be a coach id from observe({ sections: [\"coaches\"] })");
+		case "respondTradeOffer":
+			if (!isId(input.offerId)) return shapeError(t, "offerId must be an offer id from observe({ sections: [\"offers\"] })");
+			if (typeof input.accept !== "boolean") return shapeError(t, "accept must be true or false");
+			return { ok: true, action: { type: t, offerId: input.offerId, accept: input.accept } };
 		case "waive":
 		case "draftPick":
 			return isId(input.playerId) ? { ok: true, action: { type: t, playerId: input.playerId } } : shapeError(t, "playerId must be a player id");

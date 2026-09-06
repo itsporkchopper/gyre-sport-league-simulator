@@ -13,7 +13,7 @@ import type { PhaseDefinition } from "../definitions";
 import { ingestMatchday, prepareMatchday } from "../matchday";
 import { fixturesOn } from "../schedule";
 import { seasonRng } from "../support";
-import { runCpuTradeRound } from "../trades";
+import { expireOffers, runCpuTradeRound } from "../trades";
 import type { LeagueState } from "../types";
 import { refreshRosterLimitGate } from "./preseason";
 import { structuralInvariants } from "../invariants";
@@ -31,6 +31,7 @@ export const regularSeasonPhase: PhaseDefinition = {
 			if (!active) throw new Error("regularSeason: no active season");
 			if (refreshRosterLimitGate(state) && state.pending) return { kind: "blocked", pending: state.pending };
 			const matchday = active.matchday;
+			expireOffers(state, matchday);
 			if (state.config.cpuTrades && matchday <= state.config.tradeDeadlineMatchday && matchday - active.lastCpuTradeMatchday >= state.config.tradeCadence) {
 				runCpuTradeRound(seasonRng(state).fork(labels.trades(state.season, matchday)), state, matchday);
 				active.lastCpuTradeMatchday = matchday;

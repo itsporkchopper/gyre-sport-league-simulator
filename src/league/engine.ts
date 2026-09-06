@@ -35,6 +35,8 @@ import { simulatePrepared } from "./matchday";
 import { seasonRng } from "./support";
 import type { FranchiseState, LeagueState, PendingDecision, PlayerCareer, SeasonRecord } from "./types";
 import { askYears, contractAsk, playerValue } from "./value";
+import { generateFrontOffice } from "./frontOffice";
+import { hireCoach, mintCoach } from "./coaches";
 import { LEAGUE_SAVE_VERSION } from "./serialize";
 import { GROWTH_CLAMP } from "./constants";
 
@@ -116,6 +118,16 @@ export const createLeague = (opts: CreateLeagueOptions): LeagueState => {
 		}
 	}
 	state.teamIds.sort();
+	// Identities: a front office and a coach per club, each on its own fork.
+	state.coaches = {};
+	for (const id of state.teamIds) {
+		const trng = root.fork(labels.genTeam(id));
+		state.teams[id]!.frontOffice = generateFrontOffice(trng.fork(labels.genFrontOffice(id)), 1);
+		const coach = mintCoach(state, trng, `c1-${id}`, 1);
+		coach.teamId = id;
+		state.teams[id]!.coachId = coach.id;
+	}
+	state.coachPool = [];
 	if (config.humanTeamId !== undefined && !state.teams[config.humanTeamId]) {
 		throw new LeagueError(`humanTeamId ${config.humanTeamId} is not a club (ids are ${state.teamIds[0]}..${state.teamIds[state.teamIds.length - 1]})`, "config");
 	}

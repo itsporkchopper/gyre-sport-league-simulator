@@ -34,7 +34,7 @@ export const freeAgencyPhase: PhaseDefinition = {
 			setFaPending(state);
 			return;
 		}
-		runCpuFreeAgency(state, progress);
+		runCpuFreeAgency(state, progress, state.autoMode === true);
 		delete state.faProgress;
 	},
 	isComplete({ state }) {

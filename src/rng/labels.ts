@@ -18,6 +18,8 @@ export const labels = {
 	shootout: (matchId: string): string => `shootout:${matchId}`,
 	/** Tactics: play selection at a possession start. */
 	play: (teamId: string, possessionIndex: number): string => `play:${teamId}:${possessionIndex}`,
+	/** Tactics: defence set at a possession start, keyed on the defending side's own counter. */
+	defence: (teamId: string, callIndex: number): string => `defence:${teamId}:${callIndex}`,
 	/** Tactics: pre-match plan (noisy scouting). */
 	plan: (teamId: string): string => `plan:${teamId}`,
 	/** Tactics: between-Turn adjustment. */
@@ -31,6 +33,8 @@ export const labels = {
 	/** Generator. */
 	genTeam: (teamId: string): string => `gen:team:${teamId}`,
 	genPlayer: (playerId: string): string => `gen:player:${playerId}`,
+	genCoach: (coachId: string): string => `gen:coach:${coachId}`,
+	genFrontOffice: (teamId: string): string => `gen:front:${teamId}`,
 	/** Calibration / demo loops. */
 	night: (seed: string, i: number): string => `night:${seed}:${i}`,
 	pair: (seed: string, i: number): string => `pair:${seed}:${i}`,

@@ -17,7 +17,8 @@ import { structuralInvariants } from "../invariants";
 import { addToRoster, freeAgentIds, isHuman, waiveFromRoster } from "../roster";
 import { playerName, pushNews, pushTransaction, seasonRng, teamAbbrev } from "../support";
 import type { LeagueState } from "../types";
-import { askYears, playerValue, tradeValue } from "../value";
+import { askYears, horizonValue } from "../value";
+import { clubTradeValue } from "../trades";
 
 const idOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -27,12 +28,12 @@ export const enforceCpuRosterBand = (state: LeagueState, contractSeason: number)
 		const team = state.teams[teamId]!;
 		let guard = 0;
 		while (team.roster.length > state.config.rosterMax && guard++ < 16) {
-			const worst = [...team.roster].sort((a, b) => tradeValue(state.players[a]!, state.careers[a]?.contract, contractSeason) - tradeValue(state.players[b]!, state.careers[b]?.contract, contractSeason) || idOrder(a, b))[0]!;
+			const worst = [...team.roster].sort((a, b) => clubTradeValue(state, teamId, a) - clubTradeValue(state, teamId, b) || idOrder(a, b))[0]!;
 			waiveFromRoster(state, teamId, worst, contractSeason);
 		}
 		guard = 0;
 		while (team.roster.length < state.config.rosterMin && guard++ < 16) {
-			const pool = freeAgentIds(state).sort((a, b) => playerValue(state.players[b]!) - playerValue(state.players[a]!) || idOrder(a, b));
+			const pool = freeAgentIds(state).sort((a, b) => horizonValue(state, teamId, b) - horizonValue(state, teamId, a) || idOrder(a, b));
 			const pid = pool[0];
 			if (!pid) break;
 			const contract = makeContract(state.config.contractMin, askYears(state.players[pid]!.age), contractSeason);

@@ -12,6 +12,7 @@
 import type { GyreComposites } from "../attributes/composites";
 import type { Rng, RngState } from "../rng/Rng";
 import type { MatchStats, PlayerStatLine, TeamStatLine } from "../stats/types";
+import type { CoachIdentity, ScoutingReport } from "../tactics/coach";
 import type { TacticsConfig, TacticsOverride } from "../tactics/types";
 import type { SlotId } from "../team/types";
 import type { MatchEvent, OutcomeMethod, RotationDirection, Side, TurnNumber } from "./events";
@@ -54,6 +55,14 @@ export interface TeamInput {
 	lineup: LineupInput;
 	tactics?: TacticsOverride;
 	tacticsConfig?: TacticsConfig;
+	/** Presence-gated: absent is the neutral coach, byte-identical to the personnel profile. */
+	coach?: CoachInput;
+}
+
+export interface CoachInput {
+	identity: CoachIdentity;
+	/** A league-level read of the opponent; folded into the adaptive plan when that layer is on. */
+	scouting?: ScoutingReport;
 }
 
 export interface MatchOptions {

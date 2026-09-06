@@ -68,7 +68,7 @@ export const ingestResult = (state: LeagueState, prepared: PreparedMatch, result
 		players: result.players,
 		lineups: prepared.lineups,
 	};
-	if (result.events && (isHuman(state, home) || isHuman(state, away))) box.events = result.events;
+	if (result.events && (prepared.retainEvents || isHuman(state, home) || isHuman(state, away))) box.events = result.events;
 	active.boxScores[box.fixtureId] = box;
 	pruneEvents(state);
 

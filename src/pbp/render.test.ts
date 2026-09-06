@@ -106,6 +106,8 @@ const syntheticEvent = (kind: MatchEvent["kind"]): MatchEvent => {
 			return { ...base, kind, side: "home", outgoing: "h1", incoming: "h2", botched: true };
 		case "sub":
 			return { ...base, kind, side: "home", out: "h1", in: "h9" };
+		case "play":
+			return { ...base, kind, side: "home", attack: "meet", defence: "axisDefence" };
 		case "exclusionStart":
 			return { ...base, kind, side: "home", player: "h1", untilT: 130 };
 		case "exclusionEnd":

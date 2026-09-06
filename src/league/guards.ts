@@ -19,11 +19,12 @@ export type LeagueAction =
 	| "draftPick"
 	| "resign"
 	| "faOffers"
+	| "hire"
 	| "advanceMatchday"
 	| "advancePhase";
 
 export const GUARD_MATRIX: Record<LeaguePhase, readonly LeagueAction[]> = {
-	preseason: ["lineup", "tactics", "waive", "sign", "trade", "advancePhase"],
+	preseason: ["lineup", "tactics", "waive", "sign", "trade", "hire", "advancePhase"],
 	regularSeason: ["lineup", "tactics", "waive", "sign", "trade", "advanceMatchday", "advancePhase"],
 	playoffs: ["lineup", "tactics", "advanceMatchday", "advancePhase"],
 	awards: ["advancePhase"],
@@ -32,7 +33,7 @@ export const GUARD_MATRIX: Record<LeaguePhase, readonly LeagueAction[]> = {
 	resign: ["resign", "advancePhase"],
 	freeAgency: ["faOffers", "waive", "advancePhase"],
 	development: ["advancePhase"],
-	offseason: ["lineup", "tactics", "waive", "sign", "advancePhase"],
+	offseason: ["lineup", "tactics", "waive", "sign", "hire", "advancePhase"],
 };
 
 export const isActionLegalInPhase = (phase: LeaguePhase, action: LeagueAction): boolean => GUARD_MATRIX[phase].includes(action);

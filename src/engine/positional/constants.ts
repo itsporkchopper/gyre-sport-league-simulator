@@ -33,6 +33,11 @@ export const BALL_CONTACT_HEIGHT_GAIN = 0.8;
 export const BALL_GROUND_HZ = 120;
 
 // --- Movement ---------------------------------------------------------------------
+/** Defending Anchor's lead over the projected Spout bearing per unit of anchorEarly above its centre 0.6, deg. */
+export const ANCHOR_LEAD_DEG = 30;
+/** Standoff a marker keeps from a shelf shooter, m, and how much a hot hand tightens it. */
+export const MARK_STANDOFF = 1.6;
+export const HOT_MARK_TIGHTEN = 0.6;
 /** Sprint speed of a fresh player with speed 100, m/s. */
 export const SPRINT_SPEED = 7.5;
 /** vmax = SPRINT_SPEED * speedCap(fatigue) * (SPEED_FLOOR + (1 - SPEED_FLOOR) * speed/100). */
@@ -75,6 +80,9 @@ export const PPR_ANCHOR = 0.8; // MEASURED: false
 export const HOLD_STEP = 0.8;
 /** Below this many seconds left in the possession only releasing actions remain. */
 export const FORCED_RELEASE_SEC = 0.35;
+/** Tempo lever (coach profile): EV bonus on holding at tempo 0 and on shooting early at tempo 1, mean-zero at 0.5. */
+export const TEMPO_HOLD_EV = 0.08;
+export const TEMPO_EARLY_EV = 0.06;
 /** Value scale of a shot in EV units per point. */
 export const EV_PER_POINT = 1.0;
 /** EV penalty per unit of risk at riskPosture 1. */

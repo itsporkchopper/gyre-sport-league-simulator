@@ -26,6 +26,8 @@ import {
 	skipFreeAgency,
 	submitFaOffers,
 	waivePlayer,
+	respondTradeOffer,
+	hireCoach,
 } from "../actions";
 import type { LeagueConfigInput } from "../config";
 import type { BegunMatchday } from "../definitions";
@@ -41,7 +43,8 @@ import { teamOf } from "../roster";
 import { roleFit } from "../../team/roles";
 import { attrsOfPlayer } from "../../team/generate";
 import { HINTS } from "./hints";
-import { buildObservation, boxScoreViewOf, clockOf, legalActionsOf, pendingOf, playByPlayOf, playerDetailOf, saveInfoOf, standingsViewOf } from "./observe";
+import { buildObservation, boxScoreViewOf, clockOf, coachViewOf, legalActionsOf, pendingOf, playByPlayOf, playerDetailOf, saveInfoOf, standingsViewOf } from "./observe";
+import { coachOf } from "../coaches";
 import { decodeSave, encodeSave, SaveError } from "./save";
 import type { ActionResult, AdvanceMode, AdvanceReport, GameAction, Observation, ObserveOptions, ObsResult, SaveInfo, TradeInput } from "./types";
 import { validateAction } from "./validate";
@@ -63,6 +66,16 @@ export interface TradeIdea {
 	trade: TradeInput;
 	evaluation: ReturnType<typeof evaluateTrade>;
 }
+
+/** The human's trade input as a proposal from the human club. */
+const proposalOf = (me: string, t: TradeInput): TradeProposal => ({
+	from: me,
+	to: t.partnerTeamId,
+	give: t.send,
+	receive: t.receive,
+	...(t.sendPicks && t.sendPicks.length > 0 ? { givePicks: t.sendPicks } : {}),
+	...(t.receivePicks && t.receivePicks.length > 0 ? { receivePicks: t.receivePicks } : {}),
+});
 
 export class GameController {
 	private constructor(
@@ -171,6 +184,7 @@ export class GameController {
 		const s = this.st;
 		const me = s.config.humanTeamId;
 		if (!me) return [];
+		if (s.teams[me]!.roster.length < 7) return [];
 		const mine = teamOf(s, me);
 		if (mine.players.length < 7) return [];
 		const need = weakestSlot(mine.depthChart.starters.slots, mine.attrs);
@@ -179,7 +193,7 @@ export class GameController {
 		const ideas: TradeIdea[] = [];
 		const partners = opts.partner ? [opts.partner] : s.teamIds.filter((t) => t !== me);
 		for (const partner of partners) {
-			if (!s.teams[partner]) continue;
+			if (!s.teams[partner] || s.teams[partner]!.roster.length < 7) continue;
 			const them = teamOf(s, partner);
 			const targets = them.players
 				.filter((p) => roleFit(them.attrs[p.id]!, need.role) > need.fit + 2)
@@ -270,13 +284,24 @@ export class GameController {
 				if (!me) return needHuman()!;
 				const partner = action.trade.partnerTeamId;
 				if (partner === me) return this.result({ ok: false, error: { code: "tradeIllegal", message: "You cannot trade with yourself." } });
-				const ev = proposeTrade(s, { from: me, to: partner, give: action.trade.send, receive: action.trade.receive });
+				const ev = proposeTrade(s, proposalOf(me, action.trade));
 				return this.result({ ok: true, value: undefined }, { trade: ev });
 			}
 			case "executeTrade": {
 				if (!me) return needHuman()!;
-				const r = executeHumanTrade(s, { from: me, to: action.trade.partnerTeamId, give: action.trade.send, receive: action.trade.receive });
+				const r = executeHumanTrade(s, proposalOf(me, action.trade));
 				return this.result(r, r.ok ? { trade: r.value } : {});
+			}
+			case "respondTradeOffer": {
+				if (!me) return needHuman()!;
+				const r = respondTradeOffer(s, me, action.offerId, action.accept);
+				return this.result(r, r.ok ? { offer: r.value.offer, ...(r.value.evaluation ? { trade: r.value.evaluation } : {}) } : {});
+			}
+			case "hireCoach": {
+				if (!me) return needHuman()!;
+				const r = hireCoach(s, me, action.coachId);
+				const coach = r.ok ? coachOf(s, me) : undefined;
+				return this.result(r, coach ? { coach: coachViewOf(s, coach) } : {});
 			}
 		}
 	}

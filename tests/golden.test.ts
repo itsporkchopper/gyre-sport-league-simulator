@@ -14,7 +14,11 @@ import { goldenRequests } from "./fixtures/teams";
 
 // Engine 0.2: physical contacts/trajectories, continuous movement and timed
 // procedures intentionally replace the abstract 0.1 event outcomes.
-export const GOLDEN = "36382607";
+// 2026-09-06: the tactics revision (continuous need curve, counter reads,
+// momentum, the tempo and anchorEarly levers, closing sevens by margin, the
+// `play` event, a defence fork keyed on the defending side, and the
+// boxed-out band handoff fix) moved the stream; calibration still passes.
+export const GOLDEN = "a2eb9455";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

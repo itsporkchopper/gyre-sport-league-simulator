@@ -19,6 +19,9 @@ export interface TacticsOverride {
 	subs?: "tight" | "balanced" | "deep";
 	sixDrop?: "S2" | "R";
 	closingSeven?: string[];
+	/** Clutch lineups by game state; `closingSeven` wins when set. */
+	closingLeading?: string[];
+	closingTrailing?: string[];
 	stillShotOrder?: string[];
 }
 
