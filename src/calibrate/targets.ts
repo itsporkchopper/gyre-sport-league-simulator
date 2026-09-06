@@ -228,7 +228,21 @@ export const GYRE_TARGETS: { match: MatchTargets; loose: MatchTargets } = {
 		pointsPerScore: band(1.4, 0.2), // 9.1 "about 1.4"
 		conversion2: [0.15, 0.4], // 14 Throat depth triggers
 		conversion1: [0.25, 1.0], // 14 Cinder occupancy trigger
-		spoutRetention: [0.4, 0.65], // 12.2 (>50% anchoring well) and 14 Spout speed (>65% raise it)
+		// 12.2 (>50% anchoring well) and 14 Spout speed (>65% raise it).
+		//
+		// This band CANNOT BE RESOLVED at any sample size anyone runs, and the
+		// number it reports should be read with that in mind. Measured 2026-09-06
+		// as a running ratio over 320 matches: per-match retention has a standard
+		// deviation of 13.9 POINTS, so the standard error of the ratio is about 2.2
+		// points at n=40, 1.1 at n=160 and 0.78 at n=320. The value converges to
+		// roughly 64.5%, half a point under the bound -- so the gate fails perhaps a
+		// quarter of the time with nothing whatever changing, and separating 64.5%
+		// from 65% at two standard errors would take about 3100 matches.
+		//
+		// Do not widen it: the bound IS section 14's trigger. Do not act on a single
+		// run either. `summarizeReport` names any band passing within a twentieth of
+		// a bound, and this is the band that taught it to.
+		spoutRetention: [0.4, 0.65],
 		stepsSecondsTurnoverShare: [0.05, 1.0], // 14 Four-and-four trigger
 		overTheTopPerMatch: [0, 3], // 14 Coping height
 		wallPassCompletion: [0, 0.9], // 14 Coping height
