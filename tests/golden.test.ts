@@ -23,7 +23,12 @@ import { goldenRequests } from "./fixtures/teams";
 // reacquire cost, clock and foul management, and possession re-calls on the
 // `play:<team>:<poss>:w<n>` fork moved the stream again (baseline behaviour,
 // not a gated layer); every original band still passes at 400 matches.
-export const GOLDEN = "ffed26ac";
+// 2026-09-06, the loose-ball chase lever: its clamp was [0.65, 1] on a
+// mean-zero term, so 48% of on-pitch players sat on the ceiling and the applied
+// multiplier averaged 0.893 -- an 11% slowdown on every chase. Symmetric
+// [0.75, 1.25] with the gain halved to compensate, which holds the applied
+// spread and moves only the centre. Every band passes at 160 matches.
+export const GOLDEN = "56bbf40f";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));
