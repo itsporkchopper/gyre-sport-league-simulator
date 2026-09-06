@@ -208,3 +208,45 @@ was relaxed. The 60-match loose calibration gate and all 184 tests pass.
 - `docs/gyre-technical-design-document.html`: the sport.
 - `docs/design/01-infrastructure.md`, `02-engine.md`, `03-attributes-tactics.md`: the engine design.
 - `docs/design/04-visual-match-contract.md`: physical playback contract and verification scope.
+
+## Franchise web app
+
+Run `npm run web` and open the local URL printed by Vite. Install the viewer
+workspace dependencies first with `npm --prefix gyre3d install` if needed.
+`npm run web -- --port 5178` selects another port; `npm run web:build` creates
+static production files in `gyre3d/dist`.
+
+The home page is Gyre Franchise: manage any of the 16 clubs, or observe the
+entire league. It includes roster and lineup management, tactics, player
+scouting and comparison, contracts, trade proposals, draft and free-agency
+decisions, fixtures, box scores, standings, playoff brackets, performance
+charts, news, career history and records. Dedicated Team Stats, Player Stats and
+League Leaders pages provide sortable categories, regular-season/playoff splits,
+season filters, totals/per-game views and club/role/player filters. Historical
+player totals remain available; older team detail depends on box-score retention.
+During the playoffs, the overview switches to series coverage. The Playoffs hub
+shows the bracket, seeds, series scores, elimination games, next-game broadcasts,
+box scores, playoff statistics and the championship result. Waiting or eliminated
+managers can follow the remaining league games one matchday at a time. The separate exhibition broadcast
+remains available at `/broadcast.html`.
+
+Watch any current matchday fixture in 3D with pause, speed controls, cameras,
+instant replay and commentary. The watched result is ingested into the league
+once. Unwatched games can use fast simulation or the full positional engine;
+full games take more CPU time. Fast simulations include box scores but no
+possession commentary. Tactics affect full and watched simulations.
+
+Progress autosaves in IndexedDB on this browser/device. League settings offer
+JSON import/export and a role switch between manager and observer. Imports
+are checked before replacing the current save. Cancelling an active
+simulation restores the last committed league state. Pending club decisions
+must be resolved before changing ownership.
+
+Verification: `npm test`, `npm run typecheck`, `npm --prefix gyre3d test`,
+`npm run web:build`. With the app running at `http://127.0.0.1:5178`, run
+`npm --prefix gyre3d run test:franchise` for browser checks and screenshots
+under `gyre3d/artifacts/franchise`. Set `GYRE_TEST_URL` to test another server,
+including a production preview.
+
+Statistics browser checks: with a production preview on port 4178 and the franchise
+fixtures generated, run `node gyre3d/tests/statistics-browser.mjs`.
