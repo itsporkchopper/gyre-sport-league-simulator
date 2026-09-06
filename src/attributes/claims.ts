@@ -74,5 +74,11 @@ export const CLAIMS: Record<RawKey, readonly Claim[]> = {
 	workRate: [{ metric: "spoutSteal", sign: 1 }],
 	consistency: [{ metric: "coneConversionSd", sign: -1 }],
 	strength: [{ metric: "groundBallWinRate", sign: 1 }],
-	durability: [{ metric: "distanceM", sign: 1 }],
+	// No in-match claim. Durability's only composite is `robustness`, and the
+	// match engine never reads it: `robustness` is consumed by the league
+	// injury layer (`league/injuries.ts`) between matches. Claiming `distanceM`
+	// here made the wiring probe report DEAD forever for an attribute that is
+	// wired correctly to the only thing it was ever supposed to move. An empty
+	// claim list is the honest answer; the probe prints NO-MATCH-CLAIM.
+	durability: [],
 };

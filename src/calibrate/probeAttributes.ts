@@ -129,6 +129,12 @@ for (const key of keys) {
 		}
 	}
 	const tMargin = pairedT(dMargin);
+	if (CLAIMS[key].length === 0) {
+		// An attribute whose only channel is outside the match cannot be judged
+		// here; report the margin and say so rather than calling it dead.
+		console.log(`${key.padEnd(16)} ${tMargin.toFixed(2).padStart(9)}  ${"-".padEnd(26)} ${"-".padStart(8)}  NO-MATCH-CLAIM`);
+		continue;
+	}
 	for (const c of CLAIMS[key]) {
 		let tClaim: number;
 		if (c.metric === "coneConversionSd") {
