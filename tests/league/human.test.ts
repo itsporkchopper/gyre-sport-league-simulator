@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { draftPick, resignDecision, setLineup, signFreeAgent, skipFreeAgency, submitFaOffers, waivePlayer } from "../../src/league/actions";
-import { advanceMatchday, advancePhase, advanceSeason, createLeague } from "../../src/league/engine";
+import { advanceMatchday, advancePhase, advanceSeason, advanceToPhase, createLeague } from "../../src/league/engine";
+import { legalActions } from "../../src/league/guards";
+import { addToRoster } from "../../src/league/roster";
 import { freeAgentPool } from "../../src/league/queries";
 import { engine } from "./helpers";
 
@@ -58,5 +60,40 @@ describe("a human club", () => {
 			const side = b.home === "t01" ? b.lineups.home : b.lineups.away;
 			expect(Object.values(side.slots)).not.toContain(roster[0]);
 		}
+	});
+
+	it("a pending decision unlocks the actions that clear it, in any phase", () => {
+		// `refreshRosterLimitGate` runs in the playoffs matchday loop as well as in
+		// preseason, but GUARD_MATRIX.playoffs has neither waive nor sign. A human
+		// over the roster maximum got a rosterLimit decision that told him to clear
+		// it with "waive | signFreeAgent" and refused both as wrongPhase, while
+		// advanceMatchday and advancePhase refuse to move with a decision pending.
+		// The save was unplayable.
+		const s = createLeague({ seed: "deadlock", config: { teams: 8, playoffTeams: 4, humanTeamId: "t01" } });
+		s.autoMode = true;
+		advanceToPhase(s, engine, "playoffs");
+		// `autoMode` is presence-gated (`?: true`), so it is cleared, not set false.
+		delete s.autoMode;
+		expect(legalActions(s)).not.toContain("waive");
+
+		const over = s.config.rosterMax - s.teams.t01!.roster.length + 2;
+		for (const pid of s.teams.t02!.roster.slice(0, over)) addToRoster(s, "t01", pid);
+		const blocked = advanceMatchday(s, engine);
+		expect(blocked.kind).toBe("blocked");
+		expect(s.pending?.kind).toBe("rosterLimit");
+
+		// The remedy the observation names is now legal, and only while it is owed.
+		expect(legalActions(s)).toContain("waive");
+		expect(legalActions(s)).toContain("sign");
+		let guard = 0;
+		while (s.pending?.kind === "rosterLimit" && guard++ < 10) {
+			const w = waivePlayer(s, "t01", s.teams.t01!.roster[0]!);
+			if (!w.ok) throw new Error(`waive refused while it was the named remedy: ${w.error.code} ${w.error.message}`);
+		}
+		expect(s.pending).toBeUndefined();
+		expect(s.teams.t01!.roster.length).toBeLessThanOrEqual(s.config.rosterMax);
+		expect(advanceMatchday(s, engine).kind).toBe("played");
+		// And the phase table is back in force once nothing is pending.
+		expect(legalActions(s)).not.toContain("waive");
 	});
 });
