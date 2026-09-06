@@ -10,6 +10,7 @@ A deterministic, headless match engine for Gyre: seven-a-side, hands-only, playe
 - `node --run probe:attributes -- --games 60 [--only throwAccuracy]` (paired-arm wiring test)
 - `node --run probe:centers` (measured population centres for `src/attributes/centers.ts`)
 - `node --run probe:fingerprint` (golden value for `tests/golden.test.ts`)
+- `node --run probe:physics -- [--n 400]` (the flight resolver against the estimator, on a grid of shot and pass postures)
 - `node --run gm -- help` / `node --run gm -- new league.json --seed x --team t01 [--engine quick]` / `node --run gm -- advance league.json season` / `node --run gm -- repl league.json` (the GM driver; `tests/gmCli.test.ts`)
 
 ## Invariants (load-bearing)
