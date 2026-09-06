@@ -5,8 +5,10 @@
  * player afterwards. Development is the year-on-year slope of that same
  * curve (so a generated 30-year-old and a developed one agree), plus a
  * hidden growth scalar that tapers to zero by 27 and is shared out by age
- * class -- craft moves most, temperament not at all -- plus noise, under the
- * same soft ceiling the generator applies.
+ * class -- craft moves most, temperament not at all -- plus noise, all under
+ * the same soft ceiling the generator applies, so a developing player cannot
+ * walk past a cap the population he is measured against cannot cross.
+ *
  * Retirement is a hazard by age with bonuses for low value and for going
  * unsigned past thirty. Attributes and depth charts are derived, so nothing
  * else needs updating.
