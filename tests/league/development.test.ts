@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveComposites } from "../../src/attributes/composites";
-import { ATHLETIC_KEYS, ATTRIBUTE_KEYS } from "../../src/attributes/keys";
-import { FULL_MATCH_SEC } from "../../src/league/constants";
+import { AGE_CURVE, ATHLETIC_KEYS, ATTRIBUTE_KEYS } from "../../src/attributes/keys";
+import { FULL_MATCH_SEC, GROWTH_BY_CURVE } from "../../src/league/constants";
 import { injuryProbability } from "../../src/league/injuries";
 import { developPlayer, growthFor, retirementHazard } from "../../src/league/development";
 import { generatePlayer } from "../../src/player/generate";
@@ -84,6 +84,11 @@ describe("ageing reaches the things it should", () => {
 		expect(growthFor("catching", 1, 20)).toBeGreaterThan(growthFor("speed", 1, 20));
 		expect(growthFor("aggression", 1, 20)).toBe(0);
 		expect(growthFor("vision", 1, 30)).toBe(0);
+		// The split redistributes growth, it does not add or remove any: the mean
+		// over the attributes stays near 1, so GROWTH_GAIN still means what it says.
+		const mean = ATTRIBUTE_KEYS.reduce((acc, k) => acc + GROWTH_BY_CURVE[AGE_CURVE[k]], 0) / ATTRIBUTE_KEYS.length;
+		expect(mean).toBeGreaterThan(0.9);
+		expect(mean).toBeLessThan(1.1);
 	});
 
 	it("keeps a developing player under the same soft ceiling generation applies", () => {

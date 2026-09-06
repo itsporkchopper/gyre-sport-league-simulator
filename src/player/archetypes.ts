@@ -13,12 +13,13 @@
  * alone was worth up to 26 rating points of level. Draft classes are the
  * exposed case -- `league/draft.ts` passes no archetype, so `pickMold` runs and
  * the prospect's ceiling turned partly on which mold he drew. It is also why
- * every measured population centre sits at 51.6-55.1 rather than 50, which in
- * turn is why nothing anywhere may be priced against a literal 50.
+ * the measured `any` centres spanned 51.6-55.1 rather than clustering: an
+ * unbalanced mold set was dragging whole attributes off the population centre.
+ * They span 50.9-52.5 now.
  *
  * The tables below stay in the readable STRONG/PLUS/MINUS/WEAK vocabulary and
- * `balance` subtracts each mold's own mean, so the invariant holds by
- * construction rather than by arithmetic done by hand in the table.
+ * `balanceAll` does the arithmetic, so the invariant holds by construction
+ * rather than by sums kept by hand in the table.
  */
 
 import { ATTRIBUTE_KEYS, type RawKey } from "../attributes/keys";
