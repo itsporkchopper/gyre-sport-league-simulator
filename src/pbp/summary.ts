@@ -67,6 +67,11 @@ export const renderMatchSummary = (result: MatchResult, teamName: (side: "home" 
 	line("two-point conversion", pct(h.conversion2), pct(a.conversion2), "14");
 	line("two-point share", pct(h.twoPointShare), pct(a.twoPointShare), "14");
 	line("pass completion", pct(h.passCompletion), pct(a.passCompletion), "");
+	// Both of these are section 14 adjustment triggers and both were computed and
+	// then not shown: wall-pass completion over 90% or a steps/seconds share under
+	// 5% is a reason to change the sport, so a reader of a box score should see them.
+	line("wall-pass completion", pct(h.wallPassCompletion), pct(a.wallPassCompletion), "14 coping height");
+	line("steps/seconds share", pct(h.stepsSecondsShare), pct(a.stepsSecondsShare), "14 four-and-four");
 	line("turnovers", String(result.home.turnovers), String(result.away.turnovers), "");
 	line("fouls (majors)", `${result.home.fouls} (${result.home.foulsMajor})`, `${result.away.fouls} (${result.away.foulsMajor})`, "7.8");
 	return out;

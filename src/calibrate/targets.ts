@@ -58,6 +58,42 @@ const fmt = (v: number | null, unit: string): string => {
 	return Number.isInteger(v) ? String(v) : v.toFixed(2);
 };
 
+/**
+ * How close a value sits to the nearer edge of its band, as a share of the
+ * band's width. 0 is on the edge, 0.5 is dead centre.
+ */
+export const edgeMargin = (r: BandResult): number | null => {
+	if (r.value === null) return null;
+	const [lo, hi] = r.band;
+	const width = hi - lo;
+	if (!(width > 0) || !Number.isFinite(width)) return null;
+	return Math.min(r.value - lo, hi - r.value) / width;
+};
+
+/**
+ * A value this close to a bound is reported as near the edge.
+ *
+ * A gate whose band edge sits on the measured value is a coin flip: it passes
+ * or fails on sample noise and says nothing either way. Spout retention has
+ * been living on its upper bound -- 64.7% recorded in the README, 65.2% at 160
+ * matches against a bound of exactly 65% -- and flipped from PASS to FAIL
+ * without the engine changing. Naming that in the report is the difference
+ * between a gate that warns and one that startles.
+ *
+ * At a twentieth of the band's width this currently names two: the
+ * Warden-contact major, which sits on its lower bound because it never happens
+ * at all, and the Warden's orbit load at 14.38 against section 14's trigger of
+ * 15 revolutions a Turn. Both are things worth knowing before they break.
+ */
+export const EDGE_WARN_SHARE = 0.05;
+
+export const nearEdge = (report: CalibrationReport): BandResult[] =>
+	report.results.filter((r) => {
+		if (r.status !== "PASS") return false;
+		const m = edgeMargin(r);
+		return m !== null && m < EDGE_WARN_SHARE;
+	});
+
 export const summarizeReport = (report: CalibrationReport): string => {
 	const lines: string[] = [];
 	lines.push(`${report.name}  seed=${report.seed}  n=${report.sampleSize}  => ${overallStatus(report)}`);
@@ -66,6 +102,11 @@ export const summarizeReport = (report: CalibrationReport): string => {
 		const lo = fmt(r.band[0], r.unit);
 		const hi = fmt(r.band[1], r.unit);
 		lines.push(`  ${r.status.padEnd(7)} ${r.label.padEnd(w)}  ${fmt(r.value, r.unit).padStart(8)}   [${lo}, ${hi}]  ${r.source}`);
+	}
+	for (const r of nearEdge(report)) {
+		const [lo, hi] = r.band;
+		const near = r.value !== null && r.value - lo < hi - r.value ? "lower" : "upper";
+		lines.push(`  note: ${r.label} passes but sits on its ${near} bound (${fmt(r.value, r.unit)} in [${fmt(lo, r.unit)}, ${fmt(hi, r.unit)}]); this gate is a coin flip at this sample size.`);
 	}
 	for (const n of report.notes) lines.push(`  note: ${n}`);
 	return lines.join("\n");
