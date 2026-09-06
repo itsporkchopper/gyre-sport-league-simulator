@@ -93,7 +93,10 @@ export const nextGames = (b: Bracket): SeriesGame[] => {
 	for (const s of round) {
 		if (s.winner) continue;
 		const gameNumber = s.games.length + 1;
-		// Higher seed hosts games 1, 3, 5, 7; the lower seed hosts 2, 4, 6 (2-2-1-1-1 in a seven).
+		// Strict alternation: the higher seed hosts games 1, 3, 5, 7 and the lower
+		// seed 2, 4, 6. Not the 2-2-1-1-1 of leagues with a travel cost -- Gyre has
+		// no home end (TDD 1), so the advantage is the extra hosting, not a block of
+		// them, and the alternation gives the higher seed four of seven either way.
 		const highHome = gameNumber % 2 === 1;
 		out.push({ seriesId: s.id, round: s.round, gameNumber, home: highHome ? s.high : s.low, away: highHome ? s.low : s.high });
 	}

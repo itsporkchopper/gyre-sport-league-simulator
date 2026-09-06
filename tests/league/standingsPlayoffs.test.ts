@@ -25,7 +25,30 @@ describe("standings", () => {
 		expect(a.last5).toEqual(["W", "W", "L"]);
 		expect(a.pointsFor).toBe(46);
 		expect(a.margin).toBe(46 - 34);
-		expect(rows[0]!.teamId).toBe("a");
+		// c is 1-0 (1.000) against a's 2-1 (.667): the table is ordered by win
+		// percentage, so the club that has played once leads the club that has
+		// played three times. See the unequal-games case below.
+		expect(rows[0]!.teamId).toBe("c");
+	});
+
+	it("orders by win percentage, not by raw wins, when clubs have played a different number of matches", () => {
+		// A bye (any odd club count) or any mid-season read leaves games played
+		// uneven. Bucketing on wins first made win percentage unable to reorder
+		// anything, so the club with more wins and more losses came first.
+		const rows = standingsTable(["unbeaten", "busy", "x"], [
+			result(1, "unbeaten", "x", 20, 10),
+			result(2, "unbeaten", "x", 20, 10),
+			result(3, "busy", "x", 20, 10),
+			result(4, "busy", "x", 20, 10),
+			result(5, "busy", "x", 20, 10),
+			result(6, "x", "busy", 20, 10),
+			result(7, "x", "busy", 20, 10),
+		]);
+		const unbeaten = rows.find((r) => r.teamId === "unbeaten")!;
+		const busy = rows.find((r) => r.teamId === "busy")!;
+		expect([unbeaten.wins, unbeaten.losses, unbeaten.winPct]).toEqual([2, 0, 1]);
+		expect([busy.wins, busy.losses, busy.winPct]).toEqual([3, 2, 0.6]);
+		expect(rows[0]!.teamId).toBe("unbeaten");
 	});
 
 	it("breaks ties by head-to-head before margin, then points for, then id", () => {

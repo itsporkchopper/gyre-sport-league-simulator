@@ -41,9 +41,18 @@ const addCounters = (target: Record<string, unknown>, source: Record<string, unk
 	}
 };
 
+/**
+ * A game played is an APPEARANCE, not a place in the squad.
+ *
+ * `foldEvents` emits a line for every player submitted, so an unused
+ * substitute arrives here with a line of zeros; counting him would inflate the
+ * award qualifier and every per-game rate. `ingest.ts` already draws the line
+ * at `secondsPlayed > 0` when it decides whose absence ticks down, so the two
+ * modules now agree on what an appearance is.
+ */
 export const addPlayerLine = (totals: PlayerTotals, line: PlayerStatLine): void => {
 	addCounters(totals as unknown as Record<string, unknown>, line as unknown as Record<string, unknown>, PLAYER_SKIP);
-	totals.gp += 1;
+	if (line.secondsPlayed > 0) totals.gp += 1;
 	if (line.started) totals.gs += 1;
 	if (line.dismissed) totals.dismissals += 1;
 };

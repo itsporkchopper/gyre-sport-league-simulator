@@ -26,8 +26,20 @@ export const orbitLoad = (t: TeamStatLine): number[] => t.wardenOrbitDegByTurn.m
 export const coneFoulRate = (t: TeamStatLine | PlayerStatLine): number | null => ratio(t.foulsInCone, t.fouls);
 export const conversion1 = (t: TeamStatLine | PlayerStatLine): number | null => ratio(t.scores1, t.shots1);
 export const conversion2 = (t: TeamStatLine | PlayerStatLine): number | null => ratio(t.scores2, t.shots2);
-/** Share of points from two-pointers (section 14 score-value trigger): makes by nominal value net of deflected ones. */
-export const twoPointShare = (t: TeamStatLine): number | null => ratio(2 * (t.scores2 - t.deflectedScores), t.points);
+/**
+ * Share of points from two-pointers (section 14 score-value trigger).
+ *
+ * Points AWARDED, not attempts by nominal value: `points` already carries law
+ * 4.4 (a defender's deliberate touch resets a two to one), so everything that
+ * is not a one-pointer is a two-pointer's points. The first draft wrote
+ * `2 * (scores2 - deflectedScores) / points`, which was wrong three ways --
+ * `deflectedScores` counts deflections at ANY radius, so inside-Cinder
+ * one-pointers were subtracted from the two-point count; a deflected two still
+ * contributes one point, not zero; and the 2 was hard-coded past the ruleset.
+ * The result could go negative. `calibrate/measure.ts` always computed it this
+ * way, so the two definitions of one normative statistic now agree.
+ */
+export const twoPointShare = (t: TeamStatLine): number | null => ratio(t.points - t.scores1, t.points);
 export const passCompletion = (t: TeamStatLine | PlayerStatLine): number | null => ratio(t.passesComplete, t.passes);
 export const wallPassCompletion = (t: TeamStatLine | PlayerStatLine): number | null =>
 	ratio(t.wallPassesComplete, t.wallPasses);

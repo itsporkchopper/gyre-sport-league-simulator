@@ -110,28 +110,36 @@ const headToHeadWins = (results: readonly CompletedResult[], teamId: string, amo
 	return w;
 };
 
-/** Total order over rows; `results` feeds the head-to-head step. */
+/**
+ * Total order over rows; `results` feeds the head-to-head step.
+ *
+ * The table is ordered by WIN PERCENTAGE, and head-to-head separates clubs
+ * that are level on it. The first draft bucketed on raw wins and only compared
+ * `winPct` inside a bucket, which meant `winPct` could never reorder two clubs
+ * with different win counts: with unequal games played -- an odd club count
+ * gives byes, and any mid-season read is unequal -- a 4-0 club (1.000) ranked
+ * below a 5-3 one (.625). At the end of a full round robin the two orders
+ * agree, which is why the seeding and the draft order never showed it.
+ */
 export const rankStandings = (rows: readonly StandingRow[], results: readonly CompletedResult[]): StandingRow[] => {
-	const byWins = new Map<number, StandingRow[]>();
-	for (const r of rows) {
-		const list = byWins.get(r.wins) ?? [];
-		list.push(r);
-		byWins.set(r.wins, list);
-	}
+	const sorted = [...rows].sort((a, b) => b.winPct - a.winPct || (a.teamId < b.teamId ? -1 : 1));
 	const out: StandingRow[] = [];
-	for (const wins of [...byWins.keys()].sort((a, b) => b - a)) {
-		const group = byWins.get(wins)!;
+	for (let i = 0; i < sorted.length; ) {
+		let j = i;
+		while (j < sorted.length && sorted[j]!.winPct === sorted[i]!.winPct) j += 1;
+		const group = sorted.slice(i, j);
 		const among = new Set(group.map((g) => g.teamId));
 		const h2h = new Map(group.map((g) => [g.teamId, headToHeadWins(results, g.teamId, among)]));
 		group.sort(
 			(a, b) =>
-				b.winPct - a.winPct ||
 				h2h.get(b.teamId)! - h2h.get(a.teamId)! ||
+				b.wins - a.wins ||
 				b.margin - a.margin ||
 				b.pointsFor - a.pointsFor ||
 				(a.teamId < b.teamId ? -1 : 1),
 		);
 		out.push(...group);
+		i = j;
 	}
 	return out;
 };
