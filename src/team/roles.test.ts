@@ -8,20 +8,31 @@ import { teamStrength } from "./strength";
 import { SLOT_IDS } from "./types";
 
 describe("roles and lineups", () => {
-	it("each mold's players fit their intended role most of the time", () => {
+	it("every mold's intended role is the role its players actually land in", () => {
+		// The property that matters is MODAL, not a fixed share: two molds target P
+		// (the jabber shoots, the stopper presses), so neither can hold half the
+		// draws and both are still doing their job. 0.4 is twice chance over five
+		// roles.
+		//
+		// The old form asserted a share instead, and it was passing on a level
+		// bonus: before the molds were double-centred the jabber's own best role
+		// was S, not the P it names, and the test carved out an exception for it
+		// rather than reading that as a defect in the table.
 		const rng = new Rng("fit");
 		for (const mold of MOLDS) {
 			if (mold.role === "any") continue;
-			let hits = 0;
 			const n = 300;
+			const tally: Record<string, number> = {};
 			for (let i = 0; i < n; i++) {
 				const p = generatePlayer(rng.fork(`${mold.id}:${i}`), { id: `${mold.id}${i}`, archetype: mold.id });
 				const fits = roleFits(attrsOfPlayer(p));
 				const best = (Object.entries(fits) as [string, number][]).sort((a, b) => b[1] - a[1])[0]![0];
-				if (best === mold.role) hits++;
+				tally[best] = (tally[best] ?? 0) + 1;
 			}
-			// The jabber is a hybrid offensive pivot by design and spreads across P/S/R.
-			expect(hits / n, `${mold.id} -> ${mold.role}: ${hits}/${n}`).toBeGreaterThan(mold.id === "jabber" ? 0.33 : 0.5);
+			const ranked = Object.entries(tally).sort((a, b) => b[1] - a[1]);
+			const share = (tally[mold.role] ?? 0) / n;
+			expect(ranked[0]![0], `${mold.id} lands ${ranked[0]![0]} most often, not ${mold.role}`).toBe(mold.role);
+			expect(share, `${mold.id} -> ${mold.role}: ${(100 * share).toFixed(1)}%`).toBeGreaterThan(0.4);
 		}
 	});
 

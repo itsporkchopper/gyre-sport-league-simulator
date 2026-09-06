@@ -8,6 +8,7 @@
  * Everything here is deterministic and RNG-free, with ties broken by id.
  */
 
+import { centerOf } from "../attributes/centers";
 import type { GyreAttributeKey, GyreAttributes } from "../attributes/derive";
 import { ROLES, SLOT_IDS, SLOT_ROLE, type DepthChart, type Lineup, type Role, type SlotId } from "./types";
 
@@ -15,7 +16,10 @@ export const ROLE_FIT_WEIGHTS: Record<Role, Partial<Record<GyreAttributeKey, num
 	W: { lateral: 0.25, orbitStamina: 0.2, blockTiming: 0.2, reach: 0.15, shadowing: 0.1, discipline: 0.1 },
 	P: { jabShot: 0.25, acceleration: 0.15, stripping: 0.15, interception: 0.15, shadowing: 0.1, discipline: 0.1, catching: 0.1 },
 	S: { lobShot: 0.35, windowTiming: 0.25, quickRelease: 0.15, catching: 0.1, shadowing: 0.1, composure: 0.05 },
-	A: { groundBall: 0.25, height: 0.2, spoutRead: 0.2, passAccuracy: 0.15, strength: 0.1, vision: 0.1 },
+	// `strength` at 0.30, not 0.20 height + 0.10 strength: both derived keys read
+	// `frame` (0.6 heightZ + 0.4 strength), so the Anchor weighted one number twice
+	// under two names. Folding them is exactly value-preserving.
+	A: { groundBall: 0.25, spoutRead: 0.2, passAccuracy: 0.15, strength: 0.3, vision: 0.1 },
 	R: { speed: 0.25, acceleration: 0.15, wallPass: 0.15, security: 0.15, vision: 0.1, stamina: 0.1, decision: 0.1 },
 };
 
@@ -58,7 +62,12 @@ export const assignLineup = (
 	while (open.size > 0) {
 		let best: { player: (typeof pool)[number]; slot: SlotId; score: number } | null = null;
 		for (const p of pool) {
-			const openRoles = [...open].map((s) => SLOT_ROLE[s]);
+			// DISTINCT roles: SLOT_ROLE sends P1 and P2 to "P" and S1 and S2 to "S",
+			// so mapping the open slots left duplicates in the list and the top two
+			// fits were routinely the SAME role's identical number -- regret zero,
+			// and the regret-greedy step silently became plain greedy for exactly
+			// the P and S specialists it exists to place first (42% of players).
+			const openRoles = [...new Set([...open].map((s) => SLOT_ROLE[s]))];
 			const fits = openRoles.map((r) => fitOf(p, r)).sort((a, b) => b - a);
 			const top = fits[0] ?? 0;
 			const second = fits[1] ?? top;
@@ -98,13 +107,16 @@ export const buildDepthChart = (players: ReadonlyArray<{ id: string; attrs: Gyre
 		.slice(0, 3)
 		.map((p) => p.id);
 	const attrsOf = new Map(players.map((p) => [p.id, p.attrs]));
+	// Mean-zero against the MEASURED centres, not 50 (invariant 8): every derived
+	// centre sits between 51.6 and 55.1, so a literal 50 handed the average player
+	// a standing bonus in both closing sevens.
 	const leading = assignLineup(players, (id, _role, fit) => {
 		const a = attrsOf.get(id)!;
-		return fit + 0.15 * ((a.discipline + a.shadowing) / 2 - 50);
+		return fit + 0.15 * ((a.discipline - centerOf("discipline") + (a.shadowing - centerOf("shadowing"))) / 2);
 	});
 	const trailing = assignLineup(players, (id, _role, fit) => {
 		const a = attrsOf.get(id)!;
-		return fit + 0.15 * (a.lobShot - 50);
+		return fit + 0.15 * (a.lobShot - centerOf("lobShot"));
 	});
 	const minutesTarget: Record<string, number> = {};
 	const benchShare = bench.length > 0 ? (7 * 45 * 60 - 6 * STARTER_TARGET_SEC - WARDEN_TARGET_SEC) / bench.length : 0;

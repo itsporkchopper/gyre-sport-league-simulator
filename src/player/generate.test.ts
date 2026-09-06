@@ -16,7 +16,9 @@ describe("player generator population (design 03 section 1 targets)", () => {
 			const xs = players.map((p) => p.raw[k]);
 			const mean = xs.reduce((s, x) => s + x, 0) / xs.length;
 			const sd = Math.sqrt(xs.reduce((s, x) => s + (x - mean) ** 2, 0) / xs.length);
-			expect(Math.abs(mean - 50), `${k} mean ${mean.toFixed(2)}`).toBeLessThan(5);
+			// Tight, because the molds are double-centred: nothing in the mold set
+			// may drag an attribute off the population centre any more.
+			expect(Math.abs(mean - 50), `${k} mean ${mean.toFixed(2)}`).toBeLessThan(2.5);
 			expect(sd, `${k} sd ${sd.toFixed(2)}`).toBeGreaterThan(8.5);
 			expect(sd, `${k} sd ${sd.toFixed(2)}`).toBeLessThan(16);
 			const over = xs.filter((x) => x > SKILL_CAP).length / xs.length;
@@ -46,8 +48,6 @@ describe("player generator population (design 03 section 1 targets)", () => {
 	});
 
 	it("quality moves the level", () => {
-		const hi = sample(300, "hi").map((p) => p);
-		void hi;
 		const rng = new Rng("q");
 		let wins = 0;
 		for (let i = 0; i < 200; i++) {

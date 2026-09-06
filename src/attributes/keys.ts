@@ -51,19 +51,62 @@ export const HEIGHT_SD_CM = 9;
 export const HEIGHT_MIN_CM = 155;
 export const HEIGHT_MAX_CM = 205;
 
-/** Keys that decline with age early and hard. */
-export const ATHLETIC_KEYS: readonly RawKey[] = ["speed", "acceleration", "agility", "endurance", "orbitEndurance", "strength"];
-/** Keys that mature late and hold. */
-export const CRAFT_KEYS: readonly RawKey[] = [
-	"throwAccuracy",
-	"throwTouch",
-	"wallPass",
-	"windowReading",
-	"vision",
-	"decision",
-	"composure",
-	"discipline",
-];
+/**
+ * How each attribute moves with age. The taxonomy owns the classification and
+ * `player/age.ts` owns the shape of each curve, so there is one statement of
+ * which attribute ages how and nothing can be left out: this record does not
+ * compile until every RawKey names a curve.
+ */
+export type AgeCurve = "athletic" | "hybrid" | "craft" | "flat";
+
+export const AGE_CURVE: Readonly<Record<RawKey, AgeCurve>> = {
+	// Athletic
+	speed: "athletic",
+	acceleration: "athletic",
+	agility: "athletic",
+	endurance: "athletic",
+	orbitEndurance: "athletic",
+	strength: "athletic",
+	/** Release speed is arm strength before it is technique. */
+	throwPower: "athletic",
+	// Hybrid
+	catching: "hybrid",
+	groundBall: "hybrid",
+	ballSecurity: "hybrid",
+	blocking: "hybrid",
+	shadowing: "hybrid",
+	stripping: "hybrid",
+	/** Resilience to knocks: this is what makes an older squad an injured one. */
+	durability: "hybrid",
+	// Craft
+	throwAccuracy: "craft",
+	throwTouch: "craft",
+	wallPass: "craft",
+	windowReading: "craft",
+	vision: "craft",
+	decision: "craft",
+	composure: "craft",
+	discipline: "craft",
+	/** Reading a pass and being where the scheme wants are learned, not run. */
+	anticipation: "craft",
+	positioning: "craft",
+	/** Match-to-match stability is experience; it is the last thing to arrive. */
+	consistency: "craft",
+	// Flat
+	aggression: "flat",
+	workRate: "flat",
+};
+
+/**
+ * Keys that decline with age early and hard.
+ *
+ * DERIVED from `player/age.ts`, never listed twice: the age curve is the single
+ * statement of which attribute ages how, and a second hand-kept list here is
+ * exactly the drift that let thirteen attributes end up with no curve at all.
+ */
+export const ATHLETIC_KEYS: readonly RawKey[] = ATTRIBUTE_KEYS.filter((k) => AGE_CURVE[k] === "athletic");
+/** Keys that mature late and hold. Derived from `player/age.ts` for the same reason. */
+export const CRAFT_KEYS: readonly RawKey[] = ATTRIBUTE_KEYS.filter((k) => AGE_CURVE[k] === "craft");
 
 export const makeRawRatings = (fill: number | ((key: RawKey) => number)): RawRatings => {
 	const out = {} as RawRatings;

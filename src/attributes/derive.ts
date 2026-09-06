@@ -46,7 +46,6 @@ export interface GyreAttributes {
 	consistency: number;
 	adaptability: number;
 	strength: number;
-	height: number;
 }
 
 export type GyreAttributeKey = keyof GyreAttributes;
@@ -157,7 +156,6 @@ export const deriveAttributes = (c: GyreComposites): GyreAttributes => ({
 		[c.poise, 0.5],
 	]),
 	strength: c.frame,
-	height: c.frame,
 });
 
 export const GYRE_ATTRIBUTE_KEYS = Object.keys(deriveAttributes(makeComposites(50))) as GyreAttributeKey[];
