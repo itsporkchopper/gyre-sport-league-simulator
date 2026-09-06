@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { executeHumanTrade } from "../../src/league/actions";
 import { createLeague, advanceSeasons, advanceToPhase } from "../../src/league/engine";
-import { evaluateTrade } from "../../src/league/trades";
+import { evaluateTrade, needGainFor } from "../../src/league/trades";
 import { playerValue } from "../../src/league/value";
-import { HARD_PAYROLL_MAX } from "../../src/league/constants";
+import { HARD_PAYROLL_MAX, TRADE_NEED_GAIN } from "../../src/league/constants";
 import { payroll } from "../../src/league/contracts";
 import { engine, smallLeague } from "./helpers";
 
@@ -66,17 +66,31 @@ describe("trades", () => {
 	});
 
 	it("a package books the need bonus once, not once per player", () => {
-		const s = smallLeague("need");
-		const a = s.teamIds[0]!;
-		const b = s.teamIds[1]!;
-		const three = byValue(s, a).slice(-3);
-		const single = evaluateTrade(s, { from: a, to: b, give: [three[0]!], receive: [] });
-		const packaged = evaluateTrade(s, { from: a, to: b, give: three, receive: [] });
-		const sumOfSingles = three.reduce((acc, id) => acc + evaluateTrade(s, { from: a, to: b, give: [id], receive: [] }).toDelta, 0);
-		expect(single.toDelta).toBeGreaterThan(0);
-		// b values all three, but its weakest slot is filled once: the package is
-		// worth less than the three valued in isolation.
+		// The fixture has to contain the case: find a league where at least two of
+		// a's players would improve b's weakest starting slot, or the package and
+		// the singles are trivially equal and the test proves nothing.
+		let found: { s: ReturnType<typeof smallLeague>; a: string; b: string; ids: string[] } | undefined;
+		for (const seed of ["need", "need-2", "need-3", "need-4", "need-5", "need-6"]) {
+			const s = smallLeague(seed);
+			const a = s.teamIds[0]!;
+			const b = s.teamIds[1]!;
+			const gainers = s.teams[a]!.roster.filter((id) => needGainFor(s, b, id) > 0).sort((x, y) => needGainFor(s, b, y) - needGainFor(s, b, x));
+			if (gainers.length >= 2) {
+				found = { s, a, b, ids: gainers.slice(0, 3) };
+				break;
+			}
+		}
+		expect(found, "no seed produced two players who would start at b's weakest slot").toBeDefined();
+		const { s, a, b, ids } = found!;
+		expect(ids.length).toBeGreaterThanOrEqual(2);
+		const packaged = evaluateTrade(s, { from: a, to: b, give: ids, receive: [] });
+		const sumOfSingles = ids.reduce((acc, id) => acc + evaluateTrade(s, { from: a, to: b, give: [id], receive: [] }).toDelta, 0);
+		// b values all of them, but its weakest slot is filled ONCE: the package is
+		// worth strictly less than the same players valued in isolation.
 		expect(packaged.toDelta).toBeLessThan(sumOfSingles);
+		// And exactly less by the bonuses that are no longer double-booked.
+		const forgone = ids.slice(1).reduce((acc, id) => acc + TRADE_NEED_GAIN * needGainFor(s, b, id), 0);
+		expect(sumOfSingles - packaged.toDelta).toBeCloseTo(forgone, 0);
 	});
 
 	it("CPU clubs trade among themselves and never with the human club", () => {
