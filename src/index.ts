@@ -4,6 +4,7 @@ export { gyreEngine, createLiveMatch, createMatchFilm, ENGINE_NAME, ENGINE_VERSI
 export { sampleMatchFilm, type MatchFilm } from "./engine/film";
 export type { LiveMatch, LiveMatchFrame, MatchSnapshot, PlayerAction } from "./engine/live";
 export { createRealtimeMatch, type RealtimeMatch, type RealtimeMatchFrame } from "./engine/realtime";
+export { DT, SIM_HZ } from "./engine/positional/constants";
 export type {
 	MatchEngine,
 	MatchRequest,

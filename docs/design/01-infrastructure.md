@@ -78,6 +78,7 @@ gyre-sport-league-simulator/
 │   │   ├── shardWorker.ts          worker entry                                         ~40
 │   │   ├── probeAttributes.ts      CLI: probe:attributes (paired arms)                  ~320
 │   │   ├── probeFingerprint.ts     CLI: probe:fingerprint                               ~60
+│   │   ├── probePhysics.ts         CLI: probe:physics (resolver vs estimator grid)       ~190
 │   │   └── stats.ts                mean, sd, pairedT, pearson (pure)                    ~80   RNG-free
 │   └── demo/
 │       └── match.ts                CLI: demo:match                                      ~180
@@ -692,7 +693,7 @@ Simulates the fixed 12-match fixture set from `tests/fixtures/teams.ts` at seed 
 | `tests/conservation.test.ts` | `checkConservation` empty over 40 seeded matches; `foldEvents(result.events)` deep-equals `result.stats`; every `score` event ⇒ matching player increment (walk); shots = scores + misses; ownSpouts ≤ ownScores; secondsAsWarden per side per Turn ≤ 900 | 8 |
 | `tests/calibration.test.ts` | 60 matches at seed `"gyre-calib"` through `collectMatches` → `measure(samples, GYRE_TARGETS.loose)` has no FAIL (PENDING allowed and printed); stronger roster wins ≥ 60% of pairs with |Δ| ≥ 5 | 3 |
 | `tests/golden.test.ts` | `fingerprintMany(fixture)` equals `GOLDEN`; diverges for another seed; `stableStringify` round-trip | 3 |
-| `tests/termination.test.ts` | 80 random pairings terminate; every regulation Turn ends at exactly `t = n*900` (`turnEnd.t`, `clock === 0`); Sudden Turn ≤ 600 s and ends on the first score; shootout ends with a winner; `ticks < 200_000`; a degenerate roster (all composites 0 / all 100) terminates | 7 |
+| `tests/termination.test.ts` | 80 random pairings terminate; every regulation Turn ends at exactly `t = n*900` (`turnEnd.t`, `clock === 0`); Sudden Turn ≤ 600 s and ends on the first score; shootout ends with a winner; `ticks < 400_000` and no tick longer than `DT`; a degenerate roster (all composites 0 / all 100) terminates | 7 |
 | `src/stats/fold.test.ts` | hand-built 12-event fixture folds to expected lines; plusMinus; possession revolutions arithmetic across the CCW Turn; `null` derived on empty denominators | 7 |
 | `src/pbp/render.test.ts` | render is pure (two calls equal); highlights ⊂ full (line set); every event kind has a template (coverage walk over a synthetic all-kinds stream); "Window at four" for 120°; role inference from radius | 6 |
 | `src/calibrate/targets.test.ts` | `evaluateBand` PASS/FAIL/PENDING; `overallStatus`; `pairedT` against a known vector; `mergeShards` interleave identity | 5 |
@@ -719,7 +720,8 @@ Simulates the fixed 12-match fixture set from `tests/fixtures/teams.ts` at seed 
     "demo:match": "tsx --no-cache src/demo/match.ts",
     "calibrate:match": "tsx --no-cache src/calibrate/runMatch.ts",
     "probe:attributes": "tsx --no-cache src/calibrate/probeAttributes.ts",
-    "probe:fingerprint": "tsx --no-cache src/calibrate/probeFingerprint.ts"
+    "probe:fingerprint": "tsx --no-cache src/calibrate/probeFingerprint.ts",
+    "probe:physics": "tsx --no-cache src/calibrate/probePhysics.ts"
   },
   "devDependencies": { "@types/node": "^25.9.1", "tsx": "^4.19.2", "typescript": "^5.7.3", "vitest": "^2.1.9" }
 }
@@ -737,7 +739,7 @@ No `dependencies` key at all (zero runtime deps is a `tests/gates.test.ts` asser
 **README.md skeleton**: 1 What Gyre is (one-sentence version, §1) · 2 Quick start (`pnpm install`, `node --run demo:match -- --seed x`) · 3 Architecture (seam → events → stats/renderer; RNG; gated layers) · 4 Calibration table (paste of `summarizeReport` output, each row citing its TDD §) · 5 Layer map · 6 Testing · 7 Docs (`docs/gyre-technical-design-document.html`, `docs/design/*`).
 
 **CLAUDE.md** (content outline, ~120 lines):
-- Commands: `node --run typecheck|test|demo:match|calibrate:match|probe:attributes|probe:fingerprint`; single test `npx vitest run tests/scenarios.test.ts -t "B.6"`.
+- Commands: `node --run typecheck|test|demo:match|calibrate:match|probe:attributes|probe:fingerprint|probe:physics`; single test `npx vitest run tests/scenarios.test.ts -t "B.6"`.
 - Formatting: **tabs**, double quotes, no semicolon-free style; `import type` for types (`verbatimModuleSyntax`).
 - Invariants (numbered, load-bearing): (1) determinism — explicit `Rng` first arg, `Math.random`/`Date.now`/`new Date` forbidden in `src/`, forks keyed on ids; (2) the seam is frozen and value-only, no consumer names `gyreEngine` except `src/index.ts` and the CLIs; (3) events are the single source of truth — never add a stat that `foldEvents` cannot derive, add the event instead; (4) observation never draws — telemetry, events, renderer; (5) presence-gated additive layers, byte-identical when absent, golden fingerprint guards it; (6) zero runtime deps; (7) all TDD numbers live in `geometry/constants.ts`, `engine/ruleset.ts`, `calibrate/targets.ts` — cite the section in a comment beside every one; (8) a golden update is a reviewed act: run `probe:fingerprint`, paste, explain in the commit.
 - **Module headers explain what was wrong before the layer**: every new file's top comment states the defect or gap it closes (basketball/mma house style), not just what it contains.

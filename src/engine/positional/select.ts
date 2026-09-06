@@ -16,6 +16,7 @@ import { centerOf } from "../../attributes/centers";
 import { z50 } from "../../attributes/scale";
 import { bearingFromOffset, offsetFromHeading } from "../../geometry/angles";
 import { wallReflection } from "../../geometry/coping";
+import { BALL_COR } from "../../geometry/constants";
 import { timeUntilOpen } from "../../geometry/window";
 import type { Rng } from "../../rng/Rng";
 import { fatigueEffects } from "../../tactics/fatigue";
@@ -57,6 +58,7 @@ import {
 	VISION_EV,
 	VISION_RISK,
 	WALL_PASS_EV_PENALTY,
+	WALL_TANGENT,
 } from "./constants";
 import { dist, onPitchPlayers, otherSide, polarOf, radiusOf, secondsLeftMatch, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
 import { laneClearsKeep, locationValue, pScoreFrom, pointsAt, receiverValue } from "./values";
@@ -171,12 +173,13 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		// Wall pass for a receiver on the move (10.3 Wall and go).
 		const moving = Math.hypot(m.vel.x, m.vel.y) > 2.0;
 		if (moving && !team.freePassPending) {
-			const refl = wallReflection(cp, polarOf(predicted(m, 1.2)), state.rs.pitchRadiusM);
+			const refl = wallReflection(cp, polarOf(predicted(m, 1.2)), state.rs.pitchRadiusM, WALL_TANGENT / BALL_COR);
 			if (refl && refl.leg1M + refl.leg2M <= 24 && laneClearsKeep(c.pos, vecOf(refl.point)) && laneClearsKeep(vecOf(refl.point), predicted(m, 1.2))) {
 				const wto = predicted(m, refl.leg1M / 12 + refl.leg2M / 7);
 				const wp = passProbabilities(c, m, c.pos, wto, opp, {
 					wall: true,
 					legs: [refl.leg1M, refl.leg2M],
+					wallPoint: vecOf(refl.point),
 					outputMult: fx.outputMult,
 					mistakeGain: fx.mistakeGain,
 				});

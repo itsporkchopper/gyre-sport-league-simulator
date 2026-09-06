@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { gyreEngine } from "../src/engine/engine";
+import { DT } from "../src/engine/positional/constants";
 import { makeComposites } from "../src/attributes/composites";
 import { Rng } from "../src/rng/Rng";
 import { buildRequest } from "../src/demo/request";
@@ -20,8 +21,9 @@ describe("termination", () => {
 				const sudden = result.byTurn[3]!;
 				expect(sudden.seconds).toBeLessThanOrEqual(600 + 1e-6);
 			}
-			expect(telemetry.ticks).toBeLessThan(200_000);
-			expect(telemetry.maxDtSec).toBeLessThanOrEqual(0.5 + 1e-9);
+			// 2700 running seconds at 50 Hz is 135,000 ticks; stoppages and a Sudden Turn add to that.
+			expect(telemetry.ticks).toBeLessThan(400_000);
+			expect(telemetry.maxDtSec).toBeLessThanOrEqual(DT + 1e-9);
 		}
 	});
 

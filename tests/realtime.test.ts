@@ -53,7 +53,7 @@ describe("live match", () => {
 		state.ball = {
 			kind: "flight", by: "passer", side: "home", purpose: "wallPass",
 			from: { x: 0, y: 6 }, to: { x: 0, y: 10 }, releaseT: 0, arriveT: 3,
-			intended: "receiver", copingBearing: 0, resolution: { kind: "catch", receiver: "receiver" },
+			intended: "receiver", copingBearing: 0, resolution: { kind: "pass", receiver: "receiver", distanceM: 6 },
 			trajectory: [
 				{ from: { x: 0, y: 6 }, to: { x: 0, y: 18 }, startT: 0, endT: 1, startHeight: 0.1, endHeight: 0.1, gravity: 0 },
 				{ from: { x: 0, y: 18 }, to: { x: 0, y: 10 }, startT: 1, endT: 3, startHeight: 0.1, endHeight: 0.1, gravity: 0 },

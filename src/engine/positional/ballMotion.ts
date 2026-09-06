@@ -4,7 +4,8 @@
  * same analytic segments supply the film and live visual consumers without new draws.
  */
 import { toVec } from "../../geometry/angles";
-import { BALL_COR, BALL_DIAMETER_M, KEEP_RADIUS_M, KEEP_ROOF_HEIGHT_M, KEEP_HALO_HEIGHT_M, WINDOW_WIDTH_M, WINDOW_SILL_M, WINDOW_HEIGHT_M } from "../../geometry/constants";
+import { BALL_COR, BALL_DIAMETER_M, KEEP_RADIUS_M } from "../../geometry/constants";
+import { firstSurfaceHit } from "../physics/surfaces";
 import { dist, type BallState, type BallTrajectorySegment, type GroundOrigin, type MatchState, type PlayerLive, type Vec2 } from "./state";
 import type { Side } from "../events";
 import { BALL_RETURN_SPEED } from "./procedureConstants";
@@ -51,38 +52,6 @@ export const canContactBall = (p: PlayerLive, at: Vec2, height: number): boolean
 	p.onPitch && !p.dismissed && !p.transition && p.excludedUntilT === null && p.mode !== "gate" && p.mode !== "off" &&
 	dist(p.pos, at) <= BALL_CONTACT_REACH_BASE + BALL_CONTACT_REACH_GAIN * p.attrs.reach / 100 && height <= BALL_CONTACT_HEIGHT_BASE + BALL_CONTACT_HEIGHT_GAIN * p.attrs.reach / 100;
 
-/** A score needs a frontal, whole-ball passage through the moving opening and clear Throat. */
-export const canEnterWindow = (s: MatchState, flight: Extract<MatchState["ball"], { kind: "flight" }>, heading = s.heading): boolean => {
-	const segment = flight.trajectory?.[flight.trajectory.length - 1];
-	if (!segment) return false;
-	for (const prior of flight.trajectory!.slice(0, -1)) {
-		const dx = prior.to.x - prior.from.x;
-		const dy = prior.to.y - prior.from.y;
-		const u = Math.max(0, Math.min(1, -(prior.from.x * dx + prior.from.y * dy) / Math.max(1e-9, dx * dx + dy * dy)));
-		if (Math.hypot(prior.from.x + u * dx, prior.from.y + u * dy) < KEEP_RADIUS_M + BALL_RADIUS) return false;
-	}
-	const normal = toVec({ r: 1, bearing: heading });
-	const tangent = { x: normal.y, y: -normal.x };
-	const duration = segment.endT - segment.startT;
-	if (duration <= 0) return false;
-	const vx = (segment.to.x - segment.from.x) / duration;
-	const vy = (segment.to.y - segment.from.y) / duration;
-	const vn = vx * normal.x + vy * normal.y;
-	const fromN = segment.from.x * normal.x + segment.from.y * normal.y;
-	if (vn >= 0 || fromN <= KEEP_RADIUS_M + BALL_RADIUS) return false;
-	const toN = segment.to.x * normal.x + segment.to.y * normal.y;
-	if (toN > KEEP_RADIUS_M - BALL_RADIUS + 1e-9) return false;
-	const vz = (segment.endHeight - segment.startHeight) / duration + segment.gravity * duration / 2;
-	for (const depth of [0, s.rs.cone.throatDepthM]) {
-		const time = (KEEP_RADIUS_M - depth - fromN) / vn;
-		if (time < 0) return false;
-		const lateral = (segment.from.x + vx * time) * tangent.x + (segment.from.y + vy * time) * tangent.y;
-		const height = segment.startHeight + vz * time - segment.gravity * time * time / 2;
-		if (Math.abs(lateral) + BALL_RADIUS > WINDOW_WIDTH_M / 2 + 1e-9 || height - BALL_RADIUS < WINDOW_SILL_M || height + BALL_RADIUS > WINDOW_SILL_M + WINDOW_HEIGHT_M) return false;
-	}
-	return true;
-};
-
 export const sampleBall = (s: MatchState, timeSec?: number): BallSample => {
 	const b = s.ball;
 	const t = timeSec ?? (b.kind === "flight" && b.timeBase === "elapsed" ? s.elapsedSec : s.t);
@@ -128,7 +97,7 @@ export const sampleBall = (s: MatchState, timeSec?: number): BallSample => {
 };
 
 /** Continue from the actual contact, retaining momentum until the floor contact. */
-export const launchRebound = (s: MatchState, at: Vec2, height: number, velocity: BallSample["velocity"], origin: GroundOrigin, by: string, side: Side, bounced = true): void => {
+export const launchRebound = (s: MatchState, at: Vec2, height: number, velocity: BallSample["velocity"], origin: GroundOrigin, by: string, side: Side, bounced = true, startT: number = s.t): void => {
 	const vz = bounced ? Math.max(0.6, Math.abs(velocity.z) * BALL_COR) : velocity.z;
 	const duration = Math.max(0.01, (vz + Math.sqrt(vz * vz + 2 * GRAVITY * Math.max(0, height - BALL_RADIUS))) / GRAVITY);
 	let vx = velocity.x * (bounced ? BALL_COR : 1);
@@ -144,70 +113,27 @@ export const launchRebound = (s: MatchState, at: Vec2, height: number, velocity:
 	const to = { x: at.x + vx * duration, y: at.y + vy * duration };
 	s.ball = {
 		kind: "flight", purpose: "rebound", by, side, from: { ...at }, to,
-		releaseT: s.t, arriveT: s.t + duration, intended: null, copingBearing: null,
-		trajectory: [trajectorySegment(at, to, s.t, s.t + duration, height, BALL_RADIUS)],
+		releaseT: startT, arriveT: startT + duration, intended: null, copingBearing: null,
+		trajectory: [trajectorySegment(at, to, startT, startT + duration, height, BALL_RADIUS)],
 		resolution: { kind: "loose", origin },
 	};
 	constrainFlight(s);
 };
 
-/** Stop a trajectory at the first solid surface; resolution starts the next physical segment there. */
+/** Stop a trajectory at the first solid surface; the resolver reads the outcome where it stops. */
 export const constrainFlight = (s: MatchState): void => {
 	const b = s.ball;
 	if (b.kind !== "flight" || !b.trajectory) return;
-	if (b.resolution.kind === "shot" && b.resolution.outcome === "score") {
-		if (canEnterWindow(s, b, s.heading + s.omega * (b.arriveT - s.t))) return;
-		b.resolution.outcome = "rim";
-		b.resolution.deflected = false;
-		b.resolution.tipped = false;
-	}
-	if (b.resolution.kind === "stillShot") return;
 	for (let i = 0; i < b.trajectory.length; i++) {
 		const seg = b.trajectory[i]!;
-		const dx = seg.to.x - seg.from.x;
-		const dy = seg.to.y - seg.from.y;
-		const a = dx * dx + dy * dy;
-		let first = 2;
-		let boundary: "drum" | "coping" | "roof" = "drum";
-		for (const [radius, name] of [[KEEP_RADIUS_M + BALL_RADIUS, "drum"], [s.rs.pitchRadiusM - BALL_RADIUS, "coping"]] as const) {
-			if (a < 1e-9) break;
-			const bb = 2 * (seg.from.x * dx + seg.from.y * dy);
-			const c = seg.from.x * seg.from.x + seg.from.y * seg.from.y - radius * radius;
-			const discriminant = bb * bb - 4 * a * c;
-			if (discriminant < 0) continue;
-			for (const u of [(-bb - Math.sqrt(discriminant)) / (2 * a), (-bb + Math.sqrt(discriminant)) / (2 * a)]) {
-				if (u <= 1e-6 || u >= 1 - 1e-6 || u >= first) continue;
-				const dot = (seg.from.x + u * dx) * dx + (seg.from.y + u * dy) * dy;
-				if ((name === "drum" && dot >= 0) || (name === "coping" && dot <= 0)) continue;
-				if (name === "drum" && sampleTrajectory([seg], seg.startT + u * (seg.endT - seg.startT)).height - BALL_RADIUS > KEEP_HALO_HEIGHT_M) continue;
-				first = u;
-				boundary = name;
-			}
-		}
-		if (seg.gravity > 0) {
-			const duration = seg.endT - seg.startT;
-			const vz = (seg.endHeight - seg.startHeight) / duration + seg.gravity * duration / 2;
-			const disc = vz * vz + 2 * seg.gravity * (seg.startHeight - KEEP_ROOF_HEIGHT_M - BALL_RADIUS);
-			if (disc >= 0) {
-				const time = (vz + Math.sqrt(disc)) / seg.gravity;
-				const u = time / duration;
-				if (u > 1e-6 && u < 1 - 1e-6 && u < first && Math.hypot(seg.from.x + u * dx, seg.from.y + u * dy) <= KEEP_RADIUS_M + BALL_RADIUS) {
-					first = u;
-					boundary = "roof";
-				}
-			}
-		}
-		if (first > 1) continue;
-		const atT = seg.startT + first * (seg.endT - seg.startT);
-		const hit = sampleTrajectory([seg], atT);
+		const hit = firstSurfaceHit(seg, s.rs);
+		if (!hit) continue;
 		b.to = hit.pos;
-		b.arriveT = atT;
-		b.contactSurface = boundary;
-		b.trajectory = [...b.trajectory.slice(0, i), trajectorySegment(seg.from, hit.pos, seg.startT, atT, seg.startHeight, hit.height, seg.gravity)];
-		const overCoping = boundary === "coping" && hit.height - BALL_RADIUS > 0.9;
-		if (b.resolution.kind === "shot") { b.resolution.outcome = "miss_wide"; b.resolution.blocker = null; b.resolution.overCoping = overCoping; }
-		else if (overCoping) b.resolution = { kind: "copingOut" };
-		else b.resolution = { kind: "surface", boundary };
+		b.arriveT = hit.t;
+		b.contactSurface = hit.kind;
+		if (hit.overCoping) b.overCoping = true;
+		else delete b.overCoping;
+		b.trajectory = [...b.trajectory.slice(0, i), trajectorySegment(seg.from, hit.pos, seg.startT, hit.t, seg.startHeight, hit.height, seg.gravity)];
 		return;
 	}
 };

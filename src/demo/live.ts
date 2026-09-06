@@ -1,6 +1,7 @@
 /** The batch demo printed only finished matches; this runner publishes play as time elapses. */
 import { emitKeypressEvents } from "node:readline";
 import { createRealtimeMatch } from "../engine/realtime";
+import { SIM_HZ } from "../engine/positional/constants";
 import type { RealtimeMatchFrame } from "../engine/realtime";
 import type { MatchEvent } from "../engine/events";
 import { renderPlayByPlay } from "../pbp/render";
@@ -98,4 +99,4 @@ if (!closed) timer = setInterval(() => {
 		console.error(error);
 		process.exitCode = 1;
 	}
-}, 100);
+}, 1000 / SIM_HZ);

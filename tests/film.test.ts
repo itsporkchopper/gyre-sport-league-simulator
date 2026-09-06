@@ -18,7 +18,7 @@ describe("visual match snapshots", () => {
 		state.elapsedSec = 10.1;
 		state.ball = {
 			kind: "flight", by: p.id, side: p.side, purpose: "pass", from: { x: 0, y: 8 }, to: { x: 5, y: 8 },
-			releaseT: 10, arriveT: 11, intended: null, copingBearing: null, resolution: { kind: "drop" }, timeBase: "elapsed",
+			releaseT: 10, arriveT: 11, intended: null, copingBearing: null, resolution: { kind: "loose", origin: "drop" }, timeBase: "elapsed",
 		};
 		const actor = snapshotOf(state).players.find((x) => x.id === p.id)!;
 		expect(actor.action).toBe("pass");
@@ -80,7 +80,7 @@ describe("match film", () => {
 		const [shooter, defender] = [...state.players.values()].filter((p) => p.onPitch);
 		state.ball = {
 			kind: "flight", by: shooter!.id, side: shooter!.side, purpose: "shot", from: { x: 0, y: 8 }, to: { x: 0, y: 1 },
-			releaseT: 0, arriveT: 1, intended: null, copingBearing: null, resolution: { kind: "drop" },
+			releaseT: 0, arriveT: 1, intended: null, copingBearing: null, resolution: { kind: "loose", origin: "drop" },
 			touch: { by: defender!.id, atT: 0.5, resolved: false },
 		};
 		collector.capture(state);
@@ -175,7 +175,7 @@ describe("match film", () => {
 		const collector = createFilmCollector();
 		state.ball = {
 			kind: "flight", by: "passer", side: "home", purpose: "wallPass", from: { x: 0, y: 6 }, to: { x: 0, y: 10 },
-			releaseT: 0, arriveT: 2, intended: "receiver", copingBearing: 0, resolution: { kind: "drop" },
+			releaseT: 0, arriveT: 2, intended: "receiver", copingBearing: 0, resolution: { kind: "loose", origin: "drop" },
 			trajectory: [
 				{ from: { x: 0, y: 6 }, to: { x: 0, y: 18 }, startT: 0, endT: 1, startHeight: 0.5, endHeight: 0.5, gravity: 0 },
 				{ from: { x: 0, y: 18 }, to: { x: 0, y: 10 }, startT: 1, endT: 2, startHeight: 0.5, endHeight: 0.5, gravity: 0 },
@@ -195,7 +195,7 @@ describe("match film", () => {
 		state.elapsedSec = 10;
 		state.ball = {
 			kind: "flight", by: "shooter", side: "home", purpose: "shot", from: { x: 0, y: 8 }, to: { x: 0, y: 1 },
-			releaseT: 10, arriveT: 11, intended: null, copingBearing: null, resolution: { kind: "drop" }, timeBase: "elapsed",
+			releaseT: 10, arriveT: 11, intended: null, copingBearing: null, resolution: { kind: "loose", origin: "drop" }, timeBase: "elapsed",
 			trajectory: [{ from: { x: 0, y: 8 }, to: { x: 0, y: 1 }, startT: 10, endT: 11, startHeight: 1.5, endHeight: 1.5, gravity: 0 }],
 		};
 		collector.capture(state);
@@ -213,7 +213,7 @@ describe("match film", () => {
 		const collector = createFilmCollector();
 		state.ball = {
 			kind: "flight", by: "shooter", side: "home", purpose: "shot", from: { x: 0, y: 8 }, to: { x: 0, y: 1 },
-			releaseT: 0, arriveT: 1, intended: null, copingBearing: null, resolution: { kind: "drop" },
+			releaseT: 0, arriveT: 1, intended: null, copingBearing: null, resolution: { kind: "loose", origin: "drop" },
 			trajectory: [{ from: { x: 0, y: 8 }, to: { x: 0, y: 1 }, startT: 0, endT: 1, startHeight: 1.5, endHeight: 1.5, gravity: 0 }],
 		};
 		collector.capture(state);

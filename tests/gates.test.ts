@@ -79,6 +79,8 @@ describe("source gates", () => {
 		const rngFree = [
 			"src/geometry", "src/rules", "src/stats", "src/pbp", "src/replay", "src/attributes",
 			"src/engine/types.ts", "src/engine/events.ts", "src/engine/telemetry.ts", "src/engine/ruleset.ts",
+			// The physics layer is geometry and closed forms; the loop draws, it never does.
+			"src/engine/physics",
 			"src/calibrate/targets.ts", "src/calibrate/measure.ts", "src/calibrate/stats.ts", "src/calibrate/sample.ts",
 			// League layer: everything that folds, ranks, values or validates reads resolved state only.
 			"src/league/standings.ts", "src/league/playoffs.ts", "src/league/constants.ts", "src/league/config.ts",

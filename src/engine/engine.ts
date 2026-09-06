@@ -20,7 +20,7 @@ import { createFilmCollector, type MatchFilm } from "./film";
 import type { MatchState } from "./positional/state";
 
 export const ENGINE_NAME = "gyre-positional";
-export const ENGINE_VERSION = "0.2.0";
+export const ENGINE_VERSION = "0.3.0";
 
 const prepareMatch = (request: MatchRequest, rng: Rng, telemetry: MatchTelemetry | undefined, onFrame?: (state: MatchState) => void) => {
 	const rngState = rng.getState();

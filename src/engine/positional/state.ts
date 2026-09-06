@@ -139,26 +139,42 @@ export interface TeamLive {
 
 export type BallState =
 	| { kind: "held"; by: string; heldSinceT: number; steps: number; releaseUsed: boolean; actionEndT: number | null; action: HeldAction | null; gather?: { from: Vec2; height: number; startedT: number; durationSec: number } }
-	| {
-			kind: "flight";
-			by: string;
-			side: Side;
-			purpose: "pass" | "wallPass" | "shot" | "rebound" | "recover";
-			trajectory?: BallTrajectorySegment[];
-			touch?: { by: string; atT: number; resolved: boolean };
-			contactSurface?: "drum" | "coping" | "roof";
-			timeBase?: "elapsed";
-			from: Vec2;
-			to: Vec2;
-			releaseT: number;
-			arriveT: number;
-			intended: string | null;
-			copingBearing: number | null;
-			resolution: FlightResolution;
-	  }
+	| FlightState
 	| { kind: "ground"; pos: Vec2; vel: Vec2; lastTouch: string; lastTouchSide: Side; sinceT: number; fromSpout: Side | null; decel: number; origin: GroundOrigin }
 	| { kind: "transit"; enteredT: number; exitT: number; entryHeading: number; scoredBy: Side }
 	| { kind: "dead"; reason: ClockStopReason };
+
+/**
+ * A ball in the air. The trajectory is authoritative and analytic (gravity
+ * only); it ends where the venue stops it (`contactSurface`) or on the
+ * floor. Nothing about the outcome is decided at release: `hands` lists who
+ * may get a hand on it and from when, `contacts` who has, and `resolution`
+ * carries the sporting context (what the throw was for) that the outcome is
+ * read against when the ball meets a hand, the Window or a surface.
+ */
+export interface FlightState {
+	kind: "flight";
+	by: string;
+	side: Side;
+	purpose: "pass" | "wallPass" | "shot" | "rebound" | "recover";
+	trajectory?: BallTrajectorySegment[];
+	/** The last hand on the ball, for the renderer's contact pose. */
+	touch?: { by: string; atT: number; resolved: boolean };
+	contactSurface?: "drum" | "coping" | "roof";
+	/** The coping contact is above the wall: the ball is dead when it gets there (3.8). */
+	overCoping?: boolean;
+	timeBase?: "elapsed";
+	from: Vec2;
+	to: Vec2;
+	releaseT: number;
+	arriveT: number;
+	intended: string | null;
+	copingBearing: number | null;
+	/** Player id -> the instant from which that player's hand can move toward the ball. */
+	hands?: Record<string, number>;
+	contacts?: FlightContact[];
+	resolution: FlightResolution;
+}
 
 export type GroundOrigin = "spin" | "spout" | "drop" | "miss" | "block" | "stillMiss" | "loose";
 
@@ -177,29 +193,40 @@ export type HeldAction =
 	| { kind: "carry"; target: Vec2; stepsBudget: number; startPos: Vec2 }
 	| { kind: "releaseRecover"; recoverT: number };
 
+/** How a shot that did not score ended. */
+export type ShotOutcomeKind = "blocked_warden" | "blocked_other" | "miss_wide" | "miss_short" | "rim";
+
+/** What a shot was when it left the hand: everything the `shot` and `score` events need besides the outcome. */
+export interface ShotAttempt {
+	shooter: string;
+	side: Side;
+	releaseRadiusM: number;
+	offsetDeg: number;
+	value: number;
+	assist: string | null;
+	wall: boolean;
+}
+
+export type FlightContactKind = "palm" | "tip" | "catch" | "fumble" | "intercept" | "knock" | "miss";
+
+export interface FlightContact {
+	by: string;
+	atT: number;
+	kind: FlightContactKind;
+}
+
 export type FlightResolution =
-	| { kind: "surface"; boundary: "drum" | "coping" | "roof" }
-	| { kind: "stillShot"; side: Side; shooter: string; made: boolean; context: "major" | "shootout"; bearing: number }
-	| { kind: "loose"; origin: GroundOrigin }
+	/** A shot in the air; `blocker`, `deflected` and `tipped` are written by contacts. */
+	| { kind: "shot"; attempt: ShotAttempt; blocker: string | null; deflected: boolean; tipped: boolean }
+	| { kind: "pass"; receiver: string; distanceM: number }
+	/**
+	 * A ball nobody owns: a rebound, a fumble, a knock-down or a blocked shot.
+	 * A blocked shot keeps its attempt so that a rebound through the Window is
+	 * the defender's point conceded (4.4) and the `shot` event waits for its fate.
+	 */
+	| { kind: "loose"; origin: GroundOrigin; shot?: { attempt: ShotAttempt; outcome: ShotOutcomeKind; blocker: string | null } }
 	| { kind: "recover"; player: string }
-	| { kind: "catch"; receiver: string }
-	| { kind: "intercept"; by: string }
-	| { kind: "drop" }
-	| { kind: "copingOut" }
-	| {
-			kind: "shot";
-			outcome: "score" | "miss_wide" | "miss_short" | "rim" | "blocked_warden" | "blocked_other";
-			blocker: string | null;
-			deflected: boolean;
-			tipped: boolean;
-			releaseRadiusM: number;
-			offsetDeg: number;
-			value: number;
-			assist: string | null;
-			wall: boolean;
-			overCoping: boolean;
-			landing: Vec2;
-	  };
+	| { kind: "stillShot"; side: Side; shooter: string; context: "major" | "shootout"; bearing: number };
 
 export interface Stoppage {
 	kind: "freePass" | "stillShot" | "interval";

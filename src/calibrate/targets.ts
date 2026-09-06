@@ -179,7 +179,7 @@ export const LIVENESS: Readonly<Record<LivenessKey, { band: Band; source: string
 	"one-point makes": { band: [4, 26], source: "liveness: measured 12.5; TDD 4.2 the Cinder shot" },
 	"two-point makes": { band: [2, 20], source: "liveness: measured 7.2; TDD 4.2 the Shelf shot" },
 	"Still Shot attempts": { band: [0.2, 6], source: "liveness: measured 1.3; TDD 9.4" },
-	"wall passes": { band: [8, 80], source: "liveness: measured 25.7; TDD 3.3 the coping rebound" },
+	"wall passes": { band: [8, 80], source: "liveness: measured 54.6 on the variable-dt loop and 55.3 at the fixed step, 400 matches, 2026-09-06 (an earlier 25.7 predates the AI 2 revision); TDD 3.3 the coping rebound" },
 };
 
 /**

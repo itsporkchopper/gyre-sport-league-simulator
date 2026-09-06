@@ -5,18 +5,19 @@
  */
 
 import { centerOf } from "../../attributes/centers";
-import { sigmoid } from "../../attributes/scale";
 import { signedDelta, wrapDeg } from "../../geometry/angles";
-import { KEEP_RADIUS_M, WINDOW_SILL_M, WINDOW_HEIGHT_M } from "../../geometry/constants";
+import { WINDOW_SILL_M, WINDOW_HEIGHT_M } from "../../geometry/constants";
+import { ballSpeedForDistance } from "../../geometry/lead";
 import type { Rng } from "../../rng/Rng";
 import { SLOT_IDS, type SlotId } from "../../team/types";
 import type { EventSink, Side } from "../events";
-import { CLUTCH_MARGIN, CLUTCH_SECONDS, CLUTCH_SWING, FREE_PASS_CLEARANCE, OCCUPANCY_SUSPENSION, SPIN_RADIUS, STILL_BASE, STILL_SHOT_WALL_SEC, STILL_SKILL } from "./constants";
+import { CLUTCH_MARGIN, CLUTCH_SECONDS, CLUTCH_SWING, FREE_PASS_CLEARANCE, OCCUPANCY_SUSPENSION, SPIN_RADIUS, STILL_SHOT_WALL_SEC } from "./constants";
 import { integrateMovement, placeAt, startGateTransition } from "./movement";
 import { BALL_RETURN_SPEED, RESTART_READY_SEC, SETUP_ARRIVAL_M, TURN_INTERVAL_SEC } from "./procedureConstants";
-import { HAND_HEIGHT, canEnterWindow, launchRebound, sampleBall, trajectorySegment } from "./ballMotion";
+import { HAND_HEIGHT, constrainFlight, launchRebound, sampleBall, windowPoint } from "./ballMotion";
+import { stillShotError } from "../physics/execution";
+import { perturbLaunch, segmentFromVelocity, solveLaunch, timeToHeight } from "../physics/launch";
 import { BALL_GATHER_SECONDS } from "./constants";
-import { PASS_SPEED } from "./constants";
 import { dist, isClutch, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
 
 /** Spread a team's on-pitch players across a semicircle on the Verge line (2.2). */
@@ -261,18 +262,21 @@ export const advanceProcedure = (state: MatchState, sink: EventSink, rng: Rng, d
 	}
 	const context = procedure.context!;
 	const bearing = state.heading;
-	const p = sigmoid(STILL_BASE + STILL_SKILL * (shooter.attrs.stillShot - centerOf("stillShot")) + clutchAdj(state, shooter));
-	const made = rng.chance(p);
 	const start = context === "shootout" ? state.elapsedSec : state.t;
-	const duration = (radiusOf(shooter.pos) - KEEP_RADIUS_M) / PASS_SPEED;
-	const entryBearing = wrapDeg(bearing + (context === "major" ? state.rs.rotationDegPerSec * state.dir * duration : 0));
-	const to = vecOf({ r: made ? KEEP_RADIUS_M - state.rs.ballDiameterM / 2 : KEEP_RADIUS_M + state.rs.ballDiameterM / 2, bearing: entryBearing });
-	const end = start + duration;
-	state.ball = { kind: "flight", by: shooter.id, side, purpose: "shot", from: { ...shooter.pos }, to,
-		releaseT: start, arriveT: end, intended: null, copingBearing: null,
+	// A set shot at a halted Keep: the throw is executed with the Still Shot spread and read at the Window (9.4).
+	const err = stillShotError(shooter.attrs, clutchAdj(state, shooter));
+	const aim = windowPoint(bearing, state.rs.throatDepthM / 2);
+	const speed = ballSpeedForDistance(radiusOf(shooter.pos));
+	const ideal = solveLaunch(shooter.pos, HAND_HEIGHT, aim, WINDOW_SILL_M + WINDOW_HEIGHT_M / 2, speed) ?? { x: 0, y: 0, z: 0 };
+	const v = perturbLaunch(ideal, { yaw: rng.gauss(0, err.yawSd), pitch: rng.gauss(0, err.pitchSd), speedFrac: rng.gauss(0, err.speedSdFrac) });
+	const toFloor = timeToHeight(HAND_HEIGHT, v.z, state.rs.ballDiameterM / 2) ?? 0.5;
+	const segment = segmentFromVelocity(shooter.pos, HAND_HEIGHT, v, start, start + Math.max(0.05, toFloor));
+	state.ball = { kind: "flight", by: shooter.id, side, purpose: "shot", from: { ...shooter.pos }, to: { ...segment.to },
+		releaseT: start, arriveT: segment.endT, intended: null, copingBearing: null,
 		...(context === "shootout" ? { timeBase: "elapsed" as const } : {}),
-		trajectory: [trajectorySegment(shooter.pos, to, start, end, 1.7, made ? WINDOW_SILL_M + WINDOW_HEIGHT_M / 2 : WINDOW_SILL_M - state.rs.ballDiameterM)],
-		resolution: { kind: "stillShot", side, shooter: shooter.id, made, context, bearing: entryBearing } };
+		trajectory: [segment],
+		resolution: { kind: "stillShot", side, shooter: shooter.id, context, bearing } };
+	constrainFlight(state);
 	if (context === "major") {
 		state.keepStopped = false;
 		state.omega = state.rs.rotationDegPerSec * state.dir;
@@ -281,14 +285,14 @@ export const advanceProcedure = (state: MatchState, sink: EventSink, rng: Rng, d
 	}
 };
 
-export const finishStillShot = (state: MatchState, sink: EventSink, rng: Rng): boolean => {
+/** The Still Shot has arrived: `made` was read at the drum face by the flight resolver. */
+export const finishStillShot = (state: MatchState, sink: EventSink, rng: Rng, made: boolean, entryHeading: number): boolean => {
 	if (state.ball.kind !== "flight" || state.ball.resolution.kind !== "stillShot") return false;
 	const flight = state.ball;
 	if (flight.resolution.kind !== "stillShot") return false;
-	const { side, shooter: shooterId, made: sampledMade, context, bearing } = flight.resolution;
-	const made = sampledMade && canEnterWindow(state, flight);
+	const { side, shooter: shooterId, context } = flight.resolution;
 	const shooter = player(state, shooterId);
-	sink.emit({ kind: "stillShot", side, shooter: shooter.id, made, context, bearing });
+	sink.emit({ kind: "stillShot", side, shooter: shooter.id, made, context, bearing: entryHeading });
 	if (made) {
 		sink.score = side === "home" ? [sink.score[0] + state.rs.insidePoints, sink.score[1]] : [sink.score[0], sink.score[1] + state.rs.insidePoints];
 		state.score = [sink.score[0], sink.score[1]];
@@ -298,7 +302,7 @@ export const finishStillShot = (state: MatchState, sink: EventSink, rng: Rng): b
 			player: shooter.id,
 			value: state.rs.insidePoints,
 			points: state.rs.insidePoints,
-			headingAtEntry: bearing,
+			headingAtEntry: entryHeading,
 			deflected: false,
 			radiusM: state.rs.cinderRadiusM,
 			radiusBin: Math.floor(state.rs.cinderRadiusM / 0.5) * 0.5,
@@ -313,18 +317,12 @@ export const finishStillShot = (state: MatchState, sink: EventSink, rng: Rng): b
 	for (const s of ["home", "away"] as const) state.teams[s].occupancySuspendedUntilT = state.t + OCCUPANCY_SUSPENSION;
 	if (made) {
 		const transit = Math.max(1.2, Math.min(1.8, rng.gauss(state.rs.transitSeconds, 0.12)));
-		state.ball = { kind: "transit", enteredT: state.t, exitT: state.t + transit, entryHeading: bearing, scoredBy: side };
-	} else {
+		state.ball = { kind: "transit", enteredT: state.t, exitT: state.t + transit, entryHeading, scoredBy: side };
+	} else if (state.ball.kind === "flight") {
+		// Off the drum: a dead rebound from the contact point.
 		const sample = sampleBall(state);
-		launchRebound(state, flight.to, sample.height, sample.velocity, "stillMiss", shooter.id, side);
-		if (context === "shootout" && state.ball.kind === "flight") {
-			const rebound = state.ball;
-			const offset = state.elapsedSec - state.t;
-			rebound.timeBase = "elapsed";
-			rebound.releaseT += offset;
-			rebound.arriveT += offset;
-			for (const segment of rebound.trajectory ?? []) { segment.startT += offset; segment.endT += offset; }
-		}
+		launchRebound(state, flight.to, sample.height, sample.velocity, "stillMiss", shooter.id, side, true, flight.timeBase === "elapsed" ? state.elapsedSec : state.t);
+		if (context === "shootout" && state.ball.kind === "flight") state.ball.timeBase = "elapsed";
 	}
 	return made;
 };
