@@ -12,11 +12,13 @@
  * results never mix with positional fingerprints; the league layer treats
  * both through `MatchEngine` and never names either.
  *
- * Shape targets come from the measured 0.2.0 calibration (README): about 25
- * points and 18 scores a match, 1.35 points a score, one-point conversion
- * near 39%, two-point conversion near 18%, margin sd near 9, home win share
+ * Shape targets come from the measured 0.3.0 calibration (README): about 30
+ * points and 22.5 scores a match, 1.34 points a score, one-point conversion
+ * near 36%, two-point conversion near 17%, margin sd near 8.5, home win share
  * near 50%. Talent enters through the composites the seam carries; the
- * stronger roster wins about 80% of one-band-gapped pairings.
+ * stronger roster wins about 80% of one-band-gapped pairings. Re-centre these
+ * whenever the positional engine's calibration moves: a league that quick-sims
+ * some matches and plays others must not tell them apart by the box score.
  */
 
 import type { GyreComposites } from "../attributes/composites";
@@ -31,12 +33,12 @@ import type { MatchEngine, MatchRequest, MatchResult, PlayerInput, TeamInput, Tu
 export const QUICK_ENGINE_NAME = "gyre-quick";
 export const QUICK_ENGINE_VERSION = "0.1.0";
 
-/** Expected scores per team per regulation Turn at even talent (18.4 a match / 2 / 3). */
-const SCORES_PER_TURN = 3.07;
-/** Share of makes that are twos (52.7% of points from twos). */
-const TWO_SHARE = 0.36;
-const CONVERSION_1 = 0.39;
-const CONVERSION_2 = 0.18;
+/** Expected scores per team per regulation Turn at even talent (22.52 a match / 2 / 3). */
+const SCORES_PER_TURN = 3.75;
+/** Share of makes that are twos (50.2% of points from twos). */
+const TWO_SHARE = 0.335;
+const CONVERSION_1 = 0.358;
+const CONVERSION_2 = 0.168;
 /** Log-rate swing per composite point of attack-minus-defence gap. */
 const TALENT_GAIN = 0.045;
 /** Per-Turn multiplicative noise so scorelines vary beyond the Poisson. */
