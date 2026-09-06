@@ -4,7 +4,8 @@
  * same analytic segments supply the film and live visual consumers without new draws.
  */
 import { toVec } from "../../geometry/angles";
-import { BALL_COR, BALL_DIAMETER_M, KEEP_RADIUS_M, KEEP_ROOF_HEIGHT_M, KEEP_HALO_HEIGHT_M, WINDOW_WIDTH_M, WINDOW_SILL_M, WINDOW_HEIGHT_M } from "../../geometry/constants";
+import { BALL_COR, BALL_DIAMETER_M, KEEP_RADIUS_M, WINDOW_WIDTH_M, WINDOW_SILL_M, WINDOW_HEIGHT_M } from "../../geometry/constants";
+import { firstSurfaceHit } from "../physics/surfaces";
 import { dist, type BallState, type BallTrajectorySegment, type GroundOrigin, type MatchState, type PlayerLive, type Vec2 } from "./state";
 import type { Side } from "../events";
 import { BALL_RETURN_SPEED } from "./procedureConstants";
@@ -164,50 +165,15 @@ export const constrainFlight = (s: MatchState): void => {
 	if (b.resolution.kind === "stillShot") return;
 	for (let i = 0; i < b.trajectory.length; i++) {
 		const seg = b.trajectory[i]!;
-		const dx = seg.to.x - seg.from.x;
-		const dy = seg.to.y - seg.from.y;
-		const a = dx * dx + dy * dy;
-		let first = 2;
-		let boundary: "drum" | "coping" | "roof" = "drum";
-		for (const [radius, name] of [[KEEP_RADIUS_M + BALL_RADIUS, "drum"], [s.rs.pitchRadiusM - BALL_RADIUS, "coping"]] as const) {
-			if (a < 1e-9) break;
-			const bb = 2 * (seg.from.x * dx + seg.from.y * dy);
-			const c = seg.from.x * seg.from.x + seg.from.y * seg.from.y - radius * radius;
-			const discriminant = bb * bb - 4 * a * c;
-			if (discriminant < 0) continue;
-			for (const u of [(-bb - Math.sqrt(discriminant)) / (2 * a), (-bb + Math.sqrt(discriminant)) / (2 * a)]) {
-				if (u <= 1e-6 || u >= 1 - 1e-6 || u >= first) continue;
-				const dot = (seg.from.x + u * dx) * dx + (seg.from.y + u * dy) * dy;
-				if ((name === "drum" && dot >= 0) || (name === "coping" && dot <= 0)) continue;
-				if (name === "drum" && sampleTrajectory([seg], seg.startT + u * (seg.endT - seg.startT)).height - BALL_RADIUS > KEEP_HALO_HEIGHT_M) continue;
-				first = u;
-				boundary = name;
-			}
-		}
-		if (seg.gravity > 0) {
-			const duration = seg.endT - seg.startT;
-			const vz = (seg.endHeight - seg.startHeight) / duration + seg.gravity * duration / 2;
-			const disc = vz * vz + 2 * seg.gravity * (seg.startHeight - KEEP_ROOF_HEIGHT_M - BALL_RADIUS);
-			if (disc >= 0) {
-				const time = (vz + Math.sqrt(disc)) / seg.gravity;
-				const u = time / duration;
-				if (u > 1e-6 && u < 1 - 1e-6 && u < first && Math.hypot(seg.from.x + u * dx, seg.from.y + u * dy) <= KEEP_RADIUS_M + BALL_RADIUS) {
-					first = u;
-					boundary = "roof";
-				}
-			}
-		}
-		if (first > 1) continue;
-		const atT = seg.startT + first * (seg.endT - seg.startT);
-		const hit = sampleTrajectory([seg], atT);
+		const hit = firstSurfaceHit(seg, s.rs);
+		if (!hit) continue;
 		b.to = hit.pos;
-		b.arriveT = atT;
-		b.contactSurface = boundary;
-		b.trajectory = [...b.trajectory.slice(0, i), trajectorySegment(seg.from, hit.pos, seg.startT, atT, seg.startHeight, hit.height, seg.gravity)];
-		const overCoping = boundary === "coping" && hit.height - BALL_RADIUS > 0.9;
-		if (b.resolution.kind === "shot") { b.resolution.outcome = "miss_wide"; b.resolution.blocker = null; b.resolution.overCoping = overCoping; }
-		else if (overCoping) b.resolution = { kind: "copingOut" };
-		else b.resolution = { kind: "surface", boundary };
+		b.arriveT = hit.t;
+		b.contactSurface = hit.kind;
+		b.trajectory = [...b.trajectory.slice(0, i), trajectorySegment(seg.from, hit.pos, seg.startT, hit.t, seg.startHeight, hit.height, seg.gravity)];
+		if (b.resolution.kind === "shot") { b.resolution.outcome = "miss_wide"; b.resolution.blocker = null; b.resolution.overCoping = hit.overCoping; }
+		else if (hit.overCoping) b.resolution = { kind: "copingOut" };
+		else b.resolution = { kind: "surface", boundary: hit.kind };
 		return;
 	}
 };
