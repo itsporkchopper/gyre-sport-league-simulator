@@ -1,0 +1,66 @@
+import { SCENARIOS, sampleScenario } from "./scenarios";
+import { Vector3 } from "three";
+import type { PlayerAction } from "../../../src/engine/live";
+import { gaitProfile, phaseOffset } from "../rig/gait";
+import { BALL_GATHER_SECONDS, BALL_HAND_HEIGHT } from "../../../src/engine/positional/constants";
+import { sampleGather } from "../../../src/engine/positional/ballMotion";
+import type { PoseInput } from "../rig/pose";
+
+interface Clip { label: string; action: PlayerAction; speed: number; duration: number; description: string }
+// Exhaustive keys keep every engine action represented as the simulator evolves.
+const actions: Record<PlayerAction, Clip> = {
+ idle: { label: "Idle", action: "idle", speed: 0, duration: 4, description: "Neutral stance. Check proportions, the waist seam and sole contact." },
+ run: { label: "Run cycle", action: "run", speed: 4, duration: 4, description: "Distance-driven stride. The striped surface travels at the athlete's speed." },
+ carry: { label: "Carry", action: "carry", speed: 3, duration: 4, description: "Locomotion with both hands tracking the broadcast ball position." },
+ hold: { label: "Hold", action: "hold", speed: 0, duration: 4, description: "The engine holds the ball 1.70 m above the player's position." },
+ pass: { label: "Pass", action: "pass", speed: 0, duration: 2, description: "Release at 0 s, followed by the production follow-through and recovery." },
+ wallPass: { label: "Wall pass", action: "wallPass", speed: 0, duration: 2, description: "Wall-pass release. Shares the broadcast's throwing pose." },
+ shot: { label: "Shot", action: "shot", speed: 0, duration: 2, description: "Release at 0 s and the raised shooting follow-through." },
+ block: { label: "Block", action: "block", speed: 0, duration: 2, description: "Two-arm blocking reach. Inspect shoulders and elbow bend." },
+ releaseRecover: { label: "Release & recover", action: "releaseRecover", speed: 1.5, duration: 2, description: "Recovery release with the athlete continuing to move." },
+ chase: { label: "Chase", action: "chase", speed: 6, duration: 4, description: "Fast pursuit stride, including flight between foot contacts." },
+ procedure: { label: "Gate / procedure", action: "procedure", speed: 1.2, duration: 4, description: "Walking during a gate transition or stopped-clock procedure." },
+ off: { label: "Off court", action: "off", speed: 0, duration: 4, description: "Off-court neutral pose, shown here for inspection. Hidden in the broadcast when not visible." },
+};
+export const CLIPS: Record<string, Clip> = {
+ ...actions,
+ ...Object.fromEntries(Object.entries(SCENARIOS).map(([id,label])=>[id,{label,action:"run" as const,speed:id==="steadyWalk" ? 1.4:id==="steadyJog" ? 2.8:id==="steadySprint" ? 7:4,duration:8,description:"Recorded footstep planning through a changing path. Uses the same locomotion history as a match; speed changes finish each airborne step."}])),
+ walk: { ...actions.run, label: "Walk cycle", speed: 1.4 },
+ sprint: { ...actions.run, label: "Sprint cycle", speed: 7 },
+ lowGather: { ...actions.hold, label: "Low gather", duration: 1, description: "Ground pickup from 9 cm, rising to the normal hold. Pause at the start to inspect the crouch." },
+ wideGather: { ...actions.hold, label: "Wide gather", duration: 1, description: "A 1.145 m ground reach observed in foundry-01 at 362.3 s. Ball coordinates stay fixed; the whole body reaches." },
+ highGather: { ...actions.hold, label: "High gather", duration: 1, description: "Gather from 1.875 m, matching the high-ball case found in recorded matches." },
+};
+export function sampleClip(clipId: string, time: number, speed: number, id: string): { input: PoseInput; ball?: Vector3; held: boolean; position?: Vector3; heading?: number } {
+ if(clipId in SCENARIOS)return sampleScenario(clipId,time,speed,id);
+ const clip = CLIPS[clipId] ?? CLIPS.idle!;
+ const input: PoseInput = { id, time, speed, distance: speed * time, action: clip.action, actionTime: time };
+ let ball: Vector3 | undefined;
+ let held = ["carry", "hold"].includes(clip.action);
+ if (held) ball = new Vector3(0, 1.7, 0);
+ if (clipId.endsWith("Gather")) {
+  const sampled=sampleGather({from:{x:clipId === "highGather" ? .1:0,y:clipId === "wideGather" ? 1.145:clipId === "lowGather" ? .4:0},height:clipId === "highGather" ? 1.875:.09,startedT:0,durationSec:BALL_GATHER_SECONDS},{pos:{x:0,y:0},vel:{x:0,y:0}},time);
+  ball=new Vector3(sampled.pos!.x,sampled.height,-sampled.pos!.y);
+ }
+ if (["pass", "wallPass", "shot", "releaseRecover"].includes(clip.action)) {
+  held = false;
+  input.releaseOrigin=new Vector3(0,BALL_HAND_HEIGHT,0);
+  ball=new Vector3(0,BALL_HAND_HEIGHT+(clip.action === "shot" ? time*1.3:0),-time*4);
+  if(time>=.35) input.action="idle";
+ }
+ if (held) input.ball = ball;
+ return { input, ball, held };
+}
+
+export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","releaseRecover","block","lowGather","wideGather","highGather"].includes(id);
+export const clipDuration = (id:string,speed:number) => loops(id) && speed>.01 ? 4*gaitProfile(speed).stride/speed : CLIPS[id]!.duration;
+export function keyframes(id:string,speed:number,player=""):{label:string;time:number}[] {
+ if(id in SCENARIOS)return [{label:"Start",time:0},{label:"Build / enter",time:2},{label:"Cruise / exit",time:4},{label:"Settle",time:6},{label:"Finish",time:8}];
+ if(id.endsWith("Gather")) return [{label:"Contact",time:0},{label:"Absorb",time:BALL_GATHER_SECONDS*.4},{label:"Hold",time:BALL_GATHER_SECONDS}];
+ if(["pass","wallPass","shot","releaseRecover"].includes(id)) return [{label:"Release",time:0},{label:"Follow-through",time:.12},{label:"Recover",time:.25},{label:"Ready",time:.35}];
+ if(id==="block") return [{label:"Contact",time:0},{label:"Recoil",time:.1},{label:"Ready",time:.25}];
+ if(speed<.01) return [{label:"Neutral",time:0}];
+ const {stride,duty,run}=gaitProfile(speed), period=stride/speed;
+ const marks=run>.5 ? [["Left contact",0],["Compression",duty/2],["Toe-off",duty],["Flight",(duty+.5)/2],["Right contact",.5]] as const : [["Left contact",0],["Loading",.08],["Passing",.3],["Right contact",.5],["Toe-off",duty]] as const;
+ return marks.map(([label,phase])=>({label,time:((phase-phaseOffset(player)+1)%1)*period})).sort((a,b)=>a.time-b.time);
+}
