@@ -18,10 +18,13 @@ import { labels } from "../../rng/labels";
 import { roleFit } from "../../team/roles";
 import { SLOT_IDS, SLOT_ROLE, type SlotId } from "../../team/types";
 import type { EventSink, Side } from "../events";
-import { PROCEDURE_TIMEOUT } from "./constants";
+import { BAND_TIMING_SEC, PROCEDURE_TIMEOUT, REACQUIRE_SEC, REACQUIRE_SWING, REORGANISE_BOTCH_MULT } from "./constants";
+import { bearingFromOffset } from "../../geometry/angles";
+import { timeUntilOpen } from "../../geometry/window";
+import { refreshMarks } from "./marks";
 import { startGateTransition } from "./movement";
 import { gatePoint, wardenOffset } from "./restarts";
-import { dist, isClutch, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive } from "./state";
+import { dist, isClutch, otherSide, player, polarOf, radiusOf, vecOf, wardenOf, type MatchState, type PlayerLive } from "./state";
 import { CLUTCH_MARGIN, CLUTCH_SECONDS } from "./constants";
 
 export const SUB_EVAL_INTERVAL = 10;
@@ -119,8 +122,11 @@ const advanceSub = (state: MatchState, sink: EventSink, side: Side, rng: Rng, ho
 			team.lastEntryT[inc.id] = state.t;
 			sink.emit({ kind: "sub", side, out: out.id, in: inc.id });
 			const botchRng = rng.fork(labels.sub(team.teamId, team.subsMade));
-			const p = Math.max(0, SUB_BOTCH_BASE * (1 - z50(inc.attrs.discipline, centerOf("discipline"))));
+			const reorganising = team.possessionIndex < team.reorganisingUntilPossession ? REORGANISE_BOTCH_MULT : 1;
+			const p = Math.max(0, SUB_BOTCH_BASE * reorganising * (1 - z50(inc.attrs.discipline, centerOf("discipline"))));
 			team.sub = null;
+			refreshMarks(state, side);
+			refreshMarks(state, otherSide(side));
 			if (state.phase !== "interval" && botchRng.chance(p)) hooks.onCrowding(side, inc);
 	}
 };
@@ -242,13 +248,21 @@ const advanceBand = (state: MatchState, sink: EventSink, side: Side, rng: Rng, h
 					team.bandsMade += 1;
 					team.lastBandT = state.t;
 					const rushed = Math.abs(wardenOffset(state, inc)) <= state.rs.practicalHalfAngleDeg;
+					const reorganising = team.possessionIndex < team.reorganisingUntilPossession ? REORGANISE_BOTCH_MULT : 1;
 					const p = Math.max(
 						0,
-						BAND_BOTCH_BASE * (1 - 0.5 * (z50(out.attrs.discipline, centerOf("discipline")) + z50(inc.attrs.discipline, centerOf("discipline")))) * (rushed ? 2 : 1),
+						BAND_BOTCH_BASE * reorganising * (1 - 0.5 * (z50(out.attrs.discipline, centerOf("discipline")) + z50(inc.attrs.discipline, centerOf("discipline")))) * (rushed ? 2 : 1),
 					);
 					const botched = state.phase !== "interval" && bandRngFor().chance(p);
 					sink.emit({ kind: "band", side, outgoing: out.id, incoming: inc.id, ...(botched ? { botched: true as const } : {}) });
 					team.band = null;
+					refreshMarks(state, side);
+					refreshMarks(state, otherSide(side));
+					// The defence's Warden "has just been orbiting against a player who is now gone and must reacquire a new one" (10.3).
+					if (state.possession.side === side) {
+						const opposing = wardenOf(state, otherSide(side));
+						if (opposing) opposing.reacquireUntilT = state.t + Math.max(0, REACQUIRE_SEC - REACQUIRE_SWING * z50(opposing.attrs.laneReading, centerOf("laneReading")));
+					}
 					if (botched) hooks.onCrowding(side, inc);
 				}
 			} else band.phaseT = state.elapsedSec;
@@ -271,7 +285,11 @@ const decideBand = (state: MatchState, side: Side): void => {
 	if (state.t - team.lastBandT < BAND_MIN_GAP_SEC) return;
 	const load = w.orbitLoadRevs >= trig.orbitLoadTrigger;
 	const tired = w.fatigue >= trig.fatigueTrigger;
-	const eager = trig.eager && team.attackCall.playId === "bandSwitchAttack" && state.possession.side === side;
+	// An eager switch is timed to the cone, not to the call: the fresh Warden steps in as the shelf opens.
+	const shelf = team.attackCall.targets.S1;
+	const shelfBearing = bearingFromOffset(team.rushing ? state.heading : team.holdHeading, state.dir, shelf.offsetDeg);
+	const opening = timeUntilOpen(shelfBearing, state.heading, state.dir, state.rs.practicalHalfAngleDeg, state.rs.rotationDegPerSec) <= BAND_TIMING_SEC;
+	const eager = trig.eager && team.attackCall.playId === "bandSwitchAttack" && state.possession.side === side && opening;
 	if (!load && !tired && !eager) return;
 	const cands = team.onPitch
 		.map((id) => player(state, id))

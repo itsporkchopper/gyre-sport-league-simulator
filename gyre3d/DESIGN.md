@@ -22,7 +22,11 @@ The user requested a premium real-life television broadcast presentation. The ar
   marked pitch, clock numerals, coping/gates, Collar, Ring, Cinder and Verge.
 - A rotating physical Keep, open Window and opposite Spout, roof and Halo.
 - Articulated procedural athletes: gait, throws, holds, blocks, gate visibility,
-  contrasting Warden armbands, ball at its authoritative position/height.
+  contrasting Warden armbands, ball on its authoritative trajectory. A held ball
+  is the one exception: the engine records possession on the carrier's own
+  vertical axis at hand height, which is inside their head, so the rig shifts it
+  into the hands that hold it -- under a quarter of a metre in plan, faded in
+  with the gather and out through a throw's launch window (`rig/carry.ts`).
 - Fifteen selectable camera angles (broadcast, reverse, tactical, overhead,
   skycam, ball, player, chase, Warden, courtside, rail, Window cam, Spout cam,
   long lens, drone) plus drag/zoom orbit, and an auto director (`camera.ts`)
@@ -47,7 +51,11 @@ The user requested a premium real-life television broadcast presentation. The ar
 `match.ts` adapts seeded teams and engine APIs; `simulation.worker.ts` performs
 bounded work; `playback.ts` owns replay time/history; `arena.ts`, `athlete.ts`
 and `viewer.ts` own presentation; `camera.ts` owns the shot catalogue and the
-auto director as renderer-free math; `main.ts` and `style.css` own the interface.
+auto director as renderer-free math; `broadcast/shell.ts` and
+`broadcast/shell.css` own the television interface, mounted over a
+`BroadcastSource` so the standalone page (`main.ts`, its own simulation worker)
+and the franchise app (`franchise/broadcast.ts`, the league worker's fixture)
+show the identical broadcast; `style.css` is only the standalone page frame.
 The worker captures at 20 Hz using the live API; replay is a sampled live feed,
 not the lossless film collector. Event history remains complete. Only state at
 or before the playhead may enter stats, commentary or scoreboard. Renderer

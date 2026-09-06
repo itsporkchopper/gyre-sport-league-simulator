@@ -18,7 +18,12 @@ import { goldenRequests } from "./fixtures/teams";
 // momentum, the tempo and anchorEarly levers, closing sevens by margin, the
 // `play` event, a defence fork keyed on the defending side, and the
 // boxed-out band handoff fix) moved the stream; calibration still passes.
-export const GOLDEN = "a2eb9455";
+// 2026-09-06, AI 2: defender attention and drift, cuts timed to the window,
+// the two-beat lookahead, help and switch on coach-assigned marks, the Warden
+// reacquire cost, clock and foul management, and possession re-calls on the
+// `play:<team>:<poss>:w<n>` fork moved the stream again (baseline behaviour,
+// not a gated layer); every original band still passes at 400 matches.
+export const GOLDEN = "ffed26ac";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

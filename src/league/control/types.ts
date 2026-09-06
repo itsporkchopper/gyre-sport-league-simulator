@@ -10,7 +10,9 @@
  */
 
 import type { LineupInput } from "../../engine/types";
-import type { TacticsOverride } from "../../tactics/types";
+import type { Contingency, PressPolicy } from "../../tactics/gamePlan";
+import type { AttackPlayId, DefencePlayId } from "../../tactics/playbook";
+import type { FormationId, TacticsOverride } from "../../tactics/types";
 import type { Role, SlotId } from "../../team/types";
 import type { LeaguePhase } from "../phases";
 import type { TradeEvaluation } from "../trades";
@@ -93,8 +95,33 @@ export interface AdvanceReport {
 	legalActions: ObsLegalAction[];
 }
 
-export type ObsSection = "clock" | "you" | "pending" | "standings" | "upcoming" | "recent" | "leaders" | "freeAgents" | "news" | "legal" | "offers" | "coaches";
-export const OBS_SECTIONS: readonly ObsSection[] = ["clock", "you", "pending", "standings", "upcoming", "recent", "leaders", "freeAgents", "news", "legal", "offers", "coaches"];
+export type ObsSection = "clock" | "you" | "pending" | "standings" | "upcoming" | "recent" | "leaders" | "freeAgents" | "news" | "legal" | "offers" | "coaches" | "plan";
+export const OBS_SECTIONS: readonly ObsSection[] = ["clock", "you", "pending", "standings", "upcoming", "recent", "leaders", "freeAgents", "news", "legal", "offers", "coaches", "plan"];
+
+/** The coach's intended plan for the next fixture (gamePlan.ts), read without the match-time noise. */
+export interface ObsPlan {
+	fixtureId: string;
+	opponent: string;
+	formation: FormationId;
+	pace: number;
+	shotMix: number;
+	exploit: { slot: SlotId; reason: string } | null;
+	protect: { slot: SlotId; reason: string } | null;
+	marks: Partial<Record<SlotId, SlotId>>;
+	press: PressPolicy;
+	contingencies: Contingency[];
+	notes: string[];
+}
+
+/** One side's tactical line of a box: what was called, what it produced, and the bench's notes when events were kept. */
+export interface TacticalLine {
+	plays: Record<AttackPlayId, number>;
+	pointsByPlay: Record<AttackPlayId, number>;
+	sets: Record<DefencePlayId, number>;
+	pointsConcededBySet: Record<DefencePlayId, number>;
+	recalls: number;
+	notes: string[];
+}
 
 export interface ObsCoach {
 	id: string;
@@ -285,6 +312,8 @@ export interface Observation {
 	offers?: ObsOffer[];
 	/** Coaches available to hire this offseason. */
 	coaches?: ObsCoach[];
+	/** The coach's plan for the next fixture; null with no fixture ahead, omitted in compact observations. */
+	plan?: ObsPlan | null;
 }
 
 export interface PlayerDetail {
@@ -339,6 +368,7 @@ export interface BoxScoreView {
 	byTurn: { turn: number; home: number; away: number }[];
 	method: string;
 	hasEvents: boolean;
+	tactical?: { home: TacticalLine; away: TacticalLine };
 }
 
 export interface PlayByPlayView {

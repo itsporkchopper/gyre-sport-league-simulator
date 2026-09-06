@@ -102,6 +102,27 @@ describe("play selection", () => {
 		}
 	});
 
+	it("a second window favours the simple play", () => {
+		const meets = (s: Situation): number => {
+			let n = 0;
+			for (let i = 0; i < 300; i++) if (chooseAttackPlay(profile, s, new Rng(`w:${i}`)) === "meet") n++;
+			return n;
+		};
+		expect(meets(situation({ windowsSeen: 1 }))).toBeGreaterThan(meets(situation()));
+	});
+
+	it("an opponent in foul trouble lifts the Cinder plays", () => {
+		const inside = (s: Situation): number => {
+			let n = 0;
+			for (let i = 0; i < 300; i++) {
+				const play = chooseAttackPlay(profile, s, new Rng(`ft:${i}`));
+				if (play === "meet" || play === "trail") n++;
+			}
+			return n;
+		};
+		expect(inside(situation({ oppInFoulTrouble: 1 }))).toBeGreaterThan(inside(situation()));
+	});
+
 	it("trailing late lifts the double shelf", () => {
 		const count = (s: Situation): number => {
 			let n = 0;
@@ -150,6 +171,11 @@ describe("presence-gated layers in a match", () => {
 		const again = gyreEngine.simulate(fixtureRequest("g", { home: cfg, away: cfg }), new Rng("layers"));
 		expect(on).toEqual(again);
 		expect(on.events).not.toEqual(base.events);
+		// The adaptive coach leaves notes at the interval and none exist without him.
+		const notes = on.events!.filter((e) => e.kind === "plan");
+		expect(notes.length).toBeGreaterThan(0);
+		expect(notes.every((e) => e.kind === "plan" && Array.isArray(e.notes))).toBe(true);
+		expect(base.events!.some((e) => e.kind === "plan")).toBe(false);
 	});
 
 	it("slot ids cover the seven roles", () => {

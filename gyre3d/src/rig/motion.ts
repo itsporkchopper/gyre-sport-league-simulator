@@ -1,5 +1,5 @@
 import { MathUtils as M, Vector3 as V } from "three";
-import { gaitProfile, phaseOffset, sampleFoot } from "./gait";
+import { footLead, gaitProfile, phaseOffset, sampleFoot } from "./gait";
 interface TrackedPlayer { id: string; pos: { x: number; y: number }; visible: boolean; facing?: number; action?: string; vel?: { x: number; y: number } }
 export interface TrackedFoot { point: [number,number,number]; contact: boolean; pitch: number; yaw: number; step: number }
 export interface MotionFrame { time: number; distance: number; cycle: number; facing: number; speed: number; feet: TrackedFoot[] }
@@ -48,7 +48,9 @@ export class MotionTrack {
     // stance and the trailing foot in mid-swing. A walker or a standing player
     // keeps the planted start, where both feet in contact is a real phase.
     if(!plans.length){
-     const first=phaseOffset(p.id)>.5?1:0, running=profile.run>.5 && pace>.5, reach=Math.min(.48,profile.stride*profile.duty/2);
+     const first=phaseOffset(p.id)>.5?1:0, running=profile.run>.5 && pace>.5;
+     // Shared with the pose solver: a running foot is planted close to underneath.
+     const reach=Math.min(.48,profile.stride*profile.duty*footLead(profile.run));
      for(let i=0;i<2;i++){
       const lateral=new V(i ? .09:-.09,0,0).applyAxisAngle(up,-facing*Math.PI/180);
       const leads=(i+first)%2===0;
@@ -75,12 +77,12 @@ export class MotionTrack {
      const overextended=new V(...foot.point).distanceTo(pos)>.60;
      if(foot.contact && ((pace>.12 && t>=plan.next) || overextended) && (profile.run>.5 || other.foot.contact || overextended)){
       const recovering=pace<=.12,stepProfile=recovering ? gaitProfile(1):profile,stepPeriod=recovering ? .7:period;
-      plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=t+stepPeriod*(1-stepProfile.duty);plan.yawFrom=foot.yaw;foot.contact=false;foot.step++;plan.target=pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(.48,plan.stride*plan.duty/2)*M.smoothstep(pace,0,.3));
+      plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=t+stepPeriod*(1-stepProfile.duty);plan.yawFrom=foot.yaw;foot.contact=false;foot.step++;plan.target=pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(.48,plan.stride*plan.duty*footLead(stepProfile.run))*M.smoothstep(pace,0,.3));
      }
      if(!foot.contact){
       const u=M.clamp((t-plan.start)/(plan.land-plan.start),0,1);
       const remaining=Math.max(0,plan.land-t);
-      const lead=Math.min(.48,plan.stride*plan.duty/2)*M.smoothstep(pace,0,plan.pace);
+      const lead=Math.min(.48,plan.stride*plan.duty*footLead(gaitProfile(plan.pace).run))*M.smoothstep(pace,0,plan.pace);
       const desired=pos.clone().add(lateral).addScaledVector(velocity,remaining).addScaledVector(direction,lead);
       // Retarget early swing continuously; the final approach has a fixed endpoint.
       if(u<.8){const change=desired.sub(plan.target);const limit=subDt*5;if(change.length()>limit)change.setLength(limit);plan.target.add(change);}

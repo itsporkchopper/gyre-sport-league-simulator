@@ -44,6 +44,14 @@ describe("presence gates", () => {
 		expect(b).toEqual(a);
 	});
 
+	it("an empty plan override is inert and a pinned exploit is not", () => {
+		const a = gyreEngine.simulate(fixtureRequest("g"), new Rng("gate"));
+		const b = gyreEngine.simulate(fixtureRequest("g", { home: { tactics: { plan: {} } }, away: { tactics: { plan: {} } } }), new Rng("gate"));
+		expect(b).toEqual(a);
+		const c = gyreEngine.simulate(fixtureRequest("g", { home: { tactics: { plan: { exploit: "S2", press: "always" } } } }), new Rng("gate"));
+		expect(c).not.toEqual(a);
+	});
+
 	it("no injury events without the injury layer", () => {
 		const r = gyreEngine.simulate(fixtureRequest(), new Rng("gate"));
 		expect(r.events!.some((e) => e.kind === "injury")).toBe(false);

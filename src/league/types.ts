@@ -18,6 +18,7 @@ import type { Player } from "../player/types";
 import type { RngState } from "../rng/Rng";
 import type { PlayerStatLine, TeamStatLine } from "../stats/types";
 import type { CoachIdentity } from "../tactics/coach";
+import type { TacticalMemory } from "./memory";
 import type { TacticsOverride } from "../tactics/types";
 import type { SlotId } from "../team/types";
 import type { LeagueConfig } from "./config";
@@ -458,6 +459,8 @@ export interface LeagueState {
 	tradeOffers?: TradeOffer[];
 	/** `season:round:original` to owner, for picks that have changed hands. */
 	pickOwnership?: Record<string, string>;
+	/** What each club has learned against each opponent this season (memory.ts); absent is no memory. */
+	tacticalMemory?: Record<string, Record<string, TacticalMemory>>;
 	nextOfferSeq?: number;
 	history: LeagueHistory;
 	transactions: Transaction[];

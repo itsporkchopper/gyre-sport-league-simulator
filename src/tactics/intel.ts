@@ -9,7 +9,7 @@
  */
 
 import { PPR_ANCHOR } from "../engine/positional/constants";
-import type { PlayId } from "./playbook";
+import type { AttackPlayId, DefencePlayId, PlayId } from "./playbook";
 
 export interface Tally {
 	pts: number;
@@ -25,6 +25,17 @@ export interface MatchIntel {
 	/** How often the opponent has opened with each attack play: the shape the defence can read. */
 	oppPlays: Map<PlayId, number>;
 	hot: Map<string, number>;
+	/** Each opposing shooter's shots by edge: the tendency the Warden shades against. */
+	edge: Map<string, { leading: number; trailing: number }>;
+	/** How often each opposing defender has been beaten (a completed pass to his mark in the cone, or a score by his mark). */
+	beaten: Map<string, number>;
+}
+
+/** A prior carried in from outside the match (the league's head-to-head memory), shrunk to `weight` pseudo-possessions. */
+export interface IntelPrior {
+	ppr: Partial<Record<AttackPlayId, Tally>>;
+	conceded: Partial<Record<DefencePlayId, Tally>>;
+	weight: number;
 }
 
 export const BANDIT_GAIN = 0.35;
@@ -32,14 +43,56 @@ export const BANDIT_SHRINK_K = 4;
 export const BANDIT_CLAMP = 1.3;
 export const HOT_ALPHA = 0.3;
 
-export const createMatchIntel = (): MatchIntel => ({
-	ownPpr: new Map(),
-	oppShots: { leading: 0, trailing: 0, shelf: 0, pivot: 0, warden: 0 },
-	oppSpoutPress: { pressed: 0, scores: 0 },
-	oppConcededByPlay: new Map(),
-	oppPlays: new Map(),
-	hot: new Map(),
-});
+export const createMatchIntel = (prior?: IntelPrior): MatchIntel => {
+	const intel: MatchIntel = {
+		ownPpr: new Map(),
+		oppShots: { leading: 0, trailing: 0, shelf: 0, pivot: 0, warden: 0 },
+		oppSpoutPress: { pressed: 0, scores: 0 },
+		oppConcededByPlay: new Map(),
+		oppPlays: new Map(),
+		hot: new Map(),
+		edge: new Map(),
+		beaten: new Map(),
+	};
+	if (prior && prior.weight > 0) {
+		const seed = (into: Map<PlayId, Tally>, from: Partial<Record<PlayId, Tally>>): void => {
+			for (const [id, t] of Object.entries(from) as [PlayId, Tally][]) {
+				if (t.poss <= 0) continue;
+				into.set(id, { pts: (t.pts / t.poss) * prior.weight, poss: prior.weight });
+			}
+		};
+		seed(intel.ownPpr, prior.ppr);
+		seed(intel.oppConcededByPlay, prior.conceded);
+	}
+	return intel;
+};
+
+/** Shots by edge before a shooter's tendency is read. */
+export const TENDENCY_MIN_SHOTS = 4;
+
+/** Leading-minus-trailing share of a shooter's shots, in [-1, 1]; 0 until the sample is real. */
+export const shooterTendency = (intel: MatchIntel | undefined, playerId: string): number => {
+	const e = intel?.edge.get(playerId);
+	if (!e) return 0;
+	const n = e.leading + e.trailing;
+	if (n < TENDENCY_MIN_SHOTS) return 0;
+	return (e.leading - e.trailing) / n;
+};
+
+export const recordBeaten = (intel: MatchIntel, defenderId: string): void => {
+	intel.beaten.set(defenderId, (intel.beaten.get(defenderId) ?? 0) + 1);
+};
+
+/** The most-beaten of `ids`, ties by id; null when nobody has been beaten. */
+export const mostBeaten = (intel: MatchIntel | undefined, ids: readonly string[]): { id: string | null; beaten: number } => {
+	let best: { id: string | null; beaten: number } = { id: null, beaten: 0 };
+	if (!intel) return best;
+	for (const id of [...ids].sort()) {
+		const b = intel.beaten.get(id) ?? 0;
+		if (b > best.beaten) best = { id, beaten: b };
+	}
+	return best;
+};
 
 /** The defence reads the attack's opening shape once the formation moves; a read of resolved state. */
 export const recordOppPlay = (intel: MatchIntel, play: PlayId): void => {
@@ -102,9 +155,13 @@ export const recordConceded = (intel: MatchIntel, play: PlayId, pts: number): vo
 	intel.oppConcededByPlay.set(play, t);
 };
 
-export const recordOppShot = (intel: MatchIntel, offsetDeg: number, radiusM: number): void => {
+export const recordOppShot = (intel: MatchIntel, offsetDeg: number, radiusM: number, shooterId: string): void => {
 	if (offsetDeg >= 0) intel.oppShots.leading += 1;
 	else intel.oppShots.trailing += 1;
+	const e = intel.edge.get(shooterId) ?? { leading: 0, trailing: 0 };
+	if (offsetDeg >= 0) e.leading += 1;
+	else e.trailing += 1;
+	intel.edge.set(shooterId, e);
 	if (radiusM <= 3) intel.oppShots.warden += 1;
 	else if (radiusM <= 8) intel.oppShots.pivot += 1;
 	else intel.oppShots.shelf += 1;

@@ -123,6 +123,8 @@ export interface TeamStatLine {
 	/** Possessions opened with each attack play and the points they produced (from `play` events). */
 	playsCalled: Record<AttackPlayId, number>;
 	pointsByPlay: Record<AttackPlayId, number>;
+	/** Plays re-called after the Window passed the formation without a shot; opening calls live in `playsCalled`. */
+	recalls: number;
 	/** Possessions defended with each set and the points conceded during them. */
 	setsCalled: Record<DefencePlayId, number>;
 	pointsConcededBySet: Record<DefencePlayId, number>;

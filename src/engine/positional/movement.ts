@@ -19,6 +19,7 @@ import { timeUntilOpen } from "../../geometry/window";
 import { zoneOf } from "../../geometry/zones";
 import { accrueMovement, accrueOrbit, fatigueEffects, recoverBench } from "../../tactics/fatigue";
 import type { FormationTarget } from "../../tactics/formations";
+import { shooterTendency } from "../../tactics/intel";
 import { SLOT_IDS, type SlotId } from "../../team/types";
 import type { Side } from "../events";
 import {
@@ -26,6 +27,12 @@ import {
 	ACCEL_GAIN,
 	ANCHOR_LEAD_DEG,
 	ARRIVE_TOL,
+	CUT_EVAL_SEC,
+	CUT_TRIGGER_M,
+	EDGE_SHADE_DEG,
+	EXPLOIT_CUT_BONUS,
+	HELP_REACT_SEC,
+	HELP_TRIGGER_M,
 	HOT_MARK_TIGHTEN,
 	MARK_STANDOFF,
 	CARRY_SPEED_MULT,
@@ -39,6 +46,7 @@ import {
 	WORKRATE_CHASE,
 	GROUNDBALL_CHASE,
 } from "./constants";
+import { believedPosition, chooseCut, markerOf } from "./marks";
 import { dist, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
 
 // 0.65 m bodies plus interpolation clearance; substeps resolve contact before bodies cross.
@@ -106,6 +114,68 @@ const ballPos = (state: MatchState): Vec2 | null => {
 	return null;
 };
 
+/** The player of `side` marked by `slot`: the assigned mark when one exists, the same slot otherwise. */
+const markOf = (state: MatchState, side: Side, slot: SlotId): PlayerLive | null => {
+	const id = state.teams[side].marks[slot];
+	if (id) {
+		const p = player(state, id);
+		if (p.onPitch) return p;
+	}
+	return slotPlayer(state, otherSide(side), slot);
+};
+
+/** When two marked shooters have crossed, the markers swap men rather than chase across each other. */
+const switchOnCrossing = (state: MatchState, side: Side): void => {
+	const team = state.teams[side];
+	const m1 = markOf(state, side, "S1");
+	const m2 = markOf(state, side, "S2");
+	const d1 = slotPlayer(state, side, "S1");
+	const d2 = slotPlayer(state, side, "S2");
+	if (!m1 || !m2 || !d1 || !d2 || m1 === m2) return;
+	const off = (p: PlayerLive): number => offsetFromHeading(polarOf(p.pos).bearing, state.heading, state.dir);
+	if ((off(m1) - off(m2)) * (off(d1) - off(d2)) < 0) {
+		team.marks = { ...team.marks, S1: m2.id, S2: m1.id };
+	}
+};
+
+/**
+ * Help and recover: when the carrier is a threat and his nearest defender has
+ * been beaten, the nearest free defender closes after a beat that shrinks
+ * with his lane reading. Returns the helper, or null.
+ */
+const helperFor = (state: MatchState, side: Side): PlayerLive | null => {
+	const team = state.teams[side];
+	if (state.ball.kind !== "held") {
+		team.helpSinceT = -1;
+		return null;
+	}
+	const c = player(state, state.ball.by);
+	if (c.side === side) {
+		team.helpSinceT = -1;
+		return null;
+	}
+	const cp = polarOf(c.pos);
+	const threat = cp.r <= state.rs.cinderRadiusM + 1.5 && Math.abs(offsetFromHeading(cp.bearing, state.heading, state.dir)) <= state.rs.practicalHalfAngleDeg;
+	const defenders = onPitchPlayers(state, side).filter((d) => d.mode === "formation" || d.mode === "ball");
+	const nearest = defenders.reduce((best, d) => Math.min(best, dist(d.pos, c.pos)), Number.POSITIVE_INFINITY);
+	if (!threat || nearest <= HELP_TRIGGER_M) {
+		team.helpSinceT = -1;
+		return null;
+	}
+	if (team.helpSinceT < 0) team.helpSinceT = state.t;
+	const free = defenders
+		.filter((d) => !d.isWarden && d.slot !== null)
+		.filter((d) => {
+			const mark = d.slot ? markOf(state, side, d.slot) : null;
+			return !mark || Math.abs(offsetFromHeading(polarOf(mark.pos).bearing, state.heading, state.dir)) > state.rs.practicalHalfAngleDeg;
+		})
+		.sort((a, b) => dist(a.pos, c.pos) - dist(b.pos, c.pos) || a.id.localeCompare(b.id));
+	const helper = free[0];
+	if (!helper) return null;
+	const react = HELP_REACT_SEC * (1 - z50(helper.attrs.laneReading, centerOf("laneReading")));
+	return state.t - team.helpSinceT >= react ? helper : null;
+};
+
 /** Assign targets to every on-pitch player for this tick. */
 export const assignTargets = (state: MatchState): void => {
 	const possSide = state.possession.side;
@@ -127,6 +197,10 @@ export const assignTargets = (state: MatchState): void => {
 		const call = attacking ? team.attackCall : team.defenceCall;
 		const opp = otherSide(side);
 		const ball = ballPos(state);
+		const half = state.rs.practicalHalfAngleDeg;
+		if (!attacking) switchOnCrossing(state, side);
+		const helper = attacking ? null : helperFor(state, side);
+		const helperMark = helper?.slot ? markOf(state, side, helper.slot) : null;
 		for (const id of team.onPitch) {
 			const p = player(state, id);
 			if (p.mode === "gate" || p.mode === "off" || p.mode === "procedure") continue;
@@ -165,7 +239,46 @@ export const assignTargets = (state: MatchState): void => {
 				continue;
 			}
 			if (attacking) {
-				p.target = targetVec(state, side, ft, team.holdHeading, team.rushing);
+				const base = targetVec(state, side, ft, team.holdHeading, team.rushing);
+				// A marked shooter on the rush picks a cut along the arc timed to the window (8.2); still formations do not cut.
+				if ((slot === "S1" || slot === "S2") && team.rushing && p.mode === "formation") {
+					let marker: PlayerLive | null = null;
+					let nearest = MARK_STANDOFF + CUT_TRIGGER_M;
+					for (const d of onPitchPlayers(state, opp)) {
+						const x = dist(d.pos, base);
+						if (x <= nearest) {
+							nearest = x;
+							marker = d;
+						}
+					}
+					if (marker) {
+						const formation = polarOf(base);
+						if (!p.cut || state.t - p.cut.evalT >= CUT_EVAL_SEC) {
+							const current = p.cut ? { r: formation.r, bearing: wrapDeg(formation.bearing + p.cut.deg) } : null;
+							const myMarker = markerOf(state, opp, p.id);
+							const chosen = chooseCut({
+								formation,
+								current,
+								marker: marker.pos,
+								heading: state.heading,
+								dir: state.dir,
+								rs: state.rs,
+								windowTiming: p.attrs.windowTiming,
+								tolDeg: ft.tolDeg ?? 15,
+								exploitBonus: myMarker && team.exploitSlot !== null && myMarker.slot === team.exploitSlot ? EXPLOIT_CUT_BONUS : 0,
+							});
+							p.cut = { deg: signedDelta(formation.bearing, chosen.bearing), evalT: state.t };
+						}
+						p.target = vecOf({ r: formation.r, bearing: wrapDeg(formation.bearing + p.cut.deg) });
+						continue;
+					}
+				}
+				p.cut = null;
+				p.target = base;
+				continue;
+			}
+			if (helper && p.id === helper.id) {
+				p.target = goalSideOf(ball ?? p.pos, MARK_STANDOFF);
 				continue;
 			}
 			// Defence.
@@ -179,21 +292,25 @@ export const assignTargets = (state: MatchState): void => {
 						p.target = null;
 						continue;
 					}
-					const shade = Math.max(-state.rs.practicalHalfAngleDeg, Math.min(state.rs.practicalHalfAngleDeg, co));
-					offset = shade * (1 - 0.6 * call.ownAxis);
+					const shade = Math.max(-half, Math.min(half, co));
+					// The Warden shades by the shooter's own edge tendency once he has seen enough of him.
+					offset = Math.max(-half, Math.min(half, shade * (1 - 0.6 * call.ownAxis) + EDGE_SHADE_DEG * shooterTendency(team.intel, c.id)));
 				}
 				const want = bearingFromOffset(state.heading, state.dir, offset);
 				// Hysteresis: a Warden does not chase every twitch of the carrier's bearing.
-				if (p.target && Math.abs(signedDelta(polarOf(p.target).bearing, want)) < WARDEN_TARGET_HYSTERESIS_DEG && Math.abs(polarOf(p.target).r - ft.r) < 0.2) continue;
+				// A Warden reacquiring after the attack switched bands (10.3) retargets sluggishly.
+				const hysteresis = state.t < p.reacquireUntilT ? 2 * WARDEN_TARGET_HYSTERESIS_DEG : WARDEN_TARGET_HYSTERESIS_DEG;
+				if (p.target && Math.abs(signedDelta(polarOf(p.target).bearing, want)) < hysteresis && Math.abs(polarOf(p.target).r - ft.r) < 0.2) continue;
 				p.target = vecOf({ r: ft.r, bearing: want });
 				continue;
 			}
 			if (slot === "S1" || slot === "S2") {
-				const mark = slotPlayer(state, opp, slot);
+				const mark = markOf(state, side, slot);
 				if (mark && !(state.ball.kind === "held" && state.ball.by === mark.id)) {
 					// A hot hand is a defensive fact (intel.ts): the marker tightens on him.
 					const heat = team.intel ? Math.max(0, team.intel.hot.get(mark.id) ?? 0) : 0;
-					p.target = goalSideOf(mark.pos, MARK_STANDOFF * (1 - HOT_MARK_TIGHTEN * heat));
+					const believed = believedPosition(mark, p.attrs.shadowing, state.heading, state.dir, half);
+					p.target = goalSideOf(believed, MARK_STANDOFF * (1 - HOT_MARK_TIGHTEN * heat));
 					continue;
 				}
 			}
@@ -213,7 +330,23 @@ export const assignTargets = (state: MatchState): void => {
 					const other = slot === "P1" ? slotPlayer(state, side, "P2") : slotPlayer(state, side, "P1");
 					const mine = dist(p.pos, c.pos);
 					if (!other || mine <= dist(other.pos, c.pos)) {
+						// While a helper has the carrier, the beaten man recovers to the helper's vacated mark.
+						if (helper && helperMark) {
+							p.target = goalSideOf(believedPosition(helperMark, p.attrs.shadowing, state.heading, state.dir, half), MARK_STANDOFF);
+							continue;
+						}
 						p.target = goalSideOf(c.pos, MARK_STANDOFF);
+						continue;
+					}
+				}
+			}
+			// The wide Pivot picks up the Runner when he comes to the leading edge (10.1: "fills whichever zone has a vacancy").
+			if (slot === "P2") {
+				const mark = markOf(state, side, "P2");
+				if (mark && mark.slot === "R" && !(state.ball.kind === "held" && state.ball.by === mark.id)) {
+					const mp = polarOf(mark.pos);
+					if (mp.r <= state.rs.cinderRadiusM + 2 && Math.abs(offsetFromHeading(mp.bearing, state.heading, state.dir)) <= half + 15) {
+						p.target = goalSideOf(believedPosition(mark, p.attrs.shadowing, state.heading, state.dir, half), MARK_STANDOFF);
 						continue;
 					}
 				}

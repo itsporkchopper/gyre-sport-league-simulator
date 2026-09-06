@@ -14,8 +14,10 @@ import { buildDepthChart, lineupIds } from "../team/roles";
 import type { TacticsOverride } from "../tactics/types";
 import { matchdaySquad, type MatchdaySquad } from "./availability";
 import { coachOf } from "./coaches";
+import { familiarity } from "./learning";
+import { intelPriorOf, tacticalMemoryOf } from "./memory";
 import { isHuman } from "./roster";
-import { scoutingReportOf } from "./scouting";
+import { scoutMatchesFor, scoutingReportOf } from "./scouting";
 import type { Fixture } from "./schedule";
 import type { LeagueState, MatchStage, PreparedMatch } from "./types";
 
@@ -39,9 +41,13 @@ const sideInput = (state: LeagueState, teamId: string, opponentId: string, squad
 	let coachInput: CoachInput | undefined;
 	if (coach) {
 		const { teamId: _t, hired: _h, record: _r, ...identity } = coach;
-		coachInput = { identity };
-		const scouting = scoutingReportOf(state, opponentId);
+		// A system takes seasons to install: the imprint grows with tenure.
+		coachInput = { identity: { ...identity, imprint: identity.imprint * familiarity(state.season - coach.hired) } };
+		// The staff's quality sets how many matches of tape they read.
+		const scouting = scoutingReportOf(state, opponentId, scoutMatchesFor(coach.scouting));
 		if (scouting) coachInput.scouting = scouting;
+		const memory = intelPriorOf(tacticalMemoryOf(state, teamId, opponentId), coach.adaptability);
+		if (memory) coachInput.memory = memory;
 	}
 	const tactics = tacticsFor(team, squad);
 	return {

@@ -10,6 +10,7 @@ import type { CameraMode, DirectorStyle, ReplayRequest, Shot } from "./camera";
 import type { MatchEvent, MatchSnapshot, MatchSpec } from "./match";
 
 export type { CameraMode, DirectorStyle, ReplayRequest, Shot };
+const ZERO = new T.Vector3();
 /** What the director needs beyond the snapshot: the event history, the replay state and what the host can do. */
 export interface RenderContext {
 	events?: readonly MatchEvent[];
@@ -160,8 +161,15 @@ export class Viewer {
 		for (const p of snapshot.players) this.athletes.get(p.id)?.update(p, snapshot, p.id === this.selected, this.numbers);
 		this.ball.visible = snapshot.ball.visible && !!snapshot.ball.pos; this.ballMarker.visible = this.ball.visible;
 		if (snapshot.ball.pos) {
-			this.ball.position.set(...toWorld(snapshot.ball.pos, snapshot.ball.height));
-			this.ballMarker.position.set(...toWorld(snapshot.ball.pos, 0.065));
+			// The engine's held-ball point is a possession record on the carrier's own axis,
+			// not a hand position, so a ball drawn there floats beside the carrier's ear.
+			// The athlete publishes where it is really held, and keeps publishing it through
+			// a throw's launch window so the ball leaves the hand instead of teleporting to
+			// the release origin. See `rig/carry.ts`.
+			const holder = snapshot.ball.carrier ?? snapshot.ball.flight?.by ?? null;
+			const shift = (holder ? this.athletes.get(holder)?.ballShift : null) ?? ZERO;
+			this.ball.position.set(...toWorld(snapshot.ball.pos, snapshot.ball.height)).add(shift);
+			this.ballMarker.position.set(...toWorld(snapshot.ball.pos, 0.065)).setX(this.ball.position.x).setZ(this.ball.position.z);
 		}
 		if (snapshot.elapsedSec < this.lastTrailTime || snapshot.elapsedSec - this.lastTrailTime > 1) this.trailPoints = [];
 		if (snapshot.elapsedSec !== this.lastTrailTime) {

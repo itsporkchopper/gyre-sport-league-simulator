@@ -13,7 +13,7 @@ try{
  await go("Playoffs");await page.getByRole("heading",{name:"Playoffs",exact:true}).waitFor();await page.screenshot({path:new URL("hub.png",dir).pathname,fullPage:true});
  const opening=JSON.parse(await readFile(new URL("opening.json",dir),"utf8")).state;const own=opening.config.humanTeamId,rival=opening.active.bracket.seeds.find(id=>id!==own);
  await page.locator(`.playoff-contender [data-team="${rival}"]`).first().click();await page.getByRole("heading",{name:opening.teams[rival].name,exact:true}).waitFor();await go("Playoffs");await go("Manage your club");await page.getByRole("heading",{name:opening.teams[own].name,exact:true}).waitFor();await go("Playoffs");
- for(let attempt=0;attempt<3;attempt++){await page.locator(".playoff-next [data-watch]").first().click();await page.locator("#watch-pause").waitFor({timeout:120000});await page.locator("#watch-close").click();await go("Cancel matchday");await idle();}
+ for(let attempt=0;attempt<3;attempt++){await page.locator(".playoff-next [data-watch]").first().click();await page.locator("#watch").waitFor({state:"visible",timeout:120000});await page.locator("#watch-close").click();await go("Cancel matchday");await idle();}
  assert.equal(await page.locator(".playoff-game-log").count(),0);
  await go("Sim next playoff matchday");await idle();assert.equal(await page.locator(".playoff-game-log").count(),2);
  await page.locator(".playoff-game-log summary").first().click();await page.locator(".playoff-game-result").first().click();await page.locator("#detail").waitFor();await go("Close dialog");

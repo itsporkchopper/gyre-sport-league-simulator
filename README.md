@@ -167,39 +167,40 @@ same engine version.
 
 ## Calibration
 
-Every band comes from TDD sections 9.1 and 14 (or is a structural sanity check) and lives in `src/calibrate/targets.ts`. Regenerate the report after any physics or tactical change. The following was measured on engine `0.2.0`, golden `36382607`, on 5 September 2026:
+Every band comes from TDD sections 9.1 and 14 (or is a structural sanity check) and lives in `src/calibrate/targets.ts`. Regenerate the report after any physics or tactical change. The following was measured on engine `0.2.0`, golden `ffed26ac`, on 6 September 2026, after the AI 2 revision (`docs/design/06-ai.md`, Rev 1.1):
 
 ```
 node --run calibrate:match -- gyre 400 --shards=8
 
-gyre match calibration  seed=gyre  n=400  => FAIL
-  PASS    scores per match                     18.41   [15, 25]
-  PASS    total points per match               24.83   [24, 36]
+gyre match calibration  seed=gyre  n=400
+  PASS    scores per match                     18.21   [15, 25]
+  PASS    total points per match               24.68   [24, 36]
   PASS    points per score                      1.35   [1.20, 1.60]
-  PASS    two-point conversion                 18.3%   [15.0%, 40.0%]
-  PASS    one-point conversion                 38.9%   [25.0%, 100.0%]
-  PASS    spout retention                      64.7%   [40.0%, 65.0%]
-  PASS    steps/seconds turnover share         21.0%   [5.0%, 100.0%]
-  PASS    balls over the coping per match       0.36   [0, 3]
-  PASS    wall-pass completion                 66.9%   [0.0%, 90.0%]
-  PASS    mean possession revolutions           0.31   [0, 1.50]
-  PASS    warden orbit revs per Turn (max)     14.38   [0, 15]
-  PASS    two-point share of points            52.7%   [0.0%, 80.0%]
+  PASS    two-point conversion                 19.2%   [15.0%, 40.0%]
+  PASS    one-point conversion                 39.0%   [25.0%, 100.0%]
+  PASS    spout retention                      63.9%   [40.0%, 65.0%]
+  PASS    steps/seconds turnover share         17.2%   [5.0%, 100.0%]
+  PASS    balls over the coping per match       0.54   [0, 3]
+  PASS    wall-pass completion                 68.3%   [0.0%, 90.0%]
+  PASS    mean possession revolutions           0.28   [0, 1.50]
+  PASS    warden orbit revs per Turn (max)     14.41   [0, 15]
+  PASS    two-point share of points            53.6%   [0.0%, 80.0%]
   PASS    warden-contact majors per match          0   [0, 1]
-  PASS    majors per match                      1.54   [0, 4]
-  PASS    cone-open share                      35.5%   [15.0%, 45.0%]
-  PASS    home win share                       51.5%   [42.0%, 58.0%]
-  PASS    margin sd                             9.26   [4, 12]
-  FAIL    stronger roster win share            98.3%   [60.0%, 95.0%]
-  PASS    sudden turn rate                      4.5%   [0.0%, 20.0%]
-  PASS    turns per match (max)                    5   [3, 5]
-  note: mean margin 0.32; strength-gapped pairs 60
+  PASS    majors per match                      1.60   [0, 4]
+  PASS    cone-open share                      33.3%   [15.0%, 45.0%]
+  PASS    home win share                       53.0%   [42.0%, 58.0%]
+  PASS    margin sd                             8.15   [4, 12]
+  PASS    stronger roster win share            93.3%   [60.0%, 95.0%]
+  PASS    sudden turn rate                      5.0%   [0.0%, 20.0%]
+  PASS    turns per match (max)                    4   [3, 5]
+  note: mean margin 0.47; strength-gapped pairs 60
 ```
 
-All 400 matches terminated, including one shootout. Nineteen of twenty strict
-bands pass; stronger rosters won 59 of 60 strength-gapped pairings, exceeding
-the 95% upper band. Match balance is therefore not fully calibrated. No target
-was relaxed. The 60-match loose calibration gate and all 184 tests pass.
+All 400 matches terminated; twenty of twenty strict bands pass. Stronger
+rosters won 56 of 60 strength-gapped pairings (93.3%), inside the band for
+the first time: the player-level reads of the AI 2 revision are mean-zero
+against measured centres, so the smarter engine respects talent without
+amplifying it. No target was relaxed.
 
 `node --run probe:attributes` is the wiring check: for each raw attribute it plays paired arms shifted by 1.5 sd on common random numbers and reports whether the attribute moves the channel its name promises (`src/attributes/claims.ts`). The previous `0.1.0` probe at 150 games per arm found 20 of 28 claims LIVE. That attribute-by-attribute statistical study has not been repeated for `0.2.0`; the old result must not be treated as current validation.
 

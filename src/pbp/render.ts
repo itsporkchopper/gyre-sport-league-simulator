@@ -170,6 +170,10 @@ export const renderPlayByPlay = (events: readonly MatchEvent[], opts: RenderOpti
 				break;
 			case "play":
 				return;
+			case "plan":
+				if (e.notes.length === 0) return;
+				text = `${teamName(e.side)} bench: ${e.notes.join("; ")}.`;
+				break;
 			case "exclusionStart":
 				return;
 			case "exclusionEnd":

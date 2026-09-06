@@ -11,12 +11,12 @@ interface Clip { label: string; action: PlayerAction; speed: number; duration: n
 const actions: Record<PlayerAction, Clip> = {
  idle: { label: "Idle", action: "idle", speed: 0, duration: 4, description: "Neutral stance. Check proportions, the waist seam and sole contact." },
  run: { label: "Run cycle", action: "run", speed: 4, duration: 4, description: "Distance-driven stride. The striped surface travels at the athlete's speed." },
- carry: { label: "Carry", action: "carry", speed: 3, duration: 4, description: "Locomotion with both hands tracking the broadcast ball position." },
- hold: { label: "Hold", action: "hold", speed: 0, duration: 4, description: "The engine holds the ball 1.70 m above the player's position." },
+ carry: { label: "Carry", action: "carry", speed: 3, duration: 4, description: "Running with the ball. It is tucked to the carrying side and the free arm drives with the gait; sweep the speed to watch the two-handed cradle become a one-armed tuck." },
+ hold: { label: "Hold", action: "hold", speed: 0, duration: 4, description: "The engine records possession 1.70 m above the player's position; the rig cradles the ball at the chest. Compare the drawn ball with the possession point." },
  pass: { label: "Pass", action: "pass", speed: 0, duration: 2, description: "Release at 0 s, followed by the production follow-through and recovery." },
  wallPass: { label: "Wall pass", action: "wallPass", speed: 0, duration: 2, description: "Wall-pass release. Shares the broadcast's throwing pose." },
  shot: { label: "Shot", action: "shot", speed: 0, duration: 2, description: "Release at 0 s and the raised shooting follow-through." },
- block: { label: "Block", action: "block", speed: 0, duration: 2, description: "Two-arm blocking reach. Inspect shoulders and elbow bend." },
+ block: { label: "Block", action: "block", speed: 0, duration: 2, description: "A contested ball crossing the athlete. The near arm leads, the trunk turns into it, then the recoil. Inspect shoulders and elbow bend." },
  releaseRecover: { label: "Release & recover", action: "releaseRecover", speed: 1.5, duration: 2, description: "Recovery release with the athlete continuing to move." },
  chase: { label: "Chase", action: "chase", speed: 6, duration: 4, description: "Fast pursuit stride, including flight between foot contacts." },
  procedure: { label: "Gate / procedure", action: "procedure", speed: 1.2, duration: 4, description: "Walking during a gate transition or stopped-clock procedure." },
@@ -41,6 +41,15 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
  if (clipId.endsWith("Gather")) {
   const sampled=sampleGather({from:{x:clipId === "highGather" ? .1:0,y:clipId === "wideGather" ? 1.145:clipId === "lowGather" ? .4:0},height:clipId === "highGather" ? 1.875:.09,startedT:0,durationSec:BALL_GATHER_SECONDS},{pos:{x:0,y:0},vel:{x:0,y:0}},time);
   ball=new Vector3(sampled.pos!.x,sampled.height,-sampled.pos!.y);
+  // The ball is exactly where the engine's gather says at the catch; the carry offset
+  // arrives with the gather rather than snatching the ball out of it. See rig/carry.ts.
+  input.gather=Math.min(1,time/BALL_GATHER_SECONDS);
+ }
+ if (clip.action === "block") {
+  // A block is a play on a particular ball, so the lab has to show one. It crosses the
+  // athlete from their right, at the height the engine allows a contest.
+  ball = new Vector3(.28, 1.94, -.34).addScaledVector(new Vector3(-.62, -1.9, 1.7), time);
+  input.contact = ball;
  }
  if (["pass", "wallPass", "shot", "releaseRecover"].includes(clip.action)) {
   held = false;

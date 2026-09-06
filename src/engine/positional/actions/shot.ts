@@ -26,6 +26,7 @@ import {
 	BLOCK_OTHER_BASE,
 	BLOCK_OTHER_RANGE,
 	BLOCK_OTHER_SKILL,
+	BLOCK_REACQUIRE,
 	BLOCK_SKILL,
 	DEFLECT_IN_P,
 	OVER_COPING_P,
@@ -59,7 +60,7 @@ export interface ShotGeometry {
 	/** Signed offset of the shooter from the heading at release, positive = leading. */
 	offsetDeg: number;
 	/** Warden of the defending side, if in the Ring. `distM` is the distance to the shooter. */
-	warden: { attrs: PlayerLive["attrs"]; bearing: number; r: number; fatigue: number; distM: number } | null;
+	warden: { attrs: PlayerLive["attrs"]; bearing: number; r: number; fatigue: number; distM: number; reacquiring?: boolean } | null;
 	/** Nearest other defender to the shot line near the shooter, if within range. */
 	otherBlocker: { attrs: PlayerLive["attrs"]; perpM: number } | null;
 	shooterBearing: number;
@@ -125,7 +126,7 @@ export const shotProbabilities = (
 			// Warden against Warden in the Ring: the block is a matter of proximity, not reach over the Collar.
 			if (g.warden.distM <= RING_BLOCK_RANGE) {
 				wardenInReach = true;
-				const logit = RING_BLOCK_BASE + BLOCK_SKILL * (g.warden.attrs.blockTiming - shooter.quickRelease) - RING_BLOCK_DIST * g.warden.distM;
+				const logit = RING_BLOCK_BASE + BLOCK_SKILL * (g.warden.attrs.blockTiming - shooter.quickRelease) - RING_BLOCK_DIST * g.warden.distM - (g.warden.reacquiring ? BLOCK_REACQUIRE : 0);
 				pBlockWarden = sigmoid(logit) * fatigueEffects(g.warden.fatigue).reachMult;
 			}
 		} else {
@@ -133,7 +134,7 @@ export const shotProbabilities = (
 			const reachDeg = Math.atan(reachM(g.warden.attrs) / Math.max(1.6, g.warden.r)) / DEG;
 			if (gap <= reachDeg) {
 				wardenInReach = true;
-				const logit = BLOCK_BASE + BLOCK_SKILL * (g.warden.attrs.blockTiming - shooter.quickRelease) - BLOCK_GAP * (gap / reachDeg);
+				const logit = BLOCK_BASE + BLOCK_SKILL * (g.warden.attrs.blockTiming - shooter.quickRelease) - BLOCK_GAP * (gap / reachDeg) - (g.warden.reacquiring ? BLOCK_REACQUIRE : 0);
 				pBlockWarden = sigmoid(logit) * fatigueEffects(g.warden.fatigue).reachMult;
 			}
 		}

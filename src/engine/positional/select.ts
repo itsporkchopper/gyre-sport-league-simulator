@@ -16,17 +16,25 @@ import { centerOf } from "../../attributes/centers";
 import { z50 } from "../../attributes/scale";
 import { bearingFromOffset, offsetFromHeading } from "../../geometry/angles";
 import { wallReflection } from "../../geometry/coping";
+import { timeUntilOpen } from "../../geometry/window";
 import type { Rng } from "../../rng/Rng";
 import { fatigueEffects } from "../../tactics/fatigue";
 import type { ActionKind } from "../../tactics/playbook";
 import { passProbabilities } from "./actions/pass";
+import { clockPosture } from "./clock";
+import { markerOf } from "./marks";
 import {
+	CLOCK_HOLD_EV,
+	CLOCK_HURRY_EV,
 	EV_PER_POINT,
+	EXPLOIT_RECEIVER_BIAS,
+	FOUL_BAIT_EV,
+	FOUL_BAIT_RECEIVER,
 	FORCED_RELEASE_SEC,
 	HOLD_EV_PENALTY,
 	FREEZE_P,
 	HOLD_STEP,
-	KEEP_LANE_CLEARANCE,
+	OPP_ANSWER_SEC,
 	PASS_EV_COST,
 	PASS_MAX_M,
 	P_EST_NOISE,
@@ -51,7 +59,9 @@ import {
 	WALL_PASS_EV_PENALTY,
 } from "./constants";
 import { dist, onPitchPlayers, otherSide, polarOf, radiusOf, secondsLeftMatch, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
-import { locationValue, pScoreFrom, pointsAt } from "./values";
+import { laneClearsKeep, locationValue, pScoreFrom, pointsAt, receiverValue } from "./values";
+
+export { laneClearsKeep };
 
 export type Decision =
 	| { kind: "shot"; action: ActionKind }
@@ -68,16 +78,28 @@ interface Candidate {
 
 const predicted = (p: PlayerLive, sec: number): Vec2 => ({ x: p.pos.x + p.vel.x * sec, y: p.pos.y + p.vel.y * sec });
 
-/** The Keep is a solid 2 m drum at the centre (4.1): a lane through it is no lane. */
-export const laneClearsKeep = (from: Vec2, to: Vec2): boolean => {
-	const dx = to.x - from.x;
-	const dy = to.y - from.y;
-	const len2 = dx * dx + dy * dy;
-	if (len2 < 1e-9) return true;
-	const t = Math.max(0, Math.min(1, -(from.x * dx + from.y * dy) / len2));
-	const cx = from.x + t * dx;
-	const cy = from.y + t * dy;
-	return Math.hypot(cx, cy) >= KEEP_LANE_CLEARANCE;
+const goalSide = (pos: Vec2, standoff: number): Vec2 => {
+	const r = radiusOf(pos);
+	if (r < 1e-6) return pos;
+	const nr = Math.max(1.6, r - standoff);
+	return { x: (pos.x / r) * nr, y: (pos.y / r) * nr };
+};
+
+/** The side's posture toward the Turn clock, from the carrier's point of view: negative burns, positive hurries. */
+export const postureOf = (state: MatchState, c: PlayerLive): number => {
+	const team = state.teams[c.side];
+	const margin = c.side === "home" ? state.score[0] - state.score[1] : state.score[1] - state.score[0];
+	const left = secondsLeftMatch(state);
+	const shelf = team.attackCall.targets.S1;
+	const shelfBearing = bearingFromOffset(team.rushing ? state.heading : team.holdHeading, state.dir, shelf.offsetDeg);
+	return clockPosture({
+		secondsLeftTurn: state.clock,
+		secondsLeftMatch: left,
+		margin,
+		lastPossessionOfMatch: state.turn === state.rs.turns && left < OPP_ANSWER_SEC,
+		timeUntilShelfOpen: timeUntilOpen(shelfBearing, state.heading, state.dir, state.rs.practicalHalfAngleDeg, state.rs.rotationDegPerSec),
+		tempo: team.profile.tempo,
+	});
 };
 
 export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => {
@@ -98,7 +120,20 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 	const bias = (k: ActionKind): number => call.evBias[k] ?? 0;
 	// Tempo: a slow coach values the wait, a fast one the early release. Mean-zero at 0.5.
 	const tempoLean = team.profile.tempo - 0.5;
-	const receiverBias = (m: PlayerLive): number => (m.slot ? (call.receiverBias[m.slot] ?? 0) : 0);
+	const oppSide = otherSide(c.side);
+	// The coach's exploit target and a marker in foul trouble both make the man they mark a better receiver.
+	const receiverBias = (m: PlayerLive): number => {
+		let b = m.slot ? (call.receiverBias[m.slot] ?? 0) : 0;
+		const marker = markerOf(state, oppSide, m.id);
+		if (marker) {
+			if (marker.foulsMajor >= 1) b += FOUL_BAIT_RECEIVER;
+			if (team.exploitSlot !== null && marker.slot === team.exploitSlot) b += EXPLOIT_RECEIVER_BIAS;
+		}
+		return b;
+	};
+	const posture = postureOf(state, c);
+	const burn = Math.max(0, -posture);
+	const hurry = Math.max(0, posture);
 	const cands: Candidate[] = [];
 	const visionEv = VISION_EV * z50(c.attrs.vision, centerOf("vision"));
 	const visionRisk = Math.max(0.3, 1 - VISION_RISK * z50(c.attrs.vision, centerOf("vision")));
@@ -113,7 +148,8 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		// Readers shoot early into the cone; poor readers are as happy on the trailing edge (8.3).
 		const readEv = READ_EDGE_EV * z50(c.attrs.windowTiming, centerOf("windowTiming")) * Math.max(-1, Math.min(1, offset / state.rs.practicalHalfAngleDeg));
 		const earlyEv = tempoLean > 0 ? TEMPO_EARLY_EV * 2 * tempoLean : 0;
-		if (p >= SHOT_MIN_P || mustRelease) cands.push({ decision: { kind: "shot", action: kind }, ev: ev + readEv + earlyEv, risk: 0.2 });
+		const clockEv = CLOCK_HURRY_EV * hurry - 0.5 * CLOCK_HOLD_EV * burn;
+		if (p >= SHOT_MIN_P || mustRelease) cands.push({ decision: { kind: "shot", action: kind }, ev: ev + readEv + earlyEv + clockEv, risk: 0.2 });
 	}
 
 	// Passes.
@@ -124,10 +160,14 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		const probs = passProbabilities(c, m, c.pos, to, opp, { wall: false, outputMult: fx.outputMult, mistakeGain: fx.mistakeGain });
 		const pInt = 1 - probs.interceptors.reduce((acc, i) => acc * (1 - i.p), 1);
 		const pC = probs.pComplete * (1 - pInt);
-		const value = locationValue(state, m, to);
+		const value = receiverValue(state, c, m, to);
 		const kind: ActionKind = m.isWarden ? "dumpToWarden" : "pass";
-		const ev = pC * value - pInt * PPR_ANCHOR - (1 - probs.pComplete) * 0.4 * PPR_ANCHOR + bias(kind) + receiverBias(m) - PASS_EV_COST + visionEv;
-		cands.push({ decision: { kind: "pass", to: m, wall: null, action: kind }, ev, risk: (pInt + 0.3 * (1 - probs.pComplete)) * visionRisk });
+		const risk = (pInt + 0.3 * (1 - probs.pComplete)) * visionRisk;
+		// Burning the clock favours the safe pass; hurrying favours the man on the leading edge.
+		const leading = offsetFromHeading(polarOf(to).bearing, state.heading, state.dir) > 0;
+		const clockEv = (risk < 0.2 ? CLOCK_HOLD_EV * burn : 0) + (leading ? CLOCK_HURRY_EV * hurry : 0);
+		const ev = pC * value - pInt * PPR_ANCHOR - (1 - probs.pComplete) * 0.4 * PPR_ANCHOR + bias(kind) + receiverBias(m) - PASS_EV_COST + visionEv + clockEv;
+		cands.push({ decision: { kind: "pass", to: m, wall: null, action: kind }, ev, risk });
 		// Wall pass for a receiver on the move (10.3 Wall and go).
 		const moving = Math.hypot(m.vel.x, m.vel.y) > 2.0;
 		if (moving && !team.freePassPending) {
@@ -143,7 +183,7 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 				const wInt = 1 - wp.interceptors.reduce((acc, i) => acc * (1 - i.p), 1);
 				const wC = wp.pComplete * (1 - wInt);
 				const wev =
-					wC * locationValue(state, m, wto) -
+					wC * receiverValue(state, c, m, wto) -
 					wInt * PPR_ANCHOR -
 					(1 - wp.pComplete) * 0.4 * PPR_ANCHOR +
 					bias("wallPass") +
@@ -171,16 +211,21 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 			if (cp.r <= state.rs.cinderRadiusM) targets.push(vecOf({ r: state.rs.cinderRadiusM + 0.4, bearing: cp.bearing }));
 			else if (cp.r > state.rs.cinderRadiusM + 2) targets.push(vecOf({ r: mayEnter ? cp.r - 2 : Math.max(state.rs.cinderRadiusM + 0.3, cp.r - 2), bearing: cp.bearing }));
 			targets.push(vecOf({ r: cp.r, bearing: bearingFromOffset(cp.bearing, state.dir, 12) }));
+			// A defender on one major is a man to drive at (7.8: a second major is a dismissal).
+			const troubled = opp.filter((d) => !d.isWarden && d.foulsMajor >= 1 && dist(d.pos, c.pos) <= 4);
+			const baits = troubled.map((d) => goalSide(d.pos, 0.8));
+			targets.push(...baits);
 			for (const tgt of targets) {
 				const d = dist(c.pos, tgt);
 				const end = d <= reach ? tgt : { x: c.pos.x + ((tgt.x - c.pos.x) / d) * reach, y: c.pos.y + ((tgt.y - c.pos.y) / d) * reach };
 				const stripRisk = nearestDef < STRIP_RANGE + 1 ? 0.15 * fx.mistakeGain : 0.05;
-				const ev = locationValue(state, c, end) * (1 - stripRisk) - HOLD_EV_PENALTY * 0.5 + bias("carry");
+				const bait = baits.includes(tgt) ? FOUL_BAIT_EV : 0;
+				const ev = locationValue(state, c, end) * (1 - stripRisk) - HOLD_EV_PENALTY * 0.5 + bias("carry") + bait;
 				cands.push({ decision: { kind: "carry", target: end, action: "carry" }, ev, risk: stripRisk });
 			}
 		}
 		// Hold: wait for the cone.
-		const holdEv = locationValue(state, c, c.pos) - HOLD_EV_PENALTY * (1 + heldSec) - (nearestDef < STRIP_RANGE ? 0.1 * fx.mistakeGain : 0) + bias("hold") - TEMPO_HOLD_EV * 2 * tempoLean;
+		const holdEv = locationValue(state, c, c.pos) - HOLD_EV_PENALTY * (1 + heldSec) - (nearestDef < STRIP_RANGE ? 0.1 * fx.mistakeGain : 0) + bias("hold") - TEMPO_HOLD_EV * 2 * tempoLean + CLOCK_HOLD_EV * burn;
 		cands.push({ decision: { kind: "hold", untilT: state.t + Math.min(HOLD_STEP, Math.max(0.1, secondsLeft - FORCED_RELEASE_SEC)), action: "hold" }, ev: holdEv, risk: 0.05 });
 		// Release and recover: beat a shadowing defender (3.4).
 		if (!releaseUsed && nearestDef < 1.2 && secondsLeft > 1.5) {

@@ -14,6 +14,7 @@ import { standingsTable } from "../standings";
 import { playerName, pushNews, teamAbbrev } from "../support";
 import { refreshWindows } from "../frontOffice";
 import { reviewCoaches } from "../coaches";
+import { learnPlaybooks } from "../learning";
 import { SLOT_IDS, type SlotId } from "../../team/types";
 import type { AwardId, FranchiseSeasonLine, SeasonRecord } from "../types";
 
@@ -64,6 +65,8 @@ export const awardsPhase: PhaseDefinition = {
 			const word = change.to === "contend" ? "declare themselves contenders" : change.to === "rebuild" ? "begin a rebuild" : "will retool";
 			pushNews(state, { importance: "medium", category: "staff", text: `${teamAbbrev(state, change.teamId)} ${word}.`, teamIds: [change.teamId], playerIds: [] });
 		}
+		// Every coach learns from the season's plays before the owners judge him and the boxes are cleared.
+		learnPlaybooks(state);
 		reviewCoaches(state);
 		pushNews(state, { importance: "medium", category: "award", text: `All-League seven: ${SLOT_IDS.map((s) => `${s} ${playerName(state, awards.allLeague[s])} (${teamAbbrev(state, state.careers[awards.allLeague[s]]?.teamId ?? "")})`).join(", ")}.`, teamIds: [], playerIds: SLOT_IDS.map((s) => awards.allLeague[s]) });
 	},

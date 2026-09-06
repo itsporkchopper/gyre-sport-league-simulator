@@ -16,12 +16,15 @@ import { SLOT_IDS, SLOT_ROLE, type Role, type SlotId } from "../../team/types";
 import { coachOf } from "../coaches";
 import { pickOwner } from "../draft";
 import { postureOf } from "../frontOffice";
+import { previewGamePlan } from "./plan";
+import type { MatchBox } from "../types";
+import type { TacticalLine } from "./types";
 import { evaluateTrade, tradeSeasonsOpen } from "../trades";
 import type { Role as RenderRole } from "../../engine/types";
 import { attrsOfPlayer } from "../../team/generate";
 import { roleFits } from "../../team/roles";
 import { PHASE_LABEL } from "../phases";
-import { capSpace, payroll } from "../contracts";
+import { capSpace, contractSeasonOf, payroll } from "../contracts";
 import { legalActions as leagueLegalActions } from "../guards";
 import { boxScore as boxOf, draftBoard, freeAgentPool, rosterView, standings as standingsOf, teamOf, upcomingFor, recentFor } from "../queries";
 import { regularSeasonComplete } from "../effects/regularSeason";
@@ -249,12 +252,15 @@ export const youOf = (state: LeagueState, teamId: string, opts: ObserveOptions):
 	const rank = table.findIndex((r) => r.teamId === teamId);
 	const row = table[rank];
 	const t = team.roster.length >= 7 ? teamOf(state, teamId) : null;
+	const capSeason = contractSeasonOf(state);
 	const you: ObsYou = {
 		teamId,
 		name: team.name,
 		abbrev: team.abbrev,
 		record: { wins: row?.wins ?? 0, losses: row?.losses ?? 0, rank: rank + 1 },
-		payroll: { payroll: payroll(state, teamId), cap: state.config.salaryCap, space: r1(capSpace(state, teamId)), floor: state.config.capFloor },
+		// The books the human is shown are the books `canSign` enforces: in the
+		// off-season phases that is next season, not the one just finished.
+		payroll: { payroll: payroll(state, teamId, capSeason), cap: state.config.salaryCap, space: r1(capSpace(state, teamId, capSeason)), floor: state.config.capFloor },
 		rosterBand: { min: state.config.rosterMin, max: state.config.rosterMax, size: team.roster.length },
 		roster: rosterOf(state, teamId, opts),
 		lineup: team.lineup ? { slots: { ...team.lineup.slots }, bench: [...team.lineup.bench], pinned: true } : { slots: { ...t?.depthChart.starters.slots }, bench: t?.depthChart.bench.slice(0, 5) ?? [], pinned: false },
@@ -357,6 +363,8 @@ export const buildObservation = (state: LeagueState, opts: ObserveOptions = {}):
 	if (sections.has("legal")) obs.legalActions = legalActionsOf(state);
 	if (sections.has("offers")) obs.offers = offersOf(state);
 	if (sections.has("coaches")) obs.coaches = coachPoolOf(state);
+	// The plan is a full read: the bench's intentions are not part of a compact turn.
+	if (sections.has("plan") && !opts.compact) obs.plan = teamId ? previewGamePlan(state, teamId) : null;
 	return obs;
 };
 
@@ -441,6 +449,21 @@ export const boxScoreViewOf = (state: LeagueState, fixtureId: string): BoxScoreV
 		byTurn: box.byTurn.map((t) => ({ turn: t.turn, home: t.home, away: t.away })),
 		method: box.method,
 		hasEvents: box.events !== undefined,
+		tactical: { home: tacticalLineOf(box, "home"), away: tacticalLineOf(box, "away") },
+	};
+};
+
+/** What a side called and what it produced, with the bench's interval notes when the events were kept. */
+const tacticalLineOf = (box: MatchBox, side: "home" | "away"): TacticalLine => {
+	const line = side === "home" ? box.homeLine : box.awayLine;
+	const notes = (box.events ?? []).flatMap((e) => (e.kind === "plan" && e.side === side ? e.notes : []));
+	return {
+		plays: { ...line.playsCalled },
+		pointsByPlay: { ...line.pointsByPlay },
+		sets: { ...line.setsCalled },
+		pointsConcededBySet: { ...line.pointsConcededBySet },
+		recalls: line.recalls ?? 0,
+		notes,
 	};
 };
 

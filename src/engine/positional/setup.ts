@@ -13,6 +13,7 @@ import { labels } from "../../rng/labels";
 import { imprintCoach } from "../../tactics/coach";
 import { applyTacticsOverride, buildCoachProfile } from "../../tactics/coachProfile";
 import { formMatchPlan } from "../../tactics/adjust";
+import { applyGamePlan, applyPlanOverride, buildGamePlan, type GamePlan } from "../../tactics/gamePlan";
 import { createMatchIntel } from "../../tactics/intel";
 import { rollNightForm } from "../../tactics/nightForm";
 import { buildPlayCall } from "../../tactics/playbook";
@@ -22,6 +23,7 @@ import type { ResolvedRuleset } from "../ruleset";
 import type { MatchRequest, TeamInput } from "../types";
 import { emptyTurnLine, type MatchState, type PlayerLive, type TeamLive } from "./state";
 import { toVec } from "../../geometry/angles";
+import { refreshMarks } from "./marks";
 
 const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: Side, rng: Rng): TeamLive => {
 	const attrs: Record<string, GyreAttributes> = {};
@@ -53,6 +55,8 @@ const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: S
 			lastHeading: 0,
 			lastBearing: 0,
 			secsPlayedMatch: 0,
+			reacquireUntilT: 0,
+			cut: null,
 		};
 		state.players.set(p.playerId, live);
 	}
@@ -120,9 +124,17 @@ const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: S
 		sharpenedUntilPossession: 0,
 		lastEntryT: {},
 		lastBandT: -1e9,
+		marks: {},
+		helpSinceT: -1,
+		exploitSlot: null,
+		phase: "setup",
+		planMarks: {},
+		reorganisingUntilPossession: 0,
+		turnPossessions: 0,
+		turnPossessionSec: 0,
 		attrs,
 	};
-	if (input.tacticsConfig?.intel) team.intel = createMatchIntel();
+	if (input.tacticsConfig?.intel) team.intel = createMatchIntel(input.coach?.memory);
 	if (input.tacticsConfig?.nightForm) {
 		const total = 45 * 60;
 		team.nightForm = rollNightForm(
@@ -138,19 +150,39 @@ export const createMatchState = (request: MatchRequest, rs: ResolvedRuleset, rng
 	const holder = { players };
 	const home = buildTeam(holder, request.home, "home", rng.fork(`setup:${request.matchId}:home`));
 	const away = buildTeam(holder, request.away, "away", rng.fork(`setup:${request.matchId}:away`));
-	// Adaptive coaching (presence-gated): a noisy pre-match read of the opponent on its own fork.
+	// Adaptive coaching (presence-gated): a noisy pre-match read of the opponent on its own fork, then the game plan.
 	for (const [team, input, opp] of [
 		[home, request.home, away],
 		[away, request.away, home],
 	] as const) {
-		if (!input.tacticsConfig?.adaptive) continue;
-		const { plan, profile } = formMatchPlan(team.profile, opp.slots as Record<SlotId, string>, opp.attrs, rng.fork(labels.plan(team.teamId)), input.coach?.scouting);
-		team.plan = plan;
-		team.profile = profile;
-		team.attackCall = buildPlayCall("meet", profile, 7);
-		team.defenceCall = buildPlayCall("axisDefence", profile, 7);
+		const override = team.profile.planOverride;
+		let game: GamePlan | null = null;
+		if (input.tacticsConfig?.adaptive) {
+			const { plan, profile } = formMatchPlan(team.profile, opp.slots as Record<SlotId, string>, opp.attrs, rng.fork(labels.plan(team.teamId)), input.coach?.scouting);
+			team.plan = plan;
+			team.profile = profile;
+			game = buildGamePlan({
+				profile,
+				scout: plan.scout,
+				own: { slots: team.slots as Record<SlotId, string>, attrs: team.attrs },
+				opp: { slots: opp.slots as Record<SlotId, string>, attrs: opp.attrs },
+				...(input.coach?.scouting ? { report: input.coach.scouting } : {}),
+			});
+		} else if (override) {
+			// No adaptive coach: the human's pins ride a bare plan that mirrors the profile, so an empty override is inert.
+			const p = team.profile;
+			game = { formation: p.formation, pace: p.tempo, shotMix: p.twoPointBias, exploit: null, protect: null, marks: {}, press: "situational", contingencies: [], notes: [] };
+		}
+		if (!game) continue;
+		if (override) game = applyPlanOverride(game, override);
+		team.profile = applyGamePlan(team.profile, game);
+		if (team.plan) team.plan.game = game;
+		team.exploitSlot = game.exploit?.slot ?? null;
+		team.planMarks = { ...game.marks };
+		team.attackCall = buildPlayCall("meet", team.profile, 7);
+		team.defenceCall = buildPlayCall("axisDefence", team.profile, 7);
 	}
-	return {
+	const state: MatchState = {
 		rs,
 		t: 0,
 		elapsedSec: 0,
@@ -166,7 +198,7 @@ export const createMatchState = (request: MatchRequest, rs: ResolvedRuleset, rng
 		ball: { kind: "dead", reason: "apparatus" },
 		players,
 		teams: { home, away },
-		possession: { side: null, startT: 0, startHeading: 0, index: 0, shots: 0, passes: 0, openSec: 0 },
+		possession: { side: null, startT: 0, startHeading: 0, index: 0, shots: 0, passes: 0, openSec: 0, windowsSeen: 0 },
 		stoppage: null,
 		advantage: null,
 		score: [0, 0],
@@ -177,4 +209,7 @@ export const createMatchState = (request: MatchRequest, rs: ResolvedRuleset, rng
 		sudden: false,
 		matchSeconds: 0,
 	};
+	refreshMarks(state, "home");
+	refreshMarks(state, "away");
+	return state;
 };

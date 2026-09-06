@@ -85,3 +85,96 @@ CMU supplies walking, running and basketball motion capture. Subject 102 lists r
 CMU allows use in projects and commercial products but prohibits selling the raw data itself, including converted data. It also notes noisy toe/hand tracks and that finger/thumb channels were not captured. Therefore this data does not solve ball grip or finger animation automatically. [CMU usage and data notes](https://mocap.cs.cmu.edu/).
 
 Recommendation: correct cycle timing, event alignment and transitions first; then use selected motion-capture references to refine silhouettes, torso rotation, foot roll and wrist articulation. Higher mesh detail will not hide an incorrect contact rhythm or a discontinuous release.
+
+## Corrections applied to the rig (2026-09-06)
+
+The cycle work above fixed timing, contact rhythm and release continuity. What it
+did not fix was the body itself, and that is what the poses still read as wrong.
+Three omissions accounted for nearly all of it.
+
+| Omission | What it produced | Correction |
+| --- | --- | --- |
+| The trunk had no orientation. `solvePose` returned points only, and the hips and shoulders were fixed offsets on the athlete's heading | Legs scissored in one plane under a torso square to the direction of travel at every phase. No pelvic rotation, no shoulder counter-rotation, no list toward the swing leg | `Pose` now carries `pelvisQuat`, `chestQuat` and `headQuat`. Hips ride the pelvis frame, shoulders ride the chest frame, and the mesh takes the orientations, so a stride actually turns the body |
+| Arms were IK'd to a point hanging below the shoulder, swung only in `z` | The lead arm straightened and reached out in front at chest height; the hand rose above the shoulder at speed. There was no elbow angle to speak of, only whatever the target distance implied | Arms are built by forward kinematics — shoulder flexion, abduction, humeral rotation, a real elbow angle — then converted to an IK target so bone lengths stay exact. Flexion and elbow are separate speed curves, with a short folded forward swing and a long opened backswing |
+| Every stationary pose was the same locked mannequin | Feet 18 cm apart, knees straight, arms pinned to the ribs, and nothing moved while `speed` was 0 | A ready base: 35 cm stance, toe-out, knee flexion, elbows clear of the ribs. Breathing, settle and weight shift are driven from `input.time` and the player's own phase, so they stay stateless and deterministic and never touch foot placement |
+
+Two further consequences of the engine's own conventions had to be absorbed
+rather than argued with. A held ball sits at `BALL_HAND_HEIGHT` on the athlete's
+own vertical axis, which is exactly where a standing head is; the trunk now
+leans off a ball that is both close and high, and a bounded neck relaxation
+turns the head out of the remaining overlap. And a release has no wind-up to
+animate, so the throw is posed at the instant the engine gives: trunk laid back
+and rotated over a staggered base, throwing shoulder into the aim, whipping
+forward through the follow-through into the recovery blend.
+
+Reaches are no longer a table of cases. The trunk hinge is solved by
+intersecting the arc the shoulders sweep with the sphere of a comfortable arm's
+length from the ball, so a floor gather, a chest carry and an overhead catch all
+come out of one continuous solve, the trunk stops moving as soon as the arms can
+cover the distance, and it never folds past a target that was close to begin
+with.
+
+## Second correction pass: the throw and the stride (2026-09-06)
+
+The first pass fixed the trunk's orientation, gave the arms real joints and replaced
+the locked mannequin. What it did not fix was any of the *motion*: measured against
+the rendered frames rather than against the tests, a release never came forward and a
+run never opened up. Six defects accounted for it.
+
+| Defect | Measurement | Correction |
+| --- | --- | --- |
+| A release was posed by the reach solver, which stands the shoulders a comfortable arm's length off the ball. The engine parks the release point on the athlete's own vertical axis, so the only solution is to lean away from it | The chest sat .333 m *behind* the pelvis at the release and stayed there, to the frame, through .12 s. There was no forward phase anywhere in the throw | A release now has its own trunk: hips already open with the shoulders closed on the ball, the chest whipping through the aim and flexing over the front foot, then the unwind. The chest passes .22 m in front of the pelvis |
+| The reach solver's `want` floor of .30 m was larger than the distance from the shoulders to a ball held at face height, so it moved a trunk that was already in the right place -- and the branch it chose to do that with laid the trunk back | Standing hold: chest .250 m behind the pelvis for a ball the athlete is simply holding | The floor only has to keep the ball out of the chest (.18 m); the ceiling is what protects the arms. The same hold now sits .098 m off vertical |
+| Both arms in the throw were placed at chest-local offsets, and a throwing chest is turned far enough that "in front" is not | The free hand sat .47 m *behind* the athlete for the whole release | Both arms are built on the aim frame: ground bearing, lateral, and the aim vector itself. The free hand leads toward the target and is pulled to the ribs |
+| The release replaced the carry instead of leaving it | Hold to release, in one frame: head .434 m, chest .351 m, free hand .480 m, feet .240 m | The carry is solved first and blended out over .13 s; the head's deference to the ball fades over .05 s, as the ball itself does. Every joint now matches to within a millimetre at the boundary, and to 2 cm where the action ends |
+| The swing foot rose on a symmetric arch, so it was still a quarter of a metre up while it was already reaching forward | Peak lift .480 m at 4 m/s, still .27 m at 85% of the swing | The arch is skewed early and closed before the landing: .30 m peak at 4 m/s, under a third of it left at 85% |
+| The stance was split evenly around the hips, planting a running foot on a nearly straight leg well out in front | .425 m ahead at contact at 4 m/s | `footLead` -- shared by the pose solver and the production footstep planner -- lands a runner at .36 of the stance and pushes the rest behind. The stance travel is unchanged, so the planted foot still holds still in the world |
+
+Two amplitude corrections went with them. Forward shoulder flexion of eighteen
+degrees under a seventy-degree elbow swung the hand half a metre out in front at
+navel height, which is a speed-walker: the hand now rises to 1.29 m at 4 m/s against
+a 1.49 m shoulder. And the head's ball-avoidance is now applied by fading the
+*finished* rotation rather than the crowding that drives it, because scaling the
+input to an iterative constraint that stops as soon as it is satisfied is not a
+smooth function of the scale, and the head jerked as the term died.
+
+The one thing still not animated is anticipation. `HeldAction` is `hold`, `carry` or
+`releaseRecover`; a pass or a shot is executed at the instant it is decided, with
+`releaseT` equal to the tick's own time. The replay buffer does hold frames beyond
+the playhead, but reading them would make the same match render differently live and
+scrubbed, so it is not used. A throw therefore does all of its rotation after the
+ball has gone, and the windows are spread across the .35 s the engine gives the
+action rather than crammed into its first tenth.
+
+Not addressed here: the block still plays a generic two-arm raise rather than
+reaching for the sampled ball, and the engine's held-ball height keeps a carrier's
+hands beside their own head at every speed.
+
+## Third correction pass: the carry (2026-09-06)
+
+The first pass gave the body joints and orientation; the second fixed the throw and
+the stride. Neither touched the carry, and the carry was the worst pose in the game.
+It had one cause, named at the end of the second pass and not acted on: the engine
+records a held ball at `BALL_HAND_HEIGHT` on the carrier's own vertical axis, and the
+rig posed that point literally.
+
+| Defect | Measurement | Correction |
+| --- | --- | --- |
+| Both hands were welded to the possession point, which is exactly where a standing head is | Hands at 1.685 m and z within 3 cm of the spine at every speed from 0 to 7 m/s; head shoved .25 m forward and .08 m sideways for the whole carry to clear a ball inside it | `rig/carry.ts` holds the ball where a hand can be: cradled at the chest standing, tucked to the carrying side at the ribs running. Head-to-ball clearance .265 m -> .46-.62 m, and the head comes back onto the spine |
+| A carrier had no arm swing at all | .001 m of hand travel over a full cycle at 7 m/s, against .908 m running free | One hand keeps the ball at every speed and the other lets go as the athlete breaks into a run. The free arm now swings .87 m at 7 m/s; a walk still carries with both hands |
+| The reach solve assigned the trunk outright, replacing the gait's | Zero pelvic rotation and zero shoulder counter-rotation under legs that were still running; the `carryTurn` clip was pose-identical from 0 s to 8 s through a 90-degree turn | A ball now claims only part of the trunk, and less of it at speed. Shoulder counter-rotation is back at .04-.09 m through the cycle, and the chest leads the pelvis at pace |
+| The trunk chased the rig's own presentation | The bearing and the crouch were read off the offset point, so a tucked ball turned the athlete toward their own ribs | The rig's offset never feeds back: bearing and crouch come from the engine's point, the metric reach from the presented one |
+| A throw jumped the ball to the release origin | The carry held the ball at the chest and the trajectory started on the axis at 1.7 m | The shift is faded out over the throw's .13 s launch window, in the pose and on the drawn ball alike. Every joint and the ball match to within a millimetre at the release frame, at rest and at 4 m/s |
+| The deepest part of a gather came up faster than the ball did | Head at 13 m/s against a ball moving 6.6 m/s, in a single-frame spike, because the hip hinge was pinned at its 1.05 rad clamp | The clamp opens to 1.30 rad, which a floor pickup genuinely needs. The peak is now 11 m/s and no frame exceeds 1.6x the one before it |
+| A block played one generic overhead raise | The same pose whatever the ball did, and a 1.2 m arm drop whose fastest part was in the middle of the .25 s window | The block is posed against the ball the engine says was touched: near arm leading, trunk and gaze turning into it, and an eased recovery that reaches the ready stance exactly at the .25 s boundary |
+
+The offset is presentation and nothing else. The engine's point is unchanged, and the
+displacement in plan stays under a quarter of a metre -- well inside the .55 m the
+engine itself treats as "at the player" for a contact. One value serves the rig and
+the ball mesh, so the ball and the hands cannot disagree: `Pose.carry` is where the
+hands have it, `Pose.ballShift` is what the ball mesh adds to the engine's point, and
+the broadcast, the Player Lab and the lab's own audit all read them.
+
+Not addressed here: the engine still emits a release at the instant it decides the
+action, so there is no anticipation to animate, and a gather is still a .25 s linear
+interpolation that the athlete has to follow at six metres a second.

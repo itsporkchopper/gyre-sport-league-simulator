@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { draftPick } from "../../src/league/actions";
 import { createLeague, advanceSeason, advanceToPhase } from "../../src/league/engine";
-import { runLottery } from "../../src/league/draft";
+import { buildDraftSlots, runLottery } from "../../src/league/draft";
+import { labels } from "../../src/rng/labels";
 import { draftBoard } from "../../src/league/queries";
 import { Rng } from "../../src/rng/Rng";
 import { engine, smallLeague } from "./helpers";
@@ -18,6 +19,19 @@ describe("draft", () => {
 		for (let i = 0; i < 300; i++) if (runLottery(new Rng(`lot:${i}`), entrants, 3)[0] === "w") top++;
 		expect(top).toBeGreaterThan(130);
 		expect(top).toBeLessThan(220);
+	});
+
+	it("every draft slot forks its own stream, including two picks a club holds in one round", () => {
+		// The fork label used to key on the HOLDER and the round, so the moment a
+		// pick changed hands a club holding two first-rounders forked the same
+		// stream twice and made both selections with the same scouting noise --
+		// invariant 1 requires the label to identify the draw site.
+		const order = { lottery: { season: 2, entrants: [], winners: [] }, roundOne: ["t01", "t02", "t03", "t04"], laterRounds: ["t01", "t02", "t03", "t04"] };
+		const owners: Record<string, string> = { "1:t03": "t01" };
+		const slots = buildDraftSlots(order, 2, (round, original) => owners[`${round}:${original}`] ?? original);
+		expect(slots.filter((x) => x.teamId === "t01" && x.round === 1)).toHaveLength(2);
+		const forks = slots.map((slot) => labels.draftPick(2, slot));
+		expect(new Set(forks).size).toBe(slots.length);
 	});
 
 	it("a CPU draft fills every slot with a prospect on the rookie scale", () => {

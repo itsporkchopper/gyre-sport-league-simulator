@@ -146,7 +146,9 @@ export type MatchEventBody =
 	| { kind: "band"; side: Side; outgoing: PlayerId; incoming: PlayerId; botched?: true }
 	| { kind: "sub"; side: Side; out: PlayerId; in: PlayerId }
 	/** A possession opens: what the attack called and what the defence set against it. */
-	| { kind: "play"; side: Side; attack: AttackPlayId; defence: DefencePlayId }
+	| { kind: "play"; side: Side; attack: AttackPlayId; defence: DefencePlayId; phase?: "reset" }
+	/** The adaptive coach's notes for the Turn just played, emitted at the interval (adaptive layer only). */
+	| { kind: "plan"; side: Side; turn: TurnNumber; notes: string[] }
 	| { kind: "exclusionStart"; side: Side; player: PlayerId; untilT: number }
 	| { kind: "exclusionEnd"; side: Side; player: PlayerId }
 	| { kind: "dismissal"; side: Side; player: PlayerId }
@@ -180,6 +182,7 @@ export const MATCH_EVENT_KINDS: readonly MatchEventKind[] = [
 	"clockStart",
 	"band",
 	"play",
+	"plan",
 	"sub",
 	"exclusionStart",
 	"exclusionEnd",

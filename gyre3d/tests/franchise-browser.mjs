@@ -6,7 +6,7 @@ const browser=await chromium.launch({headless:true});
 const page=await browser.newPage({viewport:{width:1440,height:1050}});
 const errors=[];page.on("pageerror",e=>errors.push(e.message));
 const pass=message=>console.log(`PASS ${message}`);
-const idle=async()=>{await page.waitForFunction(()=>document.querySelector(".workspace") && !document.body.classList.contains("busy"),{},{timeout:120000});};
+const idle=async(timeout=120000)=>{await page.waitForFunction(()=>document.querySelector(".workspace") && !document.body.classList.contains("busy"),{},{timeout});};
 try {
 await page.goto(process.env.GYRE_TEST_URL ?? "http://127.0.0.1:5178/");
 await page.getByRole("button",{name:"Create league"}).waitFor();
@@ -31,16 +31,19 @@ await page.getByRole("heading",{name:"Player comparison"}).waitFor();
 await page.getByRole("button",{name:"Close dialog"}).click();pass("Search and compare real league players");
 await page.getByRole("button",{name:"Overview",exact:true}).click();
 await page.getByRole("button",{name:"Watch game",exact:true}).click();
-await page.locator("#watch-pause").waitFor({timeout:30000});
-await page.waitForFunction(()=>Number(document.querySelector("#watch-scrub")?.value)>5,{},{timeout:30000});
-await page.locator("#watch-pause").click();await page.waitForTimeout(450);
-const paused=await page.locator("#watch-clock").innerText();await page.waitForTimeout(350);
-assert.equal(await page.locator("#watch-clock").innerText(),paused);
-await page.locator("#watch-camera").selectOption("overhead");
+await page.locator("#watch").waitFor({state:"visible",timeout:30000});
+await page.locator("#watch").click();
+await page.waitForFunction(()=>Number(document.querySelector("#scrubber")?.value)>5,{},{timeout:30000});
+await page.locator("#play").click();await page.waitForTimeout(450);
+const paused=await page.locator("#clock").innerText();await page.waitForTimeout(350);
+assert.equal(await page.locator("#clock").innerText(),paused);
+await page.locator("#camera").selectOption("overhead");
 await page.screenshot({path:new URL("watch.png",out).pathname});
-await page.locator("#watch-finish").click();await idle();
-await page.waitForFunction(()=>document.querySelector("#watch-state")?.textContent?.startsWith("Final"),{},{timeout:30000});
-const score=[await page.locator("#watch-home").innerText(),await page.locator("#watch-away").innerText()];
+// The worker streams every 0.1s snapshot of a 45-minute fixture, so playing
+// one out to the whistle is minutes of wall clock, not seconds.
+await page.locator("#watch-finish").click();await idle(900000);
+await page.waitForFunction(()=>document.querySelector("#status")?.textContent==="Final",{},{timeout:30000});
+const score=[await page.locator("#home-score").innerText(),await page.locator("#away-score").innerText()];
 await page.locator("#watch-close").click();
 await page.getByRole("button",{name:"Game center",exact:true}).click();
 await page.locator("#fixture-day").selectOption("1");await page.locator("#fixture-team").selectOption("t01");

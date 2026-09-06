@@ -10,6 +10,8 @@ export class Athlete {
  readonly model: PlayerModel;
  private number: T.Sprite;
  private marker: T.Mesh;
+ /** World-space offset from the engine's ball point to where this athlete holds it. */
+ ballShift: T.Vector3 | null = null;
  constructor(readonly id: string, side: "home" | "away", number: number) {
   this.model = new PlayerModel(side, number); this.root.add(this.model.root);
   this.number = label(String(number), side === "home" ? "#ffc4b2" : "#b9e9ff", .95); this.number.position.y = 2.28; this.root.add(this.number);
@@ -24,6 +26,7 @@ export class Athlete {
   this.number.visible = numbers || selected; this.marker.visible = selected;
   const inverse = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), facing * Math.PI / 180);
   const ball = snapshot.ball.carrier === p.id && snapshot.ball.pos ? new T.Vector3(...toWorld(snapshot.ball.pos, snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse) : undefined;
+  const gather = snapshot.ball.gather;
   const flight = snapshot.ball.flight;
   const flightTime = flight?.timeBase === "elapsed" ? snapshot.elapsedSec : snapshot.t;
   const released = flight?.by === p.id;
@@ -31,10 +34,18 @@ export class Athlete {
   const releaseOrigin = released && firstLeg ? new T.Vector3(...toWorld(firstLeg.from, firstLeg.startHeight)).sub(this.root.position).applyQuaternion(inverse) : undefined;
   const releaseDirection = released && firstLeg ? new T.Vector3(firstLeg.to.x-firstLeg.from.x, firstLeg.endHeight-firstLeg.startHeight, -(firstLeg.to.y-firstLeg.from.y)).applyQuaternion(inverse).normalize() : undefined;
   const actionTime = p.action === "block" && flight?.touch ? flightTime-flight.touch.atT : released ? flightTime-flight!.releaseT : undefined;
-  this.model.update({ id: p.id, time: snapshot.elapsedSec, speed: motion?.speed ?? Math.hypot(p.vel.x, p.vel.y), action: p.action,
-   distance: snapshot.motion?.[p.id]?.distance ?? 0, cycle: snapshot.motion?.[p.id]?.cycle, ball, actionTime, releaseOrigin, releaseDirection,
+  // A block is posed against the ball being contested, not as a generic raise.
+  const contact = p.action === "block" && snapshot.ball.pos ? new T.Vector3(...toWorld(snapshot.ball.pos, snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse) : undefined;
+  const pose = this.model.update({ id: p.id, time: snapshot.elapsedSec, speed: motion?.speed ?? Math.hypot(p.vel.x, p.vel.y), action: p.action,
+   distance: snapshot.motion?.[p.id]?.distance ?? 0, cycle: snapshot.motion?.[p.id]?.cycle, ball, actionTime, releaseOrigin, releaseDirection, contact,
+   gather: gather && snapshot.ball.carrier === p.id ? (snapshot.t - gather.startedT) / gather.durationSec : undefined,
    moveDirection: new T.Vector3(p.vel.x, 0, -p.vel.y).applyQuaternion(inverse),
    footTargets: motion?.feet.map(foot=>({point:new T.Vector3(...foot.point).sub(this.root.position).applyQuaternion(inverse),contact:foot.contact,pitch:foot.pitch,yaw:(facing-foot.yaw)*Math.PI/180})),
   }, p.isWarden);
+  // Where the drawn ball has to go to stay in the hands that hold it. The engine's own
+  // point is a possession record; see `rig/carry.ts`. A release keeps the shift for the
+  // launch window, so the ball leaves the hand along its trajectory instead of jumping
+  // to the throw's origin at the release frame.
+  this.ballShift = pose.ballShift?.clone().applyQuaternion(inverse.clone().invert()) ?? null;
  }
 }

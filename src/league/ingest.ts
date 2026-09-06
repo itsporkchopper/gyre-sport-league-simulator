@@ -10,6 +10,7 @@
  */
 
 import { resolveComposites } from "../attributes/composites";
+import { recordTacticalMemory } from "./memory";
 import type { MatchResult } from "../engine/types";
 import { labels } from "../rng/labels";
 import { checkConservation } from "../stats/invariants";
@@ -70,6 +71,7 @@ export const ingestResult = (state: LeagueState, prepared: PreparedMatch, result
 	};
 	if (result.events && (prepared.retainEvents || isHuman(state, home) || isHuman(state, away))) box.events = result.events;
 	active.boxScores[box.fixtureId] = box;
+	recordTacticalMemory(state, box);
 	pruneEvents(state);
 
 	const completed: CompletedResult = {

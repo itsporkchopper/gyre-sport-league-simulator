@@ -35,7 +35,15 @@ export interface Situation {
 	unansweredAgainst: number;
 	/** The opponent's hottest shooter on the pitch, 0..1. */
 	oppHot: number;
+	/** Players on one major on each side; absent is none. */
+	ownInFoulTrouble?: number;
+	oppInFoulTrouble?: number;
+	/** Windows this possession has already let pass; absent is none. */
+	windowsSeen?: number;
 }
+
+/** Lift on the Cinder plays per opposing defender on one major, and the drop in the press per own. */
+export const FOUL_TROUBLE_PLAY_GAIN = 0.15;
 
 // --- Knobs ----------------------------------------------------------------------
 /** Points per possession at which the need curve saturates. */
@@ -177,6 +185,17 @@ const situationFactor = (play: PlayId, p: CoachProfile, s: Situation, intel?: Ma
 	}
 	// A hot opposing shelf shooter pulls the defence to the edge he shoots from.
 	if (s.oppHot > 0.3 && play === "edgeShade") f *= 1 + 0.6 * (s.oppHot - 0.3);
+	// A formation that has already let a window pass plays the simple thing on the next one.
+	if ((s.windowsSeen ?? 0) >= 1) {
+		if (play === "meet") f *= 1.2;
+		if (play === "doubleShelf") f *= 0.8;
+		if (play === "wallAndGo") f *= 0.9;
+	}
+	// A defence that cannot afford to contest inside invites the Cinder plays; a side in trouble presses less.
+	const oppTrouble = s.oppInFoulTrouble ?? 0;
+	if (oppTrouble > 0 && (play === "meet" || play === "trail")) f *= 1 + FOUL_TROUBLE_PLAY_GAIN * oppTrouble;
+	const ownTrouble = s.ownInFoulTrouble ?? 0;
+	if (ownTrouble > 0 && play === "spoutPress") f *= Math.max(0.3, 1 - FOUL_TROUBLE_PLAY_GAIN * ownTrouble);
 	if (intel) {
 		if (oppSpoutPressRate(intel) > 0.4) {
 			if (play === "doubleShelf") f *= 0.5;

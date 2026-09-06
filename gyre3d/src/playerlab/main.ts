@@ -4,6 +4,7 @@ import { LabStage, CAMERAS } from "./stage";
 import type { CameraName } from "./stage";
 import { gaitProfile } from "../rig/gait";
 import { solvePose } from "../rig/pose";
+import { Vector3 } from "three";
 import type { Pose } from "../rig/pose";
 
 const params = new URLSearchParams(location.search);
@@ -45,6 +46,8 @@ app.innerHTML = `
  </aside>
 </main>`;
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+/** The ball where the viewer sees it: the engine's point, shifted into the hands. */
+const drawn = (ball: Vector3 | undefined, pose: Pose) => ball && (pose.ballShift ? ball.clone().add(pose.ballShift) : ball);
 const text = (id: string, value: string) => { el(id).textContent = value; };
 let stage: LabStage;
 let currentPose: Pose;
@@ -92,7 +95,10 @@ function render() {
  const correction=Math.max(0,...(currentInput.input.footTargets??[]).map((f,i)=>f.point.distanceTo(currentPose.feet[i]!)));text("reach-adjustment",`${(correction*100).toFixed(1)} cm`);
  const error = Math.max(...currentPose.hands.map((hand, i) => hand.distanceTo(currentPose.handTargets[i]!)));
  text("hand-gap", currentInput.held ? `${(error * 100).toFixed(1)} cm` : "No held ball");
- text("head-gap", currentInput.ball ? `${((currentPose.head.distanceTo(currentInput.ball) - .235) * 100).toFixed(1)} cm` : "No ball");
+ // Measured against the ball as drawn, which is where the rig holds it; the engine's
+ // possession point is inside the athlete's head and clearing it is not the test.
+ const shown = drawn(currentInput.ball, currentPose);
+ text("head-gap", shown ? `${((currentPose.head.distanceTo(shown) - .235) * 100).toFixed(1)} cm` : "No ball");
 }
 function step(amount: number) { state.paused = true; state.time = Math.max(0, Math.min(clipDuration(state.clip,state.speed), state.time + amount / 60)); remember(); }
 function save(href: string, filename: string) { const a = document.createElement("a"); a.href = href; a.download = filename; a.click(); }
@@ -104,11 +110,15 @@ export function auditClips() {
   maxFootCorrection=Math.max(maxFootCorrection,...(sample.input.footTargets??[]).map((f,i)=>f.point.distanceTo(p.feet[i]!)));
   if (p.feet.some(f => f.y < -1e-7)) failures.push(`${id}: below-floor sole`);
   if (sample.held && sample.ball) {
-   const correction=Math.max(0,...(currentInput.input.footTargets??[]).map((f,i)=>f.point.distanceTo(currentPose.feet[i]!)));text("reach-adjustment",`${(correction*100).toFixed(1)} cm`);
- const error = Math.max(...p.hands.map((h, i) => h.distanceTo(p.handTargets[i]!)));
-   maxHandError = Math.max(maxHandError, error); minClearance = Math.min(minClearance, p.head.distanceTo(sample.ball) - .235);
+   // The clearance the athlete has to keep is from the ball the viewer can see.
+   const shown = drawn(sample.ball, p)!;
+   const error = Math.max(...p.hands.map((h, i) => h.distanceTo(p.handTargets[i]!)));
+   maxHandError = Math.max(maxHandError, error); minClearance = Math.min(minClearance, p.head.distanceTo(shown) - .235);
    if (error > .015) failures.push(`${id} ${sample.input.time.toFixed(2)}s: hand reach ${(error * 100).toFixed(1)} cm`);
-   if (p.head.distanceTo(sample.ball) < .235) failures.push(`${id} ${sample.input.time.toFixed(2)}s: head / ball overlap`);
+   if (p.head.distanceTo(shown) < .235) failures.push(`${id} ${sample.input.time.toFixed(2)}s: head / ball overlap`);
+   // The ball has to stay in a hand: one of them at pace, both in the cradle.
+   const held = Math.min(...p.hands.map(h => h.distanceTo(shown)));
+   if (held > .16) failures.push(`${id} ${sample.input.time.toFixed(2)}s: ball ${(held * 100).toFixed(1)} cm from the nearest hand`);
   }
  }
  return { samples, clips: Object.keys(CLIPS).length, maxHandError, minClearance, maxFootCorrection, failures };

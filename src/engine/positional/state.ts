@@ -54,6 +54,10 @@ export interface PlayerLive {
 	lastBearing: number;
 	/** Seconds since this player last touched the ball; drives sub priority noise-free. */
 	secsPlayedMatch: number;
+	/** A defending Warden reacquiring after the attack switched bands (10.3) blocks worse until this instant. */
+	reacquireUntilT: number;
+	/** The cut a marked shooter is running, as a signed offset from his formation target, and when it was last re-evaluated. */
+	cut: { deg: number; evalT: number } | null;
 }
 
 export interface SubProcedure {
@@ -116,6 +120,21 @@ export interface TeamLive {
 	sharpenedUntilPossession: number;
 	lastEntryT: Record<string, number>;
 	lastBandT: number;
+	/** Defensive slot -> the opposing player it marks (marks.ts); slot for slot until assigned. */
+	marks: Partial<Record<SlotId, string>>;
+	/** When the carrier's man was first seen beaten this possession, or -1: help fires after a beat. */
+	helpSinceT: number;
+	/** The opponent's slot the coach wants attacked through (the game plan's exploit), if any. */
+	exploitSlot: SlotId | null;
+	/** Where the possession stands against the accordion spot: setting up, in its window, or past it. */
+	phase: "setup" | "window";
+	/** The coach's mark assignments (own slot -> opponent slot); override the matchup assignment where set. */
+	planMarks: Partial<Record<SlotId, SlotId>>;
+	/** Possessions before this index pay the impose cost of a mid-Turn formation change. */
+	reorganisingUntilPossession: number;
+	/** This Turn's possessions and their seconds: the pace the bench reads at the interval. */
+	turnPossessions: number;
+	turnPossessionSec: number;
 }
 
 export type BallState =
@@ -225,7 +244,7 @@ export interface MatchState {
 	ball: BallState;
 	players: Map<string, PlayerLive>;
 	teams: Record<Side, TeamLive>;
-	possession: { side: Side | null; startT: number; startHeading: number; index: number; shots: number; passes: number; openSec: number };
+	possession: { side: Side | null; startT: number; startHeading: number; index: number; shots: number; passes: number; openSec: number; windowsSeen: number };
 	stoppage: Stoppage | null;
 	advantage: Advantage | null;
 	score: [number, number];

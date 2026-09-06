@@ -124,8 +124,13 @@ recorded seed/request with the same engine and runtime for regeneration.
 
 The default `/` entry point now opens the complete league management app.
 The original exhibition remains at `/broadcast.html`. Both are included in
-`npm run build`. The franchise reuses this viewer for actual league fixtures,
-with a transactional controller worker and IndexedDB persistence.
+`npm run build`. Watching a league fixture opens the *same* broadcast as
+`/broadcast.html` - scorebug, venue line, auto director, match centre, lower
+third and instant-replay packages - mounted from `src/broadcast/shell.ts` over
+frames the league worker produces instead of a simulation worker of its own.
+The league chrome swaps the studio's seed-and-format form and match export for
+a jump to the final whistle and a way back to the league; the transactional
+controller worker and IndexedDB persistence are unchanged.
 
 Run `npm run test:franchise` against a local app at port 5178 (override with
 `GYRE_TEST_URL`). See the root README for controls and save behavior.

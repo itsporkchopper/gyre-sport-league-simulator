@@ -100,6 +100,40 @@ const TACTICS_VOCAB: Record<string, readonly string[]> = {
 	sixDrop: ["S2", "R"],
 };
 
+const PRESS_POLICIES: readonly string[] = ["never", "situational", "always", "counter"];
+const MARKING_SLOTS: readonly string[] = ["S1", "S2", "P2"];
+
+/** The plan override's shape: slots must be slots, marks must be marking slots, dials in [0, 1]. Returns a message or null. */
+const validatePlanOverride = (v: unknown): string | null => {
+	if (typeof v !== "object" || v === null || Array.isArray(v)) return "plan must be an object.";
+	const slots: readonly string[] = SLOT_IDS;
+	for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+		if (x === undefined) continue;
+		switch (k) {
+			case "exploit":
+			case "protect":
+				if (x !== null && (typeof x !== "string" || !slots.includes(x))) return `plan.${k} must be a slot (${slots.join(", ")}) or null.`;
+				break;
+			case "marks":
+				if (typeof x !== "object" || x === null) return "plan.marks must map S1, S2 or P2 to an opponent slot.";
+				for (const [own, opp] of Object.entries(x as Record<string, unknown>)) {
+					if (!MARKING_SLOTS.includes(own) || typeof opp !== "string" || !slots.includes(opp)) return "plan.marks must map S1, S2 or P2 to an opponent slot.";
+				}
+				break;
+			case "press":
+				if (typeof x !== "string" || !PRESS_POLICIES.includes(x)) return `plan.press must be one of ${PRESS_POLICIES.join(", ")}.`;
+				break;
+			case "pace":
+			case "shotMix":
+				if (typeof x !== "number" || !Number.isFinite(x) || x < 0 || x > 1) return `plan.${k} must be a number in [0, 1].`;
+				break;
+			default:
+				return `Unknown plan key "${k}". Keys: exploit, protect, marks, press, pace, shotMix.`;
+		}
+	}
+	return null;
+};
+
 export const setTactics = (state: LeagueState, teamId: string, tactics: TacticsOverride | undefined): ActionResult => {
 	const auth = authorize(state, teamId, "tactics");
 	if (!auth.ok) return auth;
@@ -113,12 +147,15 @@ export const setTactics = (state: LeagueState, teamId: string, tactics: TacticsO
 		const vocab = TACTICS_VOCAB[k];
 		if (vocab) {
 			if (typeof v !== "string" || !vocab.includes(v)) return fail("tacticsInvalid", `${k} must be one of ${vocab.join(", ")}.`);
+		} else if (k === "plan") {
+			const bad = validatePlanOverride(v);
+			if (bad) return fail("tacticsInvalid", bad);
 		} else if (k === "closingSeven" || k === "stillShotOrder") {
 			if (!Array.isArray(v) || v.some((id) => typeof id !== "string" || !roster.includes(id))) return fail("tacticsInvalid", `${k} must list players on ${teamId}.`);
 			if (k === "closingSeven" && v.length !== 7) return fail("tacticsInvalid", "closingSeven must name exactly seven players.");
 			if (k === "stillShotOrder" && v.length !== 3) return fail("tacticsInvalid", "stillShotOrder must name exactly three players.");
 		} else {
-			return fail("tacticsInvalid", `Unknown tactics key "${k}". Keys: ${[...Object.keys(TACTICS_VOCAB), "closingSeven", "stillShotOrder"].join(", ")}.`);
+			return fail("tacticsInvalid", `Unknown tactics key "${k}". Keys: ${[...Object.keys(TACTICS_VOCAB), "closingSeven", "stillShotOrder", "plan"].join(", ")}.`);
 		}
 	}
 	state.teams[teamId]!.tactics = { ...tactics };
@@ -287,7 +324,8 @@ export const autoResolvePending = (state: LeagueState): void => {
 		case "draftPick": {
 			const left = remainingProspects(state);
 			if (left.length === 0) return;
-			const pick = cpuPick(seasonRng(state).fork(labels.draftPick(pending.season, human, pending.round)), state, human, left);
+			const slot = state.pendingDraft?.order.find((o) => o.overall === pending.overall) ?? { round: pending.round, teamId: human };
+			const pick = cpuPick(seasonRng(state).fork(labels.draftPick(pending.season, slot)), state, human, left);
 			delete state.pending;
 			makeDraftPick(state, pick);
 			stepDraft(state);
@@ -303,9 +341,12 @@ export const autoResolvePending = (state: LeagueState): void => {
 			const progress = state.faProgress;
 			if (!progress) return;
 			delete state.pending;
+			// `runCpuFreeAgency` ends in `finalizeMarket`. Handing the spent progress
+			// back to `setFaPending` ran it a SECOND time, and with `cpuHuman: false`
+			// -- so the human club was settled under a different policy than the pass
+			// that had just run. Settle once here and clear the market ourselves.
 			runCpuFreeAgency(state, progress, true);
-			progress.round = FA_ROUNDS + 1;
-			setFaPending(state);
+			delete state.faProgress;
 			return;
 		}
 		case "rosterLimit": {

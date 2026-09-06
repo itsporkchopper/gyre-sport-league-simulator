@@ -80,7 +80,7 @@ export const spin = (state: MatchState, sink: EventSink, contested = false): voi
 		decel: 0.32,
 		origin: "spin",
 	};
-	state.possession = { side: null, startT: state.t, startHeading: state.heading, index: state.possession.index, shots: 0, passes: 0, openSec: 0 };
+	state.possession = { side: null, startT: state.t, startHeading: state.heading, index: state.possession.index, shots: 0, passes: 0, openSec: 0, windowsSeen: 0 };
 	sink.emit({ kind: "spin", spoutHeading: 180, ...(contested ? { contested: true as const } : {}) });
 };
 

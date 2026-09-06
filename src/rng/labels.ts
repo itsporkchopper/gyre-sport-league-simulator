@@ -18,12 +18,16 @@ export const labels = {
 	shootout: (matchId: string): string => `shootout:${matchId}`,
 	/** Tactics: play selection at a possession start. */
 	play: (teamId: string, possessionIndex: number): string => `play:${teamId}:${possessionIndex}`,
+	/** Tactics: the play re-called after the Window passed the formation without a shot (the n-th window). */
+	playRecall: (teamId: string, possessionIndex: number, window: number): string => `play:${teamId}:${possessionIndex}:w${window}`,
 	/** Tactics: defence set at a possession start, keyed on the defending side's own counter. */
 	defence: (teamId: string, callIndex: number): string => `defence:${teamId}:${callIndex}`,
 	/** Tactics: pre-match plan (noisy scouting). */
 	plan: (teamId: string): string => `plan:${teamId}`,
 	/** Tactics: between-Turn adjustment. */
 	adjust: (teamId: string, turn: number): string => `adjust:${teamId}:${turn}`,
+	/** Tactics: the n-th in-Turn reaction at a dead ball or after a run. */
+	react: (teamId: string, turn: number, n: number): string => `adjust:${teamId}:${turn}:r${n}`,
 	/** Substitution botch roll. */
 	sub: (teamId: string, n: number): string => `sub:${teamId}:${n}`,
 	/** Band-switch botch roll. */
@@ -49,9 +53,19 @@ export const labels = {
 	growth: (playerId: string): string => `growth:${playerId}`,
 	draftQuality: (playerId: string): string => `draft:quality:${playerId}`,
 	lottery: (season: number): string => `lottery:${season}`,
-	draftPick: (season: number, teamId: string, round: number): string => `draft:${season}:${teamId}:r${round}`,
+	/**
+	 * A draft slot, keyed on the club whose pick it ORIGINALLY was. Keying on the
+	 * holder collided the moment picks became tradable: a club holding two picks
+	 * in one round forked the same stream twice and made both selections with the
+	 * same scouting noise. (original, round) is unique per draft and does not move
+	 * when the pick changes hands. It takes the whole slot rather than the parts
+	 * so no call site can pass the holder by mistake.
+	 */
+	draftPick: (season: number, slot: { round: number; teamId: string; original?: string }): string => `draft:${season}:${slot.original ?? slot.teamId}:r${slot.round}`,
 	resign: (season: number, playerId: string): string => `resign:${season}:${playerId}`,
 	fa: (season: number, round: number, playerId: string): string => `fa:${season}:r${round}:${playerId}`,
 	develop: (season: number, playerId: string): string => `dev:${season}:${playerId}`,
+	/** A coach's offseason lesson from the season's plays. */
+	learn: (season: number, coachId: string): string => `learn:${season}:${coachId}`,
 	initialContract: (playerId: string): string => `contract:init:${playerId}`,
 } as const;

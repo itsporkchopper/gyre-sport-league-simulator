@@ -20,12 +20,13 @@ import { reboundVelocity } from "../../geometry/coping";
 import type { Rng } from "../../rng/Rng";
 import { labels } from "../../rng/labels";
 import { ruleOccupancy, ruleShotValue } from "../../rules/rulings";
-import { adjustBetweenTurns } from "../../tactics/adjust";
+import { adjustBetweenTurns, reactInTurn, type TurnEvidence } from "../../tactics/adjust";
 import { recoverTurnBreak, fatigueEffects } from "../../tactics/fatigue";
-import { hottest, recordConceded, recordOppPlay, recordOppShot, recordOppSpout, recordPossession, recordShotResult } from "../../tactics/intel";
+import { hottest, recordBeaten, recordConceded, recordOppPlay, recordOppShot, recordOppSpout, recordPossession, recordShotResult } from "../../tactics/intel";
 import { nightFormOf } from "../../tactics/nightForm";
 import { buildPlayCall } from "../../tactics/playbook";
-import { chooseAttackPlay, chooseDefencePlay, type Situation } from "../../tactics/playSelect";
+import { SETTLE_RUN, chooseAttackPlay, chooseDefencePlay, type Situation } from "../../tactics/playSelect";
+import type { SlotId } from "../../team/types";
 import type { EventSink, RotationDirection, Side, TurnLine, TurnNumber } from "../events";
 import { offsetBin, radiusBin } from "../events";
 import type { MatchTelemetry } from "../telemetry";
@@ -55,6 +56,8 @@ import {
 	REACT_BASE,
 	REACT_GAIN,
 	RELEASE_STEAL_P,
+	REORGANISE_LEAD_SEC,
+	REORGANISE_POSSESSIONS,
 	SPOUT_CONTEST_RANGE,
 	SPOUT_DECEL,
 	STEP_LENGTH,
@@ -64,6 +67,7 @@ import {
 } from "./constants";
 import { contestFoulP, groundContest, stripHazard } from "./contest";
 import { exclusionLength, recordFoul, removeFromPitch, rulingContext } from "./fouls";
+import { markerOf, refreshMarks } from "./marks";
 import { assignTargets, integrateMovement, placeAt, startGateTransition } from "./movement";
 import { observePossessionEnd, observeTick, observeTurnEnd } from "./observe";
 import { advanceProcedure, finishStillShot, freePass, nearestOf, reenter, spin, startInterval, stillShot, stillShooter } from "./restarts";
@@ -85,6 +89,7 @@ import {
 	wardenOf,
 	type MatchState,
 	type PlayerLive,
+	type TeamLive,
 	type Vec2,
 } from "./state";
 
@@ -117,6 +122,10 @@ const reactionSec = (p: PlayerLive): number => Math.max(0.15, REACT_BASE - REACT
 
 /** Mean possession length used to turn clock into possessions, s (a first-turn prior; the fold measures the truth). */
 export const POSSESSION_SEC_PRIOR = 24;
+/** A re-call sets the next accordion spot this far downstream, deg: the cone reaches the shelf about fifteen seconds later (9.2). */
+export const RECALL_LEAD_DEG = 90;
+/** A possession younger than this is never re-called: the first window is still the plan. */
+export const RECALL_MIN_SEC = 3;
 
 const situationFor = (state: MatchState, side: Side): Situation => {
 	const w = wardenOf(state, side);
@@ -135,9 +144,12 @@ const situationFor = (state: MatchState, side: Side): Situation => {
 		possessionsLeft,
 		ownPlayers: team.onPitch.length,
 		oppPlayers: opp.onPitch.length,
+		ownInFoulTrouble: team.onPitch.filter((id) => player(state, id).foulsMajor >= 1).length,
+		oppInFoulTrouble: opp.onPitch.filter((id) => player(state, id).foulsMajor >= 1).length,
 		wardenOrbitLoadRevs: w?.orbitLoadRevs ?? 0,
 		wardenFatigue: w?.fatigue ?? 0,
 		sudden: state.sudden,
+		windowsSeen: state.possession.windowsSeen,
 		unansweredAgainst: team.unansweredAgainst,
 		oppHot: hottest(team.intel, opp.onPitch).heat,
 	};
@@ -253,6 +265,10 @@ export class MatchLoop {
 			p.line = emptyTurnLine();
 			p.orbitLoadRevs = 0;
 		}
+		for (const side of ["home", "away"] as const) {
+			s.teams[side].turnPossessions = 0;
+			s.teams[side].turnPossessionSec = 0;
+		}
 		// Benches change between Turns 1 and 2 only (1.3).
 		s.teams.home.gateBearing = turn === 1 ? 0 : 180;
 		s.teams.away.gateBearing = turn === 1 ? 180 : 0;
@@ -295,14 +311,33 @@ export class MatchLoop {
 		this.sink.emit({ kind: "turnEnd", lines });
 		if (!sudden) {
 			for (const p of s.players.values()) p.fatigue = recoverTurnBreak(p.fatigue, p.attrs);
-			// The five-minute interval (1.3): adaptive coaches fold the Turn's evidence into their plan.
+			// The five-minute interval (1.3): adaptive coaches fold the Turn's evidence into their plan and leave their notes.
 			for (const side of ["home", "away"] as const) {
 				const team = s.teams[side];
 				if (!team.plan) continue;
+				const opp = s.teams[otherSide(side)];
 				const margin = side === "home" ? s.score[0] - s.score[1] : s.score[1] - s.score[0];
-				const adj = adjustBetweenTurns(team.profile, team.plan, margin, team.intel, this.rng.fork(labels.adjust(team.teamId, s.turn)), s.rs.turns - s.turn);
+				const w = wardenOf(s, side);
+				const markers = (t: typeof team): { id: string; slot: SlotId }[] =>
+					(["S1", "S2", "P2"] as const).flatMap((slot) => {
+						const id = t.slots[slot];
+						return id && player(s, id).onPitch ? [{ id, slot }] : [];
+					});
+				const evidence: TurnEvidence = {
+					wardenOrbitRevs: w?.orbitLoadRevs ?? 0,
+					ownPossessionSec: team.turnPossessions > 0 ? team.turnPossessionSec / team.turnPossessions : 0,
+					oppPossessionSec: opp.turnPossessions > 0 ? opp.turnPossessionSec / opp.turnPossessions : 0,
+					ownDefenders: markers(team),
+					oppDefenders: markers(opp),
+				};
+				const adj = adjustBetweenTurns(team.profile, team.plan, margin, team.intel, this.rng.fork(labels.adjust(team.teamId, s.turn)), s.rs.turns - s.turn, evidence);
 				team.profile = adj.profile;
 				team.plan = adj.plan;
+				team.exploitSlot = adj.plan.game?.exploit?.slot ?? team.exploitSlot;
+				if (adj.plan.game) team.planMarks = { ...adj.plan.game.marks };
+				syncSink(s, this.sink);
+				this.sink.emit({ kind: "plan", side, turn: s.turn, notes: [...adj.plan.notes] });
+				team.plan.notes = [];
 			}
 		}
 		// Excluded players do not serve through the interval; the clock is stopped (law 1.1 implies running time only).
@@ -455,6 +490,7 @@ export class MatchLoop {
 		this.resolveAdvantage();
 		this.resolveBall(dt);
 		if (s.stoppage) { observeTick(this.tel, s, dt); this.onFrame?.(s); return; }
+		this.trackPhase();
 		this.assignChasers();
 		this.hazards(dt);
 		rosterTick(s, this.sink, this.rng, { onCrowding: (side, offender) => this.crowdingFoul(offender, side) });
@@ -969,7 +1005,7 @@ export class MatchLoop {
 				...(res.wall ? { wall: true as const } : {}),
 			};
 			const oppTeam = s.teams[otherSide(shooter.side)];
-			if (oppTeam.intel) recordOppShot(oppTeam.intel, res.offsetDeg, res.releaseRadiusM);
+			if (oppTeam.intel) recordOppShot(oppTeam.intel, res.offsetDeg, res.releaseRadiusM, shooter.id);
 			if (res.outcome === "score") {
 				const ruling = ruleShotValue(rulingContext(s), {
 					releaseRadiusM: res.releaseRadiusM,
@@ -991,6 +1027,7 @@ export class MatchLoop {
 				const team = s.teams[shooter.side];
 				if (team.intel) recordShotResult(team.intel, shooter.id, true);
 				if (oppTeam.intel) recordShotResult(oppTeam.intel, shooter.id, true);
+				this.noteBeaten(shooter);
 				observePossessionEnd(this.tel, s, "score");
 				s.advantage = null;
 				this.closePossession();
@@ -1040,6 +1077,7 @@ export class MatchLoop {
 			emitPass(true);
 			const rp = polarOf(r.pos);
 			this.sink.emit({ kind: "catch", side: r.side, player: r.id, radiusM: rp.r, bearing: rp.bearing });
+			if (Math.abs(offsetFromHeading(rp.bearing, s.heading, s.dir)) <= s.rs.practicalHalfAngleDeg) this.noteBeaten(r);
 			s.lastPasser = { id: passer.id, t: s.t, wall: f.copingBearing !== null };
 			this.hold(r);
 			this.occupancyOnPlay(r, false);
@@ -1183,21 +1221,25 @@ export class MatchLoop {
 		const prev = s.possession.side;
 		if (prev !== null) {
 			const prevTeam = s.teams[prev];
+			prevTeam.turnPossessions += 1;
+			prevTeam.turnPossessionSec += Math.max(0, s.t - s.possession.startT);
 			if (prevTeam.intel) recordPossession(prevTeam.intel, prevTeam.currentPlay, prevTeam.pointsThisPossession);
 			const oppTeam = s.teams[otherSide(prev)];
 			if (oppTeam.intel) recordConceded(oppTeam.intel, oppTeam.currentPlay, prevTeam.pointsThisPossession);
 			prevTeam.pointsThisPossession = 0;
 		}
-		s.possession = { side, startT: s.t, startHeading: s.heading, index: s.possession.index + 1, shots: 0, passes: 0, openSec: 0 };
+		s.possession = { side, startT: s.t, startHeading: s.heading, index: s.possession.index + 1, shots: 0, passes: 0, openSec: 0, windowsSeen: 0 };
 		const team = s.teams[side];
 		const opp = s.teams[otherSide(side)];
 		team.possessionIndex += 1;
 		team.rushing = false;
+		team.phase = "setup";
 		team.holdHeading = s.heading;
 		team.freePassPending = false;
 		const atk = chooseAttackPlay(team.profile, situationFor(s, side), this.rng.fork(labels.play(team.teamId, team.possessionIndex)), team.intel);
 		team.currentPlay = atk;
 		team.attackCall = buildPlayCall(atk, team.profile, team.onPitch.length);
+		this.imposeCost(team);
 		opp.defenceCallIndex += 1;
 		const def = chooseDefencePlay(opp.profile, situationFor(s, otherSide(side)), this.rng.fork(labels.defence(opp.teamId, opp.defenceCallIndex)), opp.intel);
 		opp.currentPlay = def;
@@ -1206,6 +1248,90 @@ export class MatchLoop {
 		if (opp.intel) recordOppPlay(opp.intel, atk);
 		this.sink.emit({ kind: "play", side, attack: atk, defence: def });
 		s.lastPasser = null;
+		// Marks follow the possession: the hot hand and the lineups may have changed since the last one.
+		refreshMarks(s, side);
+		refreshMarks(s, otherSide(side));
+		team.helpSinceT = -1;
+		opp.helpSinceT = -1;
+	}
+
+	/**
+	 * The possession against the accordion spot (10.2): the shelf the formation
+	 * set up on opens, then closes. A possession still alive when its window has
+	 * passed re-calls its play for the next one, and the defence re-reads.
+	 */
+	private trackPhase(): void {
+		const s = this.state;
+		const side = s.possession.side;
+		if (side === null || s.stoppage || s.phase !== "play") return;
+		if (s.ball.kind !== "held" && !(s.ball.kind === "flight" && (s.ball.purpose === "pass" || s.ball.purpose === "wallPass"))) return;
+		const team = s.teams[side];
+		const shelf = team.attackCall.targets.S1;
+		const bearing = wrapDeg(team.holdHeading + s.dir * shelf.offsetDeg);
+		const offset = offsetFromHeading(bearing, s.heading, s.dir);
+		if (team.phase === "setup") {
+			if (Math.abs(offset) <= s.rs.practicalHalfAngleDeg) team.phase = "window";
+			return;
+		}
+		if (offset < -s.rs.practicalHalfAngleDeg && s.t - s.possession.startT > RECALL_MIN_SEC) this.recallPlay(side);
+	}
+
+	private recallPlay(side: Side): void {
+		const s = this.state;
+		const team = s.teams[side];
+		const opp = s.teams[otherSide(side)];
+		s.possession.windowsSeen += 1;
+		team.phase = "setup";
+		team.rushing = false;
+		// Move against the rotation to meet the cone at the shelf about fifteen seconds later (9.2).
+		team.holdHeading = wrapDeg(s.heading + s.dir * RECALL_LEAD_DEG);
+		const atk = chooseAttackPlay(team.profile, situationFor(s, side), this.rng.fork(labels.playRecall(team.teamId, team.possessionIndex, s.possession.windowsSeen)), team.intel);
+		team.currentPlay = atk;
+		team.attackCall = buildPlayCall(atk, team.profile, team.onPitch.length);
+		this.imposeCost(team);
+		opp.defenceCallIndex += 1;
+		const def = chooseDefencePlay(opp.profile, situationFor(s, otherSide(side)), this.rng.fork(labels.defence(opp.teamId, opp.defenceCallIndex)), opp.intel);
+		opp.currentPlay = def;
+		opp.defenceCall = buildPlayCall(def, opp.profile, opp.onPitch.length);
+		if (opp.intel) recordOppPlay(opp.intel, atk);
+		this.sink.emit({ kind: "play", side, attack: atk, defence: def, phase: "reset" });
+		refreshMarks(s, side);
+		refreshMarks(s, otherSide(side));
+	}
+
+	/** A side that changed shape mid-Turn needs longer to set: the rush starts earlier for a couple of possessions. */
+	private imposeCost(team: TeamLive): void {
+		if (team.possessionIndex < team.reorganisingUntilPossession) {
+			team.attackCall = { ...team.attackCall, rushLeadSec: team.attackCall.rushLeadSec + REORGANISE_LEAD_SEC };
+		}
+	}
+
+	/** The bench reacts at a dead ball or after a run: no timeouts, but a shout carries (adaptive layer only). */
+	private react(side: Side): void {
+		const s = this.state;
+		const team = s.teams[side];
+		if (!team.plan || s.phase !== "play") return;
+		const opp = s.teams[otherSide(side)];
+		const oppSlotOf = (id: string): SlotId | null => {
+			const p = s.players.get(id);
+			return p && p.side === opp.side ? p.slot : null;
+		};
+		const r = reactInTurn(team.profile, team.plan, team.intel, situationFor(s, side), this.rng.fork(labels.react(team.teamId, s.turn, team.plan.reactions + 1)), oppSlotOf);
+		team.profile = r.profile;
+		team.plan = r.plan;
+		team.exploitSlot = r.plan.game?.exploit?.slot ?? team.exploitSlot;
+		if (r.reorganise) team.reorganisingUntilPossession = team.possessionIndex + 1 + REORGANISE_POSSESSIONS;
+	}
+
+	/** A defender whose man just received in the cone, or just scored, has been beaten: both coaches note it. */
+	private noteBeaten(attacker: PlayerLive): void {
+		const s = this.state;
+		const marker = markerOf(s, otherSide(attacker.side), attacker.id);
+		if (!marker) return;
+		const own = s.teams[attacker.side];
+		const theirs = s.teams[otherSide(attacker.side)];
+		if (own.intel) recordBeaten(own.intel, marker.id);
+		if (theirs.intel) recordBeaten(theirs.intel, marker.id);
 	}
 
 	private closePossession(): void {
@@ -1219,8 +1345,12 @@ export class MatchLoop {
 		if (side === "home") s.score = [s.score[0] + points, s.score[1]];
 		else s.score = [s.score[0], s.score[1] + points];
 		s.teams[side].unansweredAgainst = 0;
-		s.teams[otherSide(side)].unansweredAgainst += points;
+		const conceding = s.teams[otherSide(side)];
+		const before = conceding.unansweredAgainst;
+		conceding.unansweredAgainst += points;
 		syncSink(s, this.sink);
+		// A run against is the moment the bench shouts (once per run).
+		if (before < SETTLE_RUN && conceding.unansweredAgainst >= SETTLE_RUN) this.react(otherSide(side));
 	}
 
 	// --- fouls and restarts -------------------------------------------------------
@@ -1320,6 +1450,8 @@ export class MatchLoop {
 			c.target = null;
 		}
 		this.sink.emit({ kind: "clockStop", reason: "majorFoul" });
+		this.react("home");
+		this.react("away");
 		const dismissal = offender.foulsMajor >= 2;
 		if (dismissal) {
 			removeFromPitch(s, this.sink, offender, null);
@@ -1345,6 +1477,8 @@ export class MatchLoop {
 		observePossessionEnd(this.tel, s, "turnover");
 		if (this.tel) this.tel.ballOverCoping += 1;
 		this.sink.emit({ kind: "clockStop", reason: "copingOut" });
+		this.react("home");
+		this.react("away");
 		const bearing = polarOf(sampleBall(s).pos ?? lastTouch.pos).bearing;
 		this.giveFreePass(otherSide(lastTouch.side), vecOf({ r: s.rs.vergeRadiusM, bearing }), null);
 		if (s.stoppage) {

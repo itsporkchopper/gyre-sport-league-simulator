@@ -13,6 +13,7 @@ import type { GyreComposites } from "../attributes/composites";
 import type { Rng, RngState } from "../rng/Rng";
 import type { MatchStats, PlayerStatLine, TeamStatLine } from "../stats/types";
 import type { CoachIdentity, ScoutingReport } from "../tactics/coach";
+import type { IntelPrior } from "../tactics/intel";
 import type { TacticsConfig, TacticsOverride } from "../tactics/types";
 import type { SlotId } from "../team/types";
 import type { MatchEvent, OutcomeMethod, RotationDirection, Side, TurnNumber } from "./events";
@@ -63,6 +64,8 @@ export interface CoachInput {
 	identity: CoachIdentity;
 	/** A league-level read of the opponent; folded into the adaptive plan when that layer is on. */
 	scouting?: ScoutingReport;
+	/** What this club remembers of this opponent this season: a prior for the in-match bandits (intel layer only). */
+	memory?: IntelPrior;
 }
 
 export interface MatchOptions {

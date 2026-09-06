@@ -13,7 +13,7 @@ import { centerOf } from "../../attributes/centers";
 import { sigmoid, z50 } from "../../attributes/scale";
 import type { Rng } from "../../rng/Rng";
 import { fatigueEffects } from "../../tactics/fatigue";
-import { FOUL_AGGRESSION_GAIN, FOUL_DISCIPLINE_SWING, HIGH_CONTACT_P, PICKUP_RADIUS, PICKUP_RADIUS_SWING, STRIP_FOUL_P, STRIP_RANGE, STRIP_RATE, STRIP_SKILL, STRIP_SUCCESS } from "./constants";
+import { FOUL_AGGRESSION_GAIN, FOUL_DISCIPLINE_SWING, FOUL_TROUBLE_DAMP, HIGH_CONTACT_P, PICKUP_RADIUS, PICKUP_RADIUS_SWING, STRIP_FOUL_P, STRIP_RANGE, STRIP_RATE, STRIP_SKILL, STRIP_SUCCESS } from "./constants";
 import { offsetFromHeading } from "../../geometry/angles";
 import { dist, onPitchPlayers, otherSide, polarOf, radiusOf, type MatchState, type PlayerLive } from "./state";
 
@@ -22,6 +22,10 @@ export type StripResult = { kind: "none" } | { kind: "foul"; defender: PlayerLiv
 /** Foul probability per contest at this defender's discipline and aggression. */
 export const contestFoulP = (base: number, d: PlayerLive): number =>
 	Math.max(0, Math.min(0.95, base * (1 - FOUL_DISCIPLINE_SWING * z50(d.attrs.discipline, centerOf("discipline"))) * (1 + FOUL_AGGRESSION_GAIN * (d.attrs.aggression / 100))));
+
+/** A defender on one major pulls his hands back; a disciplined bench insists on it. 1 with no majors. */
+export const contestDamp = (d: Pick<PlayerLive, "foulsMajor">, foulDiscipline: number): number =>
+	d.foulsMajor >= 1 ? 1 - FOUL_TROUBLE_DAMP * foulDiscipline : 1;
 
 /** One tick of strip pressure on the carrier from the nearest defender in range. */
 export const stripHazard = (state: MatchState, c: PlayerLive, dt: number, rng: Rng, foulDiscipline: number): StripResult => {
@@ -40,7 +44,7 @@ export const stripHazard = (state: MatchState, c: PlayerLive, dt: number, rng: R
 	// Don't foul in the cone (10.4): defenders pull their hands back where a foul is a major.
 	const coneDamp = inCone ? 0.15 * (1 - 0.5 * foulDiscipline) : 1;
 	const rate =
-		STRIP_RATE * sigmoid(STRIP_SKILL * (nearest.attrs.stripping - c.attrs.security)) * (0.3 + 1.4 * (nearest.attrs.aggression / 100)) * fx.mistakeGain * (1 - 0.5 * foulDiscipline) * coneDamp;
+		STRIP_RATE * sigmoid(STRIP_SKILL * (nearest.attrs.stripping - c.attrs.security)) * (0.3 + 1.4 * (nearest.attrs.aggression / 100)) * fx.mistakeGain * (1 - 0.5 * foulDiscipline) * coneDamp * contestDamp(nearest, foulDiscipline);
 	if (!rng.chance(Math.min(0.95, rate * dt))) return { kind: "none" };
 	if (rng.chance(HIGH_CONTACT_P)) return { kind: "foul", defender: nearest, type: "highContact" };
 	if (rng.chance(contestFoulP(STRIP_FOUL_P, nearest) * (inCone ? 0.5 : 1))) return { kind: "foul", defender: nearest, type: rng.chance(0.6) ? "holding" : "pushing" };

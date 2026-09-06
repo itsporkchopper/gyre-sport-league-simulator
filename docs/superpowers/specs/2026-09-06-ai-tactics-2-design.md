@@ -167,9 +167,10 @@ corrects an overvaluation of closing receivers and makes the upstream pass
 
 ### A7. Events and stats
 
-- `play` event gains optional `phase?: "reset" | "freePass"` (B3). The fold
-  counts a `play` without `phase` in `playsCalled` and any with `phase` in a
-  new `recalls` counter per side; `setsCalled` likewise.
+- `play` event gains optional `phase?: "reset"` (B3). The fold counts a
+  `play` without `phase` in `playsCalled` and any with `phase` in a new
+  `recalls` counter per side. (A free pass already opens a new possession in
+  the loop, so it needs no phase of its own.)
 - New optional event `{ kind: "plan"; side; turn; notes: string[] }` emitted
   at the interval when the adaptive plan exists (B5). The fold ignores it;
   the renderer prints the notes; `BoxScoreView.tactical` carries them.
@@ -227,10 +228,11 @@ the most-beaten defender when the evidence outruns the read (B5).
 The attacking side enters `window` when the shelf target opens and `reset`
 when it closes without a shot this window. On `reset` the attack re-calls
 its play on `play:<team>:<poss>:w<n>`, the defence re-reads on its own
-counter, `holdHeading` resets so the accordion restarts, and a `play` event
-with `phase: "reset"` is emitted. A free pass re-calls the same way with
-`phase: "freePass"`. Situation gains `windowsSeen` so the need curve can
-prefer the quick plays on a second window.
+counter, `holdHeading` moves `RECALL_LEAD_DEG` downstream so the formation
+moves against the rotation to meet the cone about fifteen seconds later
+(9.2), and a `play` event with `phase: "reset"` is emitted. Situation gains
+`windowsSeen` so the need curve can prefer the quick plays on a second
+window.
 
 ### B4. In-Turn reactions (`adjust.ts`, `loop.ts`)
 
@@ -278,7 +280,7 @@ leans; `observe` prints the archetype word.
 
 ```ts
 players?: { id: string; shots: number; twoShare: number; leadingShare: number; heat: number }[]; // top three by shots
-markers?: { id: string; concededInCone: number; foulsInCone: number }[];                    // worst three
+markers?: { id: string; foulsInCone: number }[];   // the three who foul most in the cone (no per-marker conceded stat exists in the fold)
 warden?: { orbitPerTurn: number; blockRate: number };
 plays?: Record<AttackPlayId, number>;   // opening shares
 sets?: Record<DefencePlayId, number>;   // shares

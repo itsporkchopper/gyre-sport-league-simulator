@@ -7,6 +7,8 @@
  * baseline AI runs and every fork those layers would draw from is untouched.
  */
 
+import type { GamePlanOverride } from "./gamePlan";
+
 export type FormationId = "sweep" | "doubleShelf" | "highPivot" | "wideSweep";
 
 export interface TacticsOverride {
@@ -23,6 +25,8 @@ export interface TacticsOverride {
 	closingLeading?: string[];
 	closingTrailing?: string[];
 	stillShotOrder?: string[];
+	/** Pinned parts of the game plan (gamePlan.ts); an empty object is inert. */
+	plan?: GamePlanOverride;
 }
 
 export interface TacticsConfig {

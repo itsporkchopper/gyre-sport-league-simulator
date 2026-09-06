@@ -21,7 +21,7 @@ export const HINTS: Record<GameActionType, ActionHint> = {
 	},
 	clearLineup: { hint: "Return to the automatic depth chart", example: { type: "clearLineup" } },
 	setTactics: {
-		hint: "Set the coach's dials { tactics: { tempo?: slow|balanced|fast, shots?: ones|balanced|twos, formation?: sweep|doubleShelf|highPivot|wideSweep, defence?: axis|shadeLead|press, spoutPress?: never|situational|always, bandSwitch?: never|loadOnly|eager, subs?: tight|balanced|deep, sixDrop?: S2|R, closingSeven?: id[7], stillShotOrder?: id[3] } }; {} clears",
+		hint: "Set the coach { tactics: { tempo?: slow|balanced|fast, shots?: ones|balanced|twos, formation?: sweep|doubleShelf|highPivot|wideSweep, defence?: axis|shadeLead|press, spoutPress?: never|situational|always, bandSwitch?: never|loadOnly|eager, subs?: tight|balanced|deep, sixDrop?: S2|R, closingSeven?: id[7], stillShotOrder?: id[3], plan?: pins } }; {} clears",
 		example: { type: "setTactics", tactics: { tempo: "fast", shots: "twos", defence: "shadeLead" } },
 	},
 	waive: { hint: "Release a rostered player { playerId }; half this season's amount stays on your cap", example: { type: "waive", playerId: "t01-14" } },

@@ -158,6 +158,7 @@ export const emptyTeamLine = (side: Side, teamId: string): TeamStatLine => ({
 	bandSwitches: 0,
 	subs: 0,
 	playsCalled: zeroRecord(ATTACK_PLAYS),
+	recalls: 0,
 	pointsByPlay: zeroRecord(ATTACK_PLAYS),
 	setsCalled: zeroRecord(DEFENCE_PLAYS),
 	pointsConcededBySet: zeroRecord(DEFENCE_PLAYS),
@@ -406,8 +407,11 @@ export const foldEvents = (events: readonly MatchEvent[], ctx: FoldContext): Mat
 			}
 			case "play": {
 				currentPlay[e.side] = { attack: e };
-				T(e.side).playsCalled[e.attack] += 1;
-				T(other(e.side)).setsCalled[e.defence] += 1;
+				if (e.phase) T(e.side).recalls += 1;
+				else {
+					T(e.side).playsCalled[e.attack] += 1;
+					T(other(e.side)).setsCalled[e.defence] += 1;
+				}
 				break;
 			}
 			case "sub": {

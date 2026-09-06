@@ -116,6 +116,64 @@ export const GROUND_FOUL_P = 0.01;
 export const WALL_PASS_EV_PENALTY = 0.15;
 
 // --- Shot model (design 12.5) ------------------------------------------------------
+/**
+ * Player intelligence (AI 2). Every lever below is the identity at the
+ * population centre of the attribute that drives it, so the population
+ * effect is symmetric; see docs/superpowers/specs/2026-09-06-ai-tactics-2-design.md.
+ */
+/** Marker drift toward the leading edge at the shadowing centre, deg (10.3: "defenders naturally drift toward where the Window is going"). */
+export const MARK_DRIFT_DEG = 4;
+/** Drift swing per unit z50(shadowing); a good shadower does not drift, a poor one drifts more. */
+export const MARK_DRIFT_SWING = 1.5;
+/** Share of the drift that applies when the mark is not on the trailing half of the cone. */
+export const MARK_DRIFT_OUTSIDE = 0.3;
+/** Seconds a marker leads (or, below centre, lags) a moving mark per unit z50(shadowing). */
+export const MARK_LEAD_SEC = 0.6;
+/** Cost of a cross-role mark (a Pivot on a shooter) in the assignment, threat units: shooters mark shooters by default (10.2). */
+export const MARK_MISMATCH_COST = 2;
+/** Threat gain of a hot hand and of the coach's exploit target, rating points. */
+export const HOT_THREAT_GAIN = 20;
+export const EXPLOIT_THREAT = 15;
+/** Getting open: cut size along the arc, deg; the marker range that triggers a cut; how often a cut is re-evaluated, s. */
+export const CUT_DEG = 12;
+export const CUT_TRIGGER_M = 0.4;
+export const CUT_EVAL_SEC = 1.0;
+/** Seconds a shooter at windowTiming 0 cuts early; mean-zero at the centre. */
+export const CUT_EARLY_SEC = 3;
+/** A new cut must beat the current target by this much of its value. */
+export const CUT_HYSTERESIS = 0.06;
+/** Value bonus on a cut by the shooter marked by the coach's exploit target. */
+export const EXPLOIT_CUT_BONUS = 0.1;
+/** Help defence: the carrier's nearest defender is beyond this, m, before a helper closes; reaction time at the laneReading centre, s. */
+export const HELP_TRIGGER_M = 1.6;
+export const HELP_REACT_SEC = 0.6;
+/** Warden shade per unit of the shooter's edge tendency, deg. */
+export const EDGE_SHADE_DEG = 8;
+/** Reacquire after the attacking side switches bands (10.3): duration at the laneReading centre, s, its swing, and the block logit penalty. */
+export const REACQUIRE_SEC = 3;
+export const REACQUIRE_SWING = 1.0;
+export const BLOCK_REACQUIRE = 0.8;
+/** An eager coach switches bands when the shelf opens within this many seconds. */
+export const BAND_TIMING_SEC = 6;
+/** Clock management: window before a Turn end, s; seconds the opponent needs to answer; EV terms at full posture. */
+export const CLOCK_WINDOW_SEC = 40;
+export const OPP_ANSWER_SEC = 12;
+export const CLOCK_HOLD_EV = 0.12;
+export const CLOCK_HURRY_EV = 0.12;
+/** Foul trouble: contest damping for a defender on one major at foulDiscipline 1; the attack's drive and receiver bonuses against him. */
+export const FOUL_TROUBLE_DAMP = 0.5;
+export const FOUL_BAIT_EV = 0.08;
+export const FOUL_BAIT_RECEIVER = 0.1;
+/** Two-beat lookahead: discount on the receiver's best next pass at the vision centre and its swing per unit z50. */
+export const LOOKAHEAD_BASE = 0.6;
+export const VISION_LOOKAHEAD = 0.5;
+/** Exploit target: receiver bias on the man marked by the coach's exploit slot. */
+export const EXPLOIT_RECEIVER_BIAS = 0.12;
+/** Impose cost of a mid-Turn formation change: extra rush lead, s, and the botch multiplier on procedures, for two possessions. */
+export const REORGANISE_LEAD_SEC = 4;
+export const REORGANISE_BOTCH_MULT = 1.5;
+export const REORGANISE_POSSESSIONS = 2;
+
 /** Aim error grows by this extra fraction per metre beyond 12 m (the lob gets wild). */
 export const AIM_SD_DISTANCE_GROWTH = 0.04;
 /** Fraction of the required lead a shooter compensates at windowTiming 0 and 100. */

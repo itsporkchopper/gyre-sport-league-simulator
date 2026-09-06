@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { signFreeAgent, waivePlayer } from "../../src/league/actions";
 import { HARD_PAYROLL_MAX } from "../../src/league/constants";
-import { canSign, payroll, rookieContract } from "../../src/league/contracts";
-import { advanceSeason, advanceToPhase } from "../../src/league/engine";
-import { freeAgentIds } from "../../src/league/roster";
+import { canSign, capSpace, contractSeasonOf, makeContract, payroll, rookieContract } from "../../src/league/contracts";
+import { youOf } from "../../src/league/control/observe";
+import { advanceSeason, advanceToPhase, createLeague } from "../../src/league/engine";
+import { openMarket, runFaRound } from "../../src/league/freeAgency";
+import { contractAsk, playerValue } from "../../src/league/value";
+import { freeAgentIds, waiveFromRoster } from "../../src/league/roster";
 import { engine, smallLeague } from "./helpers";
+
+/** Salary on `teamId`'s books in `season` that does not carry into the next one. */
+const expiringBySeason = (s: Parameters<typeof payroll>[0], teamId: string, season: number): number =>
+	s.teams[teamId]!.roster.reduce((acc, pid) => {
+		const c = s.careers[pid]?.contract;
+		return c && c.startSeason <= season && c.endSeason === season ? acc + c.amount : acc;
+	}, 0);
 
 describe("economy", () => {
 	it("gates signings on the soft cap, allows minimum deals over it, and never passes the hard ceiling", () => {
@@ -46,6 +56,50 @@ describe("economy", () => {
 		expect(payroll(s, t, 2)).toBeCloseTo(before2 - (contract.endSeason >= 2 ? amount : 0), 5);
 		expect(s.careers[pid]!.teamId).toBeUndefined();
 		expect(freeAgentIds(s)).toContain(pid);
+	});
+
+	it("payroll counts a season's own contracts only: a deal that starts later is not on today's books", () => {
+		const s = smallLeague("window");
+		const t = s.teamIds[0]!;
+		const before = payroll(s, t, 1);
+		// A deal signed now for next season: on next season's books, not on this one's.
+		const pid = freeAgentIds(s)[0] ?? s.teams[s.teamIds[1]!]!.roster[0]!;
+		s.careers[pid]!.contract = makeContract(9, 2, 2);
+		s.teams[t]!.roster.push(pid);
+		expect(payroll(s, t, 1)).toBeCloseTo(before, 5);
+		expect(payroll(s, t, 2)).toBeCloseTo(payroll(s, t, 1) + 9 - expiringBySeason(s, t, 1), 5);
+		expect(payroll(s, t, 3)).toBeGreaterThanOrEqual(9);
+	});
+
+	it("the human's cap read is the season canSign enforces, in every phase", () => {
+		const s = smallLeague("capread", { humanTeamId: "t01" });
+		for (const phase of ["preseason", "resign", "freeAgency", "offseason"] as const) {
+			advanceToPhase(s, engine, phase);
+			const you = youOf(s, "t01", {})!;
+			const season = contractSeasonOf(s);
+			expect(you.payroll.payroll).toBeCloseTo(payroll(s, "t01", season), 5);
+			expect(you.payroll.space).toBeCloseTo(Math.round(capSpace(s, "t01", season) * 10) / 10, 5);
+		}
+	});
+
+	it("a free agent's ask is a reserve: a lowball human offer is rejected, not accepted unopposed", () => {
+		const s = createLeague({ seed: "reserve", config: { teams: 8, playoffTeams: 4, humanTeamId: "t01" } });
+		// Season one has no free agents, so make one: waive a good player from a CPU
+		// club. The market is the unit under test, so open it directly rather than
+		// walking the phase pipeline through the human's other gates.
+		const t2 = s.teamIds[1]!;
+		const target = [...s.teams[t2]!.roster].sort((a, b) => playerValue(s.players[b]!) - playerValue(s.players[a]!))[0]!;
+		waiveFromRoster(s, t2, target, s.season);
+		const progress = openMarket(s);
+		expect(progress.pool).toContain(target);
+		const pid = target;
+		const ask = progress.asks[pid] ?? contractAsk(playerValue(s.players[pid]!));
+		expect(ask).toBeGreaterThan(s.config.contractMin);
+		const r = runFaRound(s, progress, [{ playerId: pid, amount: s.config.contractMin, years: 4 }]);
+		const outcome = r.humanOutcomes.find((o) => o.playerId === pid)!;
+		expect(outcome.status).toBe("rejected");
+		expect(outcome.reason).toMatch(/asking/);
+		expect(s.careers[pid]!.teamId).not.toBe("t01");
 	});
 
 	it("signFreeAgent refuses rostered players and full rosters", () => {

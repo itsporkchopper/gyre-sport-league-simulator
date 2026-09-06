@@ -12,6 +12,7 @@ import { centerOf } from "../attributes/centers";
 import type { GyreAttributes } from "../attributes/derive";
 import { clamp, mean, remapClamped, z50 } from "../attributes/scale";
 import type { SlotId } from "../team/types";
+import type { GamePlanOverride } from "./gamePlan";
 import type { PlayId } from "./playbook";
 import type { FormationId, TacticsOverride } from "./types";
 
@@ -43,6 +44,8 @@ export interface CoachProfile {
 	closingLeading?: string[];
 	closingTrailing?: string[];
 	stillShotOrder?: string[];
+	/** Pinned parts of the game plan, applied at match setup. */
+	planOverride?: GamePlanOverride;
 }
 
 export interface ProfileInput {
@@ -161,5 +164,6 @@ export const applyTacticsOverride = (p: CoachProfile, o: TacticsOverride): Coach
 	if (o.closingLeading) out.closingLeading = [...o.closingLeading];
 	if (o.closingTrailing) out.closingTrailing = [...o.closingTrailing];
 	if (o.stillShotOrder) out.stillShotOrder = [...o.stillShotOrder];
+	if (o.plan) out.planOverride = { ...o.plan, ...(o.plan.marks ? { marks: { ...o.plan.marks } } : {}) };
 	return out;
 };

@@ -83,7 +83,9 @@ export class LabStage {
  }
  update(input: PoseInput, ball: T.Vector3 | undefined, options: { skeleton: boolean; contacts: boolean; wireframe: boolean; treadmill: boolean; warden: boolean; trails: boolean }, history: Pose[]): Pose {
   const pose = this.model.update(input, options.warden); this.model.setWireframe(options.wireframe);
-  this.ball.visible = !!ball; if (ball) this.ball.position.copy(ball);
+  // Shifted into the hands that hold it, never left at the engine's possession point
+  // -- and shifted, not replaced, so a thrown ball still flies. See `rig/carry.ts`.
+  this.ball.visible = !!ball; if (ball) { this.ball.position.copy(ball); if (pose.ballShift) this.ball.position.add(pose.ballShift); }
   this.grid.visible = options.treadmill; this.grid.position.z = options.treadmill ? (this.motionPosition ? -this.motionPosition.z : input.distance) % 1 : 0;this.grid.position.x=this.motionPosition ? -this.motionPosition.x%1:0;
   this.skeleton.visible = options.skeleton;
   const joints = [pose.pelvis, pose.chest, pose.head, ...pose.hips, ...pose.knees, ...pose.ankles, ...pose.shoulders, ...pose.elbows, ...pose.hands, ...pose.feet];

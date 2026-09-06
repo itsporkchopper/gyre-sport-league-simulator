@@ -31,7 +31,7 @@ try{
  const roles=await page.locator("tbody tr td:nth-child(3)").allTextContents();assert.ok(roles.length>0);assert.ok(roles.every(r=>r==="Warden"));
  console.log("PASS Role filter and team performance analytics show real records");
  await page.getByRole("button",{name:"Overview",exact:true}).click();await page.getByRole("button",{name:"Watch game",exact:true}).click();
- await page.locator("#watch-pause").waitFor({timeout:120000});await page.locator("#watch-close").click();await page.getByRole("button",{name:"Cancel matchday",exact:true}).click();await idle();
+ await page.locator("#watch").waitFor({state:"visible",timeout:120000});await page.locator("#watch-close").click();await page.getByRole("button",{name:"Cancel matchday",exact:true}).click();await idle();
  await page.getByRole("button",{name:"League settings",exact:true}).click();const cancelled=await exportState();assert.deepEqual(cancelled,after);
  console.log("PASS Cancelling a watched matchday leaves the saved league unchanged");assert.deepEqual(errors,[]);
 }finally{await browser.close();}

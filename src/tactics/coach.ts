@@ -16,7 +16,7 @@ import { clamp } from "../attributes/scale";
 import { syllableName } from "../player/names";
 import type { Rng } from "../rng/Rng";
 import type { CoachProfile } from "./coachProfile";
-import type { PlayId } from "./playbook";
+import type { AttackPlayId, DefencePlayId, PlayId } from "./playbook";
 import type { FormationId } from "./types";
 
 export interface CoachIdentity {
@@ -45,7 +45,44 @@ export interface CoachIdentity {
 	playbook: Partial<Record<PlayId, number>>;
 	/** How far identity overrides personnel, 0 .. 1. */
 	imprint: number;
+	/** The philosophy the leans were drawn around; absent on coaches minted before archetypes and on the neutral coach. */
+	archetype?: CoachArchetype;
 }
+
+export type CoachArchetype = "press" | "artillery" | "fortress" | "tempo" | "teacher" | "reader" | "balanced";
+export const ARCHETYPES: readonly CoachArchetype[] = ["press", "artillery", "fortress", "tempo", "teacher", "reader", "balanced"];
+
+type Lean = "tempo" | "risk" | "twoPoint" | "press" | "axis" | "rotation" | "discipline";
+const LEANS: readonly Lean[] = ["tempo", "risk", "twoPoint", "press", "axis", "rotation", "discipline"];
+
+/**
+ * Archetype centres. Each column is chosen so the weighted population mean
+ * of every lean is 0.5 (weights below), which keeps a league of coaches
+ * mean-zero against the personnel baseline; `balanced` absorbs the rest.
+ */
+const ARCHETYPE_WEIGHT: Record<CoachArchetype, number> = { press: 2, artillery: 2, fortress: 2, tempo: 2, teacher: 2, reader: 2, balanced: 4 };
+const ARCHETYPE_CENTRE: Record<Exclude<CoachArchetype, "balanced">, Record<Lean, number>> = {
+	press: { tempo: 0.65, risk: 0.6, twoPoint: 0.4, press: 0.85, axis: 0.4, rotation: 0.6, discipline: 0.4 },
+	artillery: { tempo: 0.5, risk: 0.6, twoPoint: 0.85, press: 0.4, axis: 0.4, rotation: 0.4, discipline: 0.45 },
+	fortress: { tempo: 0.3, risk: 0.35, twoPoint: 0.35, press: 0.35, axis: 0.85, rotation: 0.4, discipline: 0.8 },
+	tempo: { tempo: 0.85, risk: 0.7, twoPoint: 0.5, press: 0.55, axis: 0.4, rotation: 0.7, discipline: 0.35 },
+	teacher: { tempo: 0.45, risk: 0.4, twoPoint: 0.45, press: 0.45, axis: 0.5, rotation: 0.8, discipline: 0.7 },
+	reader: { tempo: 0.5, risk: 0.5, twoPoint: 0.5, press: 0.5, axis: 0.5, rotation: 0.5, discipline: 0.5 },
+};
+/** The balanced centre that makes every lean's weighted mean exactly 0.5. */
+const balancedCentre = (lean: Lean): number => {
+	let sum = 0;
+	let weight = 0;
+	for (const a of ARCHETYPES) {
+		if (a === "balanced") continue;
+		sum += ARCHETYPE_WEIGHT[a] * ARCHETYPE_CENTRE[a][lean];
+		weight += ARCHETYPE_WEIGHT[a];
+	}
+	return (0.5 * (weight + ARCHETYPE_WEIGHT.balanced) - sum) / ARCHETYPE_WEIGHT.balanced;
+};
+const centreOf = (a: CoachArchetype, lean: Lean): number => (a === "balanced" ? balancedCentre(lean) : ARCHETYPE_CENTRE[a][lean]);
+/** Spread of a lean around its archetype centre. */
+export const ARCHETYPE_SD = 0.1;
 
 /** Opponent tendencies read from past matches; every share is 0..1 and `matches` is the sample. */
 export interface ScoutingReport {
@@ -56,6 +93,17 @@ export interface ScoutingReport {
 	leadingShare: number;
 	/** Possessions per match against a league mean of 1. */
 	pace: number;
+	/** Scouting 2 (league/scouting.ts): every field optional, absent reproduces the aggregate read. */
+	spoutRetention?: number;
+	coneFoulRate?: number;
+	/** The opponent's top shooters by attempts. */
+	players?: { id: string; shots: number; twoShare: number; leadingShare: number; heat: number }[];
+	/** The opponent's markers who foul most in the cone (12.2: the expensive fouls). */
+	markers?: { id: string; foulsInCone: number }[];
+	warden?: { orbitPerTurn: number; blockRate: number };
+	/** Opening shares of the attack plays and the defence sets. */
+	plays?: Partial<Record<AttackPlayId, number>>;
+	sets?: Partial<Record<DefencePlayId, number>>;
 }
 
 /** The identity coach: every lean 0.5, no imprint. Byte-identical to no coach. */
@@ -84,12 +132,14 @@ export const FORMATION_IMPRINT = 0.5;
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
 /**
- * Generate a coach on its own fork. Leans are gaussian around the neutral
- * centre so the population of coaches is mean-zero against the personnel
+ * Generate a coach on its own fork. An archetype is drawn first and every
+ * lean is gaussian around its centre, so a coach reads as a philosophy
+ * while the weighted population stays mean-zero against the personnel
  * baseline; the playbook emphasises a couple of plays and shrugs at one.
  */
 export const generateCoach = (rng: Rng, id: string): CoachIdentity => {
-	const lean = (label: string, sd = 0.18): number => rng.fork(label).gaussClamped(0.5, sd, 0.05, 0.95);
+	const archetype = rng.fork("archetype").weightedPick<CoachArchetype>([...ARCHETYPES], ARCHETYPES.map((a) => ARCHETYPE_WEIGHT[a]));
+	const lean = (label: Lean): number => rng.fork(label).gaussClamped(centreOf(archetype, label), ARCHETYPE_SD, 0.05, 0.95);
 	const plays: PlayId[] = ["meet", "trail", "doubleShelf", "wallAndGo", "bandSwitchAttack", "axisDefence", "edgeShade", "spoutPress"];
 	const playbook: Partial<Record<PlayId, number>> = {};
 	const prng = rng.fork("playbook");
@@ -97,8 +147,21 @@ export const generateCoach = (rng: Rng, id: string): CoachIdentity => {
 		const m = Math.round(Math.exp(prng.gauss(0, 0.2)) * 100) / 100;
 		if (m !== 1) playbook[p] = clamp(m, 0.6, 1.6);
 	}
-	const favoured = rng.fork("favoured").weightedPick<FormationId>(["sweep", "doubleShelf", "highPivot", "wideSweep"], [5, 2, 2, 2]);
-	return {
+	const favouredWeights: Record<CoachArchetype, number[]> = {
+		press: [5, 2, 2, 2],
+		artillery: [3, 6, 1, 2],
+		fortress: [4, 1, 5, 2],
+		tempo: [4, 2, 2, 4],
+		teacher: [6, 2, 2, 2],
+		reader: [5, 2, 2, 2],
+		balanced: [5, 2, 2, 2],
+	};
+	const favoured = rng.fork("favoured").weightedPick<FormationId>(["sweep", "doubleShelf", "highPivot", "wideSweep"], favouredWeights[archetype]);
+	// A reader reads the match and the tape; a teacher installs less of himself.
+	const adaptCentre = archetype === "reader" ? 65 : 50;
+	const scoutCentre = archetype === "reader" ? 0.6 : 0.4;
+	const imprintCentre = archetype === "teacher" ? 0.45 : archetype === "fortress" || archetype === "artillery" ? 0.7 : 0.6;
+	const out: CoachIdentity = {
 		id,
 		name: syllableName(rng.fork("name")),
 		tempo: lean("tempo"),
@@ -108,12 +171,15 @@ export const generateCoach = (rng: Rng, id: string): CoachIdentity => {
 		axis: lean("axis"),
 		rotation: lean("rotation"),
 		discipline: lean("discipline"),
-		adaptability: Math.round(rng.fork("adaptability").gaussTruncated(50, 12, 20, 88)),
-		scouting: Math.round(rng.fork("scouting").gaussClamped(0.4, 0.15, 0.05, 0.9) * 100) / 100,
+		adaptability: Math.round(rng.fork("adaptability").gaussTruncated(adaptCentre, 12, 20, 88)),
+		scouting: Math.round(rng.fork("scouting").gaussClamped(scoutCentre, 0.15, 0.05, 0.9) * 100) / 100,
 		favoured,
 		playbook,
-		imprint: Math.round(rng.fork("imprint").gaussClamped(0.6, 0.15, 0.25, 0.9) * 100) / 100,
+		imprint: Math.round(rng.fork("imprint").gaussClamped(imprintCentre, 0.15, 0.25, 0.9) * 100) / 100,
+		archetype,
 	};
+	void LEANS;
+	return out;
 };
 
 /**
