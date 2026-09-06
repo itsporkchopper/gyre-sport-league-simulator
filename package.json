@@ -17,7 +17,8 @@
 		"calibrate:match": "tsx --no-cache src/calibrate/runMatch.ts",
 		"probe:attributes": "tsx --no-cache src/calibrate/probeAttributes.ts",
 		"probe:centers": "tsx --no-cache src/calibrate/probeCenters.ts",
-		"probe:fingerprint": "tsx --no-cache src/calibrate/probeFingerprint.ts"
+		"probe:fingerprint": "tsx --no-cache src/calibrate/probeFingerprint.ts",
+		"gm": "tsx --no-cache src/cli/gm.ts"
 	},
 	"devDependencies": {
 		"@types/node": "^25.9.2",
