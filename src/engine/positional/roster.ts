@@ -165,9 +165,28 @@ const decideSub = (state: MatchState, side: Side): void => {
 	if (best) team.sub = { out: best.out.id, in: best.in.id, slot: best.slot, phase: "walking", startedT: state.elapsedSec };
 };
 
-const targetsCache = new WeakMap<MatchState, Record<Side, Record<string, number>>>();
+/**
+ * Minute targets, recomputed when the roster shape they describe changes.
+ *
+ * These are keyed on who is CURRENTLY a starter and who CURRENTLY wears the
+ * band, so they go stale the moment either moves -- and the cache had no
+ * invalidation at all, so it snapshotted the kickoff shape and served it for
+ * the rest of the match. The Warden's reduced target exists because the Ring is
+ * exhausting, so it has to follow the band and not the man who held it at the
+ * Spin: after the first switch the retired Warden kept a 58% target while
+ * playing out, and the new one carried a 71% target on top of the Ring load.
+ * Bands switch about 8.5 times a match, so this was wrong for most of it.
+ *
+ * `bandsMade` and `subsMade` are monotone per side and are exactly the two
+ * events that change the shape, so they are the whole cache key.
+ */
+const targetsCache = new WeakMap<MatchState, { key: string; value: Record<Side, Record<string, number>> }>();
+const shapeKey = (state: MatchState): string =>
+	`${state.teams.home.bandsMade}:${state.teams.home.subsMade}:${state.teams.away.bandsMade}:${state.teams.away.subsMade}`;
 const minutesTargets = (state: MatchState, side: Side): Record<string, number> => {
-	let c = targetsCache.get(state);
+	const key = shapeKey(state);
+	const hit = targetsCache.get(state);
+	let c = hit && hit.key === key ? hit.value : undefined;
 	if (!c) {
 		c = { home: {}, away: {} };
 		for (const s of ["home", "away"] as const) {
@@ -180,7 +199,7 @@ const minutesTargets = (state: MatchState, side: Side): Record<string, number> =
 			const benchSec = benchN > 0 ? Math.max(0, (7 * total - 6 * starterSec - wardenSec) / benchN) : 0;
 			for (const id of team.roster) c[s][id] = id === team.bandHolder ? wardenSec : starters.has(id) ? starterSec : benchSec;
 		}
-		targetsCache.set(state, c);
+		targetsCache.set(state, { key, value: c });
 	}
 	return c[side];
 };

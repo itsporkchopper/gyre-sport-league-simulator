@@ -28,7 +28,11 @@ import { goldenRequests } from "./fixtures/teams";
 // multiplier averaged 0.893 -- an 11% slowdown on every chase. Symmetric
 // [0.75, 1.25] with the gain halved to compensate, which holds the applied
 // spread and moves only the centre. Every band passes at 160 matches.
-export const GOLDEN = "56bbf40f";
+// 2026-09-06, the minutes-target cache: it snapshotted the kickoff roster shape
+// and never invalidated, so from the first band switch the retired Warden kept
+// a 58% target and the new one carried 71% plus the Ring load. Keyed on
+// bandsMade/subsMade, the two events that change the shape it describes.
+export const GOLDEN = "23969f3c";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));
