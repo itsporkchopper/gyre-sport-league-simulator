@@ -40,12 +40,15 @@ describe("presence gates", () => {
 	});
 });
 
+/** Entry points that talk to a terminal: demos, calibration runners and the GM driver. */
+const isCli = (f: string): boolean => f.startsWith("src/demo/") || f.startsWith("src/cli/") || /src\/calibrate\/(run|probe)/.test(f);
+
 describe("source gates", () => {
 	const files = walk("src");
 
 	it("nothing in src/ uses Math.random, Date.now or new Date (CLIs may time themselves)", () => {
 		for (const f of files) {
-			if (f.startsWith("src/demo/") || /src\/calibrate\/(run|probe)/.test(f)) continue;
+			if (isCli(f)) continue;
 			// Strip comments: the RNG substrate's header names Math.random as the thing it replaces.
 			const src = readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 			expect(src.includes("Math.random"), f).toBe(false);
@@ -55,7 +58,17 @@ describe("source gates", () => {
 	});
 
 	it("RNG-free modules never construct or draw from a generator", () => {
-		const rngFree = ["src/geometry", "src/rules", "src/stats", "src/pbp", "src/replay", "src/attributes", "src/engine/types.ts", "src/engine/events.ts", "src/engine/telemetry.ts", "src/engine/ruleset.ts", "src/calibrate/targets.ts", "src/calibrate/measure.ts", "src/calibrate/stats.ts", "src/calibrate/sample.ts"];
+		const rngFree = [
+			"src/geometry", "src/rules", "src/stats", "src/pbp", "src/replay", "src/attributes",
+			"src/engine/types.ts", "src/engine/events.ts", "src/engine/telemetry.ts", "src/engine/ruleset.ts",
+			"src/calibrate/targets.ts", "src/calibrate/measure.ts", "src/calibrate/stats.ts", "src/calibrate/sample.ts",
+			// League layer: everything that folds, ranks, values or validates reads resolved state only.
+			"src/league/standings.ts", "src/league/playoffs.ts", "src/league/constants.ts", "src/league/config.ts",
+			"src/league/types.ts", "src/league/phases.ts", "src/league/guards.ts", "src/league/stats.ts",
+			"src/league/records.ts", "src/league/roster.ts", "src/league/availability.ts", "src/league/request.ts",
+			"src/league/discipline.ts", "src/league/value.ts", "src/league/contracts.ts", "src/league/awards.ts",
+			"src/league/serialize.ts", "src/league/invariants.ts", "src/league/queries.ts", "src/league/control",
+		];
 		for (const f of files) {
 			if (f.endsWith(".test.ts")) continue;
 			if (!rngFree.some((d) => f === d || f.startsWith(`${d}/`))) continue;
@@ -68,7 +81,7 @@ describe("source gates", () => {
 	it("only the CLIs log to the console", () => {
 		for (const f of files) {
 			if (f.endsWith(".test.ts")) continue;
-			if (f.startsWith("src/demo/") || /src\/calibrate\/(run|probe)/.test(f)) continue;
+			if (isCli(f)) continue;
 			const src = readFileSync(f, "utf8");
 			expect(src.includes("console.log"), f).toBe(false);
 		}
