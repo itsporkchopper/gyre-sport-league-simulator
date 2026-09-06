@@ -146,6 +146,23 @@ export const ACCUMULATION_BAN_MATCHES = 1;
 export const DEV_NOISE_SD = 1.5;
 /** Extra points per year per unit of the hidden growth scalar, tapering to zero at GROWTH_END_AGE. */
 export const GROWTH_GAIN = 0.6;
+/**
+ * How much of that growth each age class receives.
+ *
+ * A young player's hidden growth was applied identically to all twenty-seven
+ * attributes, so he got better at durability and aggression at the same rate as
+ * at reading the Window. What a player works on and can still move is craft;
+ * raw physical output is near its ceiling by the time he arrives and is the
+ * first thing the age curve takes back; temperament is not a skill and does not
+ * develop at all. Scaled so the weighted mean stays near 1 and GROWTH_GAIN
+ * keeps its meaning.
+ */
+export const GROWTH_BY_CURVE: Readonly<Record<"athletic" | "hybrid" | "craft" | "flat", number>> = {
+	athletic: 0.45,
+	hybrid: 1.0,
+	craft: 1.45,
+	flat: 0,
+};
 export const GROWTH_START_AGE = 18;
 export const GROWTH_END_AGE = 27;
 export const GROWTH_CLAMP = 2;

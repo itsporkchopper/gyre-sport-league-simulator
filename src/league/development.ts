@@ -4,18 +4,21 @@
  * The generator applies an age curve once at creation; nothing moved a
  * player afterwards. Development is the year-on-year slope of that same
  * curve (so a generated 30-year-old and a developed one agree), plus a
- * hidden growth scalar that tapers to zero by 27, plus noise, clamped.
+ * hidden growth scalar that tapers to zero by 27 and is shared out by age
+ * class -- craft moves most, temperament not at all -- plus noise, under the
+ * same soft ceiling the generator applies.
  * Retirement is a hazard by age with bonuses for low value and for going
  * unsigned past thirty. Attributes and depth charts are derived, so nothing
  * else needs updating.
  */
 
-import { ATTRIBUTE_KEYS, type RawKey } from "../attributes/keys";
+import { AGE_CURVE, ATTRIBUTE_KEYS, softCapRating, type RawKey } from "../attributes/keys";
 import { ageDelta } from "../player/age";
 import type { Player } from "../player/types";
 import type { Rng } from "../rng/Rng";
 import {
 	DEV_NOISE_SD,
+	GROWTH_BY_CURVE,
 	GROWTH_END_AGE,
 	GROWTH_GAIN,
 	GROWTH_START_AGE,
@@ -33,18 +36,23 @@ import type { PlayerCareer } from "./types";
 /** The generation curve's step from `age` to `age + 1`. */
 export const expectedDelta = (key: RawKey, age: number): number => ageDelta(key, age + 1) - ageDelta(key, age);
 
+/** The season's growth for a player, before it is shared out by age class. */
 export const growthBoost = (growth: number, age: number): number =>
 	GROWTH_GAIN * growth * Math.max(0, GROWTH_END_AGE - age) / (GROWTH_END_AGE - GROWTH_START_AGE);
+
+/** That growth as this attribute receives it: craft moves most, temperament not at all. */
+export const growthFor = (key: RawKey, growth: number, age: number): number => growthBoost(growth, age) * GROWTH_BY_CURVE[AGE_CURVE[key]];
 
 const round1 = (x: number): number => Math.round(x * 10) / 10;
 
 /** Mutates `player` (age + 1, ratings) and stamps `career.lastDeveloped`. */
 export const developPlayer = (rng: Rng, player: Player, career: PlayerCareer, season: number): void => {
 	const age = player.age;
-	const boost = growthBoost(career.growth, age);
 	for (const key of ATTRIBUTE_KEYS) {
-		const next = player.raw[key] + expectedDelta(key, age) + boost + rng.gauss(0, DEV_NOISE_SD);
-		player.raw[key] = round1(Math.max(RATING_FLOOR, Math.min(RATING_CEIL, next)));
+		const next = player.raw[key] + expectedDelta(key, age) + growthFor(key, career.growth, age) + rng.gauss(0, DEV_NOISE_SD);
+		// The SAME soft ceiling generation applies. Without it a developing player
+		// walked past a cap the population he is measured against cannot cross.
+		player.raw[key] = round1(Math.max(RATING_FLOOR, Math.min(RATING_CEIL, softCapRating(next))));
 	}
 	player.age = age + 1;
 	career.lastDeveloped = season;

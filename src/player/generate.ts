@@ -16,7 +16,7 @@ import {
 	HEIGHT_MEAN_CM,
 	HEIGHT_MIN_CM,
 	HEIGHT_SD_CM,
-	SKILL_CAP,
+	softCapRating,
 	makeRawRatings,
 	type AttributeCategory,
 	type RawKey,
@@ -64,8 +64,6 @@ const sizeNudge = (key: RawKey, heightCm: number): number => {
 	return 0;
 };
 
-const softCap = (v: number): number => (v > SKILL_CAP ? SKILL_CAP + (v - SKILL_CAP) * 0.3 : v);
-
 const clampRaw = (v: number): number => Math.max(10, Math.min(100, Math.round(v * 10) / 10));
 
 export const generateRatings = (rng: Rng, mold: Mold, heightCm: number, age: number, quality: number): RawRatings => {
@@ -81,7 +79,7 @@ export const generateRatings = (rng: Rng, mold: Mold, heightCm: number, age: num
 			(t - 1) * 22 +
 			sizeNudge(key, heightCm) +
 			ageDelta(key, age);
-		return clampRaw(softCap(v));
+		return clampRaw(softCapRating(v));
 	});
 };
 

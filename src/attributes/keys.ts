@@ -116,6 +116,18 @@ export const makeRawRatings = (fill: number | ((key: RawKey) => number)): RawRat
 
 export const clampRating = (v: number): number => (v < RATING_MIN ? RATING_MIN : v > RATING_MAX ? RATING_MAX : v);
 
+/**
+ * The soft ceiling on a developable skill: above `SKILL_CAP` a rating still
+ * rises, at less than a third of the rate.
+ *
+ * It lives here, not in the generator, because DEVELOPMENT has to apply the
+ * same curve. It did not: generation compressed the top tail and year-on-year
+ * growth clamped only at 100, so a high-growth player walked straight past a
+ * ceiling the population he was measured against could not cross, and the
+ * shape of the distribution drifted every season a league was run.
+ */
+export const softCapRating = (v: number): number => (v > SKILL_CAP ? SKILL_CAP + (v - SKILL_CAP) * 0.3 : v);
+
 /** One-line definitions, used by the probe report and documentation. */
 export const ATTRIBUTE_DEFINITIONS: Record<RawKey, string> = {
 	throwAccuracy: "Lateral dispersion of a thrown ball; the cone is a lateral problem (8.1)",
