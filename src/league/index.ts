@@ -28,7 +28,7 @@ export { ingestResult, LeagueIngestError } from "./ingest";
 export { rollInjuries, injuryProbability, applyInjury, tickAbsence, recoverKnocks, offseasonRecovery } from "./injuries";
 export { disciplineFor } from "./discipline";
 export { computeAwards, finalsMvpOf, mvpScore, wardenScore } from "./awards";
-export { developPlayer, expectedDelta, growthBoost, retirementHazard } from "./development";
+export { developPlayer, expectedDelta, growthBoost, growthFor, retirementHazard } from "./development";
 export { mintDraftClass, runLottery, draftOrderOf, buildDraftSlots, cpuPick } from "./draft";
 export { openMarket, runFaRound, finalizeMarket, runCpuFreeAgency, type HumanOffer, type FaOfferOutcome, type FaRoundResult } from "./freeAgency";
 export { evaluateTrade, executeTrade, runCpuTradeRound, type TradeProposal, type TradeEvaluation } from "./trades";

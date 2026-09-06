@@ -4,6 +4,7 @@ import { AGE_CURVE, ATHLETIC_KEYS, ATTRIBUTE_KEYS } from "../../src/attributes/k
 import { FULL_MATCH_SEC, GROWTH_BY_CURVE } from "../../src/league/constants";
 import { injuryProbability } from "../../src/league/injuries";
 import { developPlayer, growthFor, retirementHazard } from "../../src/league/development";
+import { projectedRaw } from "../../src/league/value";
 import { generatePlayer } from "../../src/player/generate";
 import { Rng } from "../../src/rng/Rng";
 import type { PlayerCareer } from "../../src/league/types";
@@ -102,5 +103,27 @@ describe("ageing reaches the things it should", () => {
 		const peak = Math.max(...ATTRIBUTE_KEYS.map((k) => player.raw[k]));
 		expect(peak).toBeGreaterThan(85);
 		expect(peak, `soft cap breached: ${peak}`).toBeLessThan(93);
+	});
+});
+
+describe("the projection a club values a player by", () => {
+	it("is developPlayer with the noise turned off, term for term", () => {
+		// Every club's forecast is built on this. A term development applies and
+		// the projection does not is a systematic valuation error, the same
+		// direction for every club, compounding with the horizon -- so it is worth
+		// checking rather than assuming.
+		const player = generatePlayer(new Rng("proj"), { id: "p", ageRange: [21, 21] });
+		const career = { playerId: "p", status: "active" as const, growth: 1.4, majorsThisSeason: 0, seasons: [], awards: [] };
+		const projected = projectedRaw(player, career.growth, 4);
+
+		const walked = structuredClone(player);
+		const noiseless = { gauss: () => 0 } as unknown as Rng;
+		for (let season = 2; season <= 5; season++) developPlayer(noiseless, walked, { ...career }, season);
+
+		for (const k of ATTRIBUTE_KEYS) {
+			// developPlayer rounds to a tenth each season and the projection does not.
+			expect(walked.raw[k], `${k}: developed ${walked.raw[k]} vs projected ${projected[k]}`).toBeCloseTo(projected[k], 0);
+		}
+		expect(walked.age).toBe(player.age + 4);
 	});
 });

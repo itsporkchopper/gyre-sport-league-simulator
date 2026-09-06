@@ -10,10 +10,10 @@
 
 import { resolveComposites } from "../attributes/composites";
 import { deriveAttributes, type GyreAttributes } from "../attributes/derive";
-import { ATTRIBUTE_KEYS, type RawRatings } from "../attributes/keys";
+import { ATTRIBUTE_KEYS, softCapRating, type RawRatings } from "../attributes/keys";
 import type { Player } from "../player/types";
 import { attrsOfPlayer } from "../team/generate";
-import { expectedDelta, growthBoost } from "./development";
+import { expectedDelta, growthFor } from "./development";
 import { frontOfficeOf, horizonOf } from "./frontOffice";
 import { roleFit, roleFits } from "../team/roles";
 import { ROLES, SLOT_IDS, SLOT_ROLE, type Role, type SlotId } from "../team/types";
@@ -49,13 +49,23 @@ export const valueOfAttrs = (a: GyreAttributes): number => {
 
 export const playerValue = (p: Player): number => valueOfAttrs(attrsOfPlayer(p));
 
-/** The generation age curve and the growth boost walked `seasons` ahead, without development noise. RNG-free. */
+/**
+ * `developPlayer` walked `seasons` ahead with the noise term set to zero.
+ *
+ * It has to be exactly that and not an approximation of it: this is what every
+ * club's forecast is built on, so any term development applies and the
+ * projection does not is a systematic error in valuation, in the same direction
+ * for every club, compounding with the horizon. It applies the per-class growth
+ * split and the soft ceiling for that reason. RNG-free.
+ */
 export const projectedRaw = (p: Player, growth: number, seasons: number): RawRatings => {
 	const raw: RawRatings = { ...p.raw };
 	for (let i = 0; i < seasons; i++) {
 		const age = p.age + i;
-		const boost = growthBoost(growth, age);
-		for (const key of ATTRIBUTE_KEYS) raw[key] = Math.max(RATING_FLOOR, Math.min(RATING_CEIL, raw[key] + expectedDelta(key, age) + boost));
+		for (const key of ATTRIBUTE_KEYS) {
+			const next = raw[key] + expectedDelta(key, age) + growthFor(key, growth, age);
+			raw[key] = Math.max(RATING_FLOOR, Math.min(RATING_CEIL, softCapRating(next)));
+		}
 	}
 	return raw;
 };
