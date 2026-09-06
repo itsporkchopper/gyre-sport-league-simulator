@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mergeShards } from "./parallel";
 import { pairedT } from "./stats";
-import { band, evaluateBand, overallStatus, summarizeReport, type CalibrationReport } from "./targets";
+import { KNOWN_DEAD, LIVENESS, LIVENESS_KEYS, band, evaluateBand, overallStatus, summarizeReport, type CalibrationReport } from "./targets";
 
 describe("calibration primitives", () => {
 	it("evaluates PASS, FAIL and PENDING", () => {
@@ -22,6 +22,27 @@ describe("calibration primitives", () => {
 		expect(overallStatus(report)).toBe("PENDING");
 		expect(summarizeReport(report)).toContain("PENDING");
 		expect(summarizeReport(report)).toContain("9.1");
+	});
+
+	it("every liveness key has a two-sided band that cannot be satisfied by zero", () => {
+		// The point of the gate: a mechanic that stops happening must FAIL. A lower
+		// bound of zero is what let the Warden-contact major die unnoticed.
+		for (const key of LIVENESS_KEYS) {
+			const [lo, hi] = LIVENESS[key].band;
+			expect(lo, `${key} lower bound`).toBeGreaterThan(0);
+			expect(hi, `${key} upper bound`).toBeGreaterThan(lo);
+			expect(evaluateBand(key, 0, LIVENESS[key].band).status, `${key} at zero`).toBe("FAIL");
+		}
+	});
+
+	it("the known-dead register names every law and why, and is not a place to park failures", () => {
+		// Entries here are reported PENDING, never PASS: a law nothing enforces is
+		// not a passing law. Adding one is a deliberate act with a stated reason.
+		expect(Object.keys(KNOWN_DEAD)).toEqual(["Warden-contact majors"]);
+		for (const [label, dead] of Object.entries(KNOWN_DEAD)) {
+			expect(dead.why.length, `${label} needs a reason`).toBeGreaterThan(40);
+			expect(dead.band[0], `${label} needs the band it gets on promotion`).toBeGreaterThan(0);
+		}
 	});
 
 	it("paired t and shard merging behave", () => {

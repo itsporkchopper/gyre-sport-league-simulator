@@ -71,6 +71,76 @@ export const summarizeReport = (report: CalibrationReport): string => {
 	return lines.join("\n");
 };
 
+/**
+ * Liveness: mechanics that must actually happen.
+ *
+ * The section 14 bands above are ADJUSTMENT TRIGGERS, transcribed the way the
+ * TDD writes them ("adjust if two-point conversion > 40%"), so most of them are
+ * one-sided with a lower bound of zero. That is the right shape for a trigger
+ * and the wrong shape for a regression gate: a statistic that falls to zero
+ * passes forever, so a law can stop being enforced and nothing in the harness
+ * says a word. (Measured: the Warden-contact major has never once been called,
+ * and `wardenContactMajorsPerMatch: [0, 1]` has passed every run.)
+ *
+ * These are two-sided bands on the same samples. They are deliberately wide --
+ * their job is to say "this mechanic is alive and has not run away", not to pin
+ * a rate -- so a band failing here means a mechanic has died or exploded, never
+ * that a knob drifted. The normative numbers stay in `MatchTargets`.
+ *
+ * The band each entry carries is the band it is held to. `KNOWN_DEAD` below
+ * carries the same shape, so promoting a law that has come back to life is a
+ * move between two objects and nothing else.
+ */
+export const LIVENESS_KEYS = [
+	"passes",
+	"possessions",
+	"turnovers",
+	"fouls",
+	"substitutions",
+	"band switches",
+	"intercepts",
+	"strips",
+	"Warden blocks",
+	"one-point makes",
+	"two-point makes",
+	"Still Shot attempts",
+	"wall passes",
+] as const;
+export type LivenessKey = (typeof LIVENESS_KEYS)[number];
+
+/** Per-match counts, both sides. Centres measured over 160 matches, seed "gyre", 2026-09-06. */
+export const LIVENESS: Readonly<Record<LivenessKey, { band: Band; source: string }>> = {
+	passes: { band: [400, 2200], source: "liveness: measured 1111" },
+	possessions: { band: [60, 300], source: "liveness: measured 138.8" },
+	turnovers: { band: [20, 130], source: "liveness: measured 60.5" },
+	fouls: { band: [5, 45], source: "liveness: measured 18.3" },
+	substitutions: { band: [8, 60], source: "liveness: measured 28.2" },
+	"band switches": { band: [2, 25], source: "liveness: measured 8.5; TDD 5.2 the Warden band" },
+	intercepts: { band: [12, 90], source: "liveness: measured 41.2; TDD 12.2" },
+	strips: { band: [0.4, 8], source: "liveness: measured 2.0; TDD 7.1 ball-only" },
+	"Warden blocks": { band: [4, 35], source: "liveness: measured 14.4; TDD 5.4" },
+	"one-point makes": { band: [3, 26], source: "liveness: measured 10.9; TDD 4.2 the Cinder shot" },
+	"two-point makes": { band: [2, 20], source: "liveness: measured 7.0; TDD 4.2 the Shelf shot" },
+	"Still Shot attempts": { band: [0.2, 6], source: "liveness: measured 1.4; TDD 9.4" },
+	"wall passes": { band: [12, 120], source: "liveness: measured 53.0; TDD 3.3 the coping rebound" },
+};
+
+/**
+ * Mechanics the engine declares and has never once produced, with the reason.
+ *
+ * A dead law is reported as PENDING, never silently passed: `calibrate:match`
+ * exits non-zero only on FAIL, so this does not break a build, but the run says
+ * out loud that the law is not being enforced. Move an entry into `LIVENESS`
+ * the day it comes alive; the test in `targets.test.ts` pins the list so it can
+ * only be changed deliberately.
+ */
+export const KNOWN_DEAD: Readonly<Record<string, { band: Band; why: string }>> = {
+	"Warden-contact majors": {
+		band: [0.02, 1],
+		why: "WARDEN_CONTACT_RANGE (0.6 m) is smaller than BODY_DIAMETER_M (0.68 m) and separateBodies runs before hazards, so the trigger radius is never reached. TDD 5.5.",
+	},
+};
+
 export interface MatchTargets {
 	scoresPerMatch: Band;
 	totalPoints: Band;

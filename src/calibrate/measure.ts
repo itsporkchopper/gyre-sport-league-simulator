@@ -1,9 +1,13 @@
 /**
  * Fold match samples into a calibration report. Pure: the vitest gate and the
  * CLI call the same function on the same samples.
+ *
+ * Every aggregate here folds with `reduce`, never `Math.max(...array)`:
+ * `calibrate:match` takes an arbitrary sample count on the command line and a
+ * spread of a hundred thousand arguments overflows the call stack.
  */
 
-import { GYRE_TARGETS, evaluateBand, type CalibrationReport, type MatchTargets } from "./targets";
+import { GYRE_TARGETS, KNOWN_DEAD, LIVENESS, LIVENESS_KEYS, evaluateBand, type CalibrationReport, type LivenessKey, type MatchTargets } from "./targets";
 import type { MatchSample } from "./sample";
 import { mean, ratio, sd } from "./stats";
 
@@ -53,6 +57,28 @@ export const describe = (samples: readonly MatchSample[]): Descriptives => {
 	};
 };
 
+/** Per-match count of each mechanic the liveness gate watches. */
+const LIVENESS_OF: Readonly<Record<LivenessKey, (s: MatchSample) => number>> = {
+	passes: (s) => s.passes,
+	possessions: (s) => s.possessions,
+	turnovers: (s) => s.turnovers,
+	fouls: (s) => s.fouls,
+	substitutions: (s) => s.subs,
+	"band switches": (s) => s.bands,
+	intercepts: (s) => s.intercepts,
+	strips: (s) => s.strips,
+	"Warden blocks": (s) => s.wardenBlocks,
+	"one-point makes": (s) => s.scores1,
+	"two-point makes": (s) => s.scores2,
+	"Still Shot attempts": (s) => s.stillShotAttempts,
+	"wall passes": (s) => s.wallPassAtt,
+};
+
+/** Per-match count of each mechanic the engine declares but has never produced. */
+const DEAD_OF: Readonly<Record<string, (s: MatchSample) => number>> = {
+	"Warden-contact majors": (s) => s.wardenContactMajors,
+};
+
 export const measure = (samples: readonly MatchSample[], targets: MatchTargets = GYRE_TARGETS.match, seed = "", name = "match"): CalibrationReport => {
 	const n = samples.length;
 	const m = n || 1;
@@ -82,9 +108,26 @@ export const measure = (samples: readonly MatchSample[], targets: MatchTargets =
 		evaluateBand("margin sd", n > 1 ? sd(margins) : null, targets.marginSd, "", "measured"),
 		evaluateBand("stronger roster win share", ratio(strongerWins, gapped.length), targets.strongerRosterWinShare, "%", "talent respect"),
 		evaluateBand("sudden turn rate", n ? samples.filter((s) => s.method !== "regulation").length / m : null, targets.suddenTurnRate, "%", "sanity"),
-		evaluateBand("turns per match (max)", n ? Math.max(...samples.map((s) => s.turns)) : null, targets.terminationTurns, "", "termination"),
+		evaluateBand("turns per match (max)", n ? samples.reduce((acc, s) => (s.turns > acc ? s.turns : acc), 0) : null, targets.terminationTurns, "", "termination"),
 	];
+	// Liveness, then the register of laws the engine has never enforced.
+	for (const key of LIVENESS_KEYS) {
+		const spec = LIVENESS[key];
+		results.push(evaluateBand(key, n ? sum(LIVENESS_OF[key]) / m : null, spec.band, "", spec.source));
+	}
 	const notes: string[] = [];
+	// A law that has come back to life is good news, so this never FAILs a run;
+	// it reports PENDING and says which way to move the entry.
+	for (const [label, dead] of Object.entries(KNOWN_DEAD)) {
+		const of = DEAD_OF[label];
+		const per = of && n ? sum(of) / m : null;
+		results.push({ label, value: per, band: dead.band, unit: "", source: "known dead, not enforced", status: "PENDING" });
+		notes.push(
+			per !== null && per > 0
+				? `${label} is no longer dead (${per.toFixed(3)} per match): move it from KNOWN_DEAD into LIVENESS.`
+				: `${label} never occurs, so its section 14 band passes vacuously: ${dead.why}`,
+		);
+	}
 	if (n) notes.push(`mean margin ${mean(margins).toFixed(2)}; strength-gapped pairs ${gapped.length}`);
 	return { name, seed, sampleSize: n, results, notes };
 };
