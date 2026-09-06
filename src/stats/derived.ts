@@ -43,6 +43,7 @@ export const twoPointShare = (t: TeamStatLine): number | null => ratio(t.points 
 export const passCompletion = (t: TeamStatLine | PlayerStatLine): number | null => ratio(t.passesComplete, t.passes);
 export const wallPassCompletion = (t: TeamStatLine | PlayerStatLine): number | null =>
 	ratio(t.wallPassesComplete, t.wallPasses);
+/** Share of turnovers given away by the four-and-four (section 14's trigger). */
 export const stepsSecondsShare = (t: TeamStatLine): number | null =>
 	ratio(t.turnoversBy.steps + t.turnoversBy.seconds, t.turnovers);
 
@@ -60,6 +61,7 @@ export interface DerivedTeamStats {
 	twoPointShare: number | null;
 	passCompletion: number | null;
 	wallPassCompletion: number | null;
+	stepsSecondsShare: number | null;
 }
 
 export const deriveTeam = (t: TeamStatLine): DerivedTeamStats => ({
@@ -76,4 +78,5 @@ export const deriveTeam = (t: TeamStatLine): DerivedTeamStats => ({
 	twoPointShare: twoPointShare(t),
 	passCompletion: passCompletion(t),
 	wallPassCompletion: wallPassCompletion(t),
+	stepsSecondsShare: stepsSecondsShare(t),
 });

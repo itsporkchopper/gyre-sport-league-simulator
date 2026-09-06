@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mergeShards } from "./parallel";
 import { pairedT } from "./stats";
-import { KNOWN_DEAD, LIVENESS, LIVENESS_KEYS, band, evaluateBand, overallStatus, summarizeReport, type CalibrationReport } from "./targets";
+import { KNOWN_DEAD, LIVENESS, LIVENESS_KEYS, band, edgeMargin, evaluateBand, nearEdge, overallStatus, summarizeReport, type CalibrationReport } from "./targets";
 
 describe("calibration primitives", () => {
 	it("evaluates PASS, FAIL and PENDING", () => {
@@ -43,6 +43,25 @@ describe("calibration primitives", () => {
 			expect(dead.why.length, `${label} needs a reason`).toBeGreaterThan(40);
 			expect(dead.band[0], `${label} needs the band it gets on promotion`).toBeGreaterThan(0);
 		}
+	});
+
+	it("warns when a band passes on its edge instead of only when it breaks", () => {
+		// Spout retention sat on its upper bound for two releases and flipped from
+		// PASS to FAIL without the engine changing. A gate that only speaks when it
+		// breaks tells you nothing while it is drifting.
+		const centred = evaluateBand("centred", 5, [0, 10]);
+		const onEdge = evaluateBand("on the edge", 9.9, [0, 10]);
+		const justInside = evaluateBand("just inside", 0.1, [0, 10]);
+		expect(edgeMargin(centred)).toBeCloseTo(0.5, 6);
+		expect(edgeMargin(onEdge)).toBeCloseTo(0.01, 6);
+		const report: CalibrationReport = { name: "t", seed: "s", sampleSize: 9, results: [centred, onEdge, justInside], notes: [] };
+		expect(nearEdge(report).map((r) => r.label)).toEqual(["on the edge", "just inside"]);
+		const text = summarizeReport(report);
+		expect(text).toContain("sits on its upper bound");
+		expect(text).toContain("sits on its lower bound");
+		expect(text).not.toContain("centred passes but");
+		// A failing band is already loud; it is not also "near the edge".
+		expect(nearEdge({ ...report, results: [evaluateBand("broken", 11, [0, 10])] })).toEqual([]);
 	});
 
 	it("paired t and shard merging behave", () => {
