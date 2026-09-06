@@ -26,6 +26,8 @@ export interface Descriptives {
 	stripsPerMatch: number;
 	wardenBlocksPerMatch: number;
 	stillShotConversion: number | null;
+	/** One-point conversion with Still Shots taken out of both halves. */
+	conversion1OpenPlay: number | null;
 	dismissalsPerMatch: number;
 	ticksPerMatch: number;
 	methods: Record<string, number>;
@@ -51,6 +53,12 @@ export const describe = (samples: readonly MatchSample[]): Descriptives => {
 		stripsPerMatch: sum((s) => s.strips) / m,
 		wardenBlocksPerMatch: sum((s) => s.wardenBlocks) / m,
 		stillShotConversion: ratio(sum((s) => s.stillShotMade), sum((s) => s.stillShotAttempts)),
+		// A made Still Shot emits a full `score` event, so `creditAttempt` books it
+		// as a one-point field-goal attempt AND a make; a missed one emits nothing
+		// at all. The section 14 Cinder-occupancy trigger reads `conversion1`, and a
+		// restart that converts near 85% is blended into a field-goal rate near 38%
+		// -- in one direction only. This is what the trigger would read without it.
+		conversion1OpenPlay: ratio(sum((s) => s.scores1 - s.stillShotMade), sum((s) => s.shots1 - s.stillShotMade)),
 		dismissalsPerMatch: sum((s) => s.dismissals) / m,
 		ticksPerMatch: sum((s) => s.ticks) / m,
 		methods,
@@ -118,6 +126,17 @@ export const measure = (samples: readonly MatchSample[], targets: MatchTargets =
 		results.push(evaluateBand(key, n ? sum(LIVENESS_OF[key]) / m : null, spec.band, "", spec.source));
 	}
 	const notes: string[] = [];
+	// The one-point conversion the section 14 Cinder-occupancy trigger reads is
+	// polluted by Still Shots, in one direction: a made one emits a full `score`
+	// event and is booked as a field-goal attempt AND a make, a missed one emits
+	// nothing. Say by how much rather than leave the trigger quietly overstated.
+	const c1 = ratio(sum((s) => s.scores1), sum((s) => s.shots1));
+	const c1Open = ratio(sum((s) => s.scores1 - s.stillShotMade), sum((s) => s.shots1 - s.stillShotMade));
+	if (c1 !== null && c1Open !== null && c1 - c1Open >= 0.01) {
+		notes.push(
+			`one-point conversion reads ${(100 * c1).toFixed(1)}% but is ${(100 * c1Open).toFixed(1)}% in open play: Still Shots convert near ${(100 * (ratio(sum((s) => s.stillShotMade), sum((s) => s.stillShotAttempts)) ?? 0)).toFixed(0)}% and only their MAKES reach the field-goal counters.`,
+		);
+	}
 	// Registered dead laws live outside `results` so they cannot set the run's
 	// status: a law coming back to life is good news and must not fail a build,
 	// and a law still dead is not the same thing as a band with no data.
