@@ -100,6 +100,18 @@ export const resolveLeagueConfig = (input?: LeagueConfigInput): LeagueConfig => 
 	if (config.rosterMax < config.rosterMin) throw new Error("LeagueConfig: rosterMax below rosterMin");
 	if (config.initialRoster < config.rosterMin || config.initialRoster > config.rosterMax) throw new Error("LeagueConfig: initialRoster outside the roster band");
 	if (config.draftClassSize < config.draftRounds * teams) throw new Error("LeagueConfig: draftClassSize smaller than the number of picks");
+	// The economy was the one shape nothing checked, though every other one is
+	// checked here. A floor above the cap asks clubs to spend past a limit they
+	// may not pass, and free agency's backfill loop only stops because of its own
+	// guard counter; a minimum above the maximum inverts the whole ask curve.
+	if (config.capFloor > config.salaryCap) throw new Error(`LeagueConfig: capFloor ${config.capFloor} is above salaryCap ${config.salaryCap}`);
+	if (config.contractMin > config.contractMax) throw new Error(`LeagueConfig: contractMin ${config.contractMin} is above contractMax ${config.contractMax}`);
+	// A salaryCap above HARD_PAYROLL_MAX is NOT an error: it is how you switch the
+	// soft cap off and leave only the hard ceiling binding, which is what the
+	// trade tests want.
+	// "One ODD entry per playoff round": an even series has no last game.
+	const even = config.bestOf.filter((b) => b % 2 === 0 || b < 1);
+	if (even.length > 0) throw new Error(`LeagueConfig: every bestOf entry must be an odd number of games, got ${config.bestOf.join(", ")}`);
 	if (input?.humanTeamId !== undefined) config.humanTeamId = input.humanTeamId;
 	return config;
 };
