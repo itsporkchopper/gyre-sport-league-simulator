@@ -49,6 +49,36 @@ describe("availability", () => {
 		expect(healthy.composites).toEqual(resolveComposites(s.players[healthy.playerId]!.raw, s.players[healthy.playerId]!.anthro));
 	});
 
+	it("a ban is never played through, even when the club is short of bodies", () => {
+		// An injury is a reason not to pick a man; a ban is a reason he may not
+		// play. Sorting the suspended last was not the same thing: a club under
+		// seven fielded them, and because they then had seconds played, ingest sent
+		// them to `recoverKnocks` instead of ticking the ban down, so the match they
+		// were banned for was played AND still owed.
+		const s = smallLeague("ban-short");
+		advanceToPhase(s, engine, "regularSeason");
+		const t = s.teamIds[0]!;
+		const roster = s.teams[t]!.roster;
+		const banned = roster[0]!;
+		s.careers[banned]!.suspension = { matchesOut: 1, reason: "dismissal" };
+		for (const pid of roster.slice(1, 9)) s.careers[pid]!.injury = { kind: "minor", matchesOut: 3, season: 1, fixtureId: "x" };
+		const squad = matchdaySquad(s, t);
+		expect(squad.players.length).toBe(7);
+		expect(squad.players.map((p) => p.id)).not.toContain(banned);
+		expect(squad.emergency).not.toContain(banned);
+
+		// And when the ban is the difference between seven and six, the club cannot
+		// field a side: that is a real failure, not a licence to play him.
+		const s2 = smallLeague("ban-impossible");
+		advanceToPhase(s2, engine, "regularSeason");
+		const t2 = s2.teamIds[0]!;
+		const r2 = s2.teams[t2]!.roster;
+		s2.careers[r2[0]!]!.suspension = { matchesOut: 1, reason: "dismissal" };
+		for (const pid of r2.slice(1)) s2.careers[pid]!.status = "retired";
+		for (const pid of r2.slice(1, 7)) s2.careers[pid]!.status = "active";
+		expect(() => matchdaySquad(s2, t2)).toThrow(/cannot field seven/);
+	});
+
 	it("a dismissal earns a one-match ban and majors accumulate to another", () => {
 		const line = emptyPlayerLine("p", "home", true);
 		line.dismissed = true;

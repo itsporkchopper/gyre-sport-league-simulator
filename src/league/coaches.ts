@@ -88,12 +88,21 @@ export const refreshCoachPool = (state: LeagueState): void => {
 	state.coachPool = pool.sort();
 };
 
-/** The best available candidate for a club's window; ties by id. */
-export const bestCandidate = (state: LeagueState, teamId: string): string | undefined => {
+/**
+ * The best available candidate for a club's window; ties by id.
+ *
+ * `exclude` is not decoration: a dismissal drops the coach straight into the
+ * pool, so without it the club that has just sacked a man is free to hire him
+ * back on the next line, and did -- "part ways with X" followed by "appoint X"
+ * in the same phase. A club may not re-appoint the coach it has just sacked;
+ * another club may.
+ */
+export const bestCandidate = (state: LeagueState, teamId: string, exclude?: string): string | undefined => {
 	const pool = state.coachPool ?? [];
 	const fo = frontOfficeOf(state, teamId);
 	let best: { id: string; fit: number } | undefined;
 	for (const id of [...pool].sort()) {
+		if (id === exclude) continue;
 		const c = state.coaches?.[id];
 		if (!c || c.teamId) continue;
 		const fit = coachFit(c, fo);
@@ -129,8 +138,9 @@ export const reviewCoaches = (state: LeagueState): void => {
 	}
 	refreshCoachPool(state);
 	for (const teamId of dismissed) {
+		const outgoing = coachOf(state, teamId)?.id;
 		dismissCoach(state, teamId, state.season + 1);
-		const next = bestCandidate(state, teamId);
+		const next = bestCandidate(state, teamId, outgoing);
 		if (next) hireCoach(state, teamId, next, state.season + 1);
 	}
 };

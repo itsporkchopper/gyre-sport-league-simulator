@@ -124,8 +124,8 @@ describe("decisions by window", () => {
 		const s = smallLeague("posture", { salaryCap: 1000 });
 		withWindow(s, "t01", "rebuild");
 		withWindow(s, "t02", "contend");
-		expect(postureOf(s, "t01", 1)).toBe("seller");
-		expect(postureOf(s, "t02", 1)).toBe("buyer");
+		expect(postureOf(s, "t01")).toBe("seller");
+		expect(postureOf(s, "t02")).toBe("buyer");
 		const vet = oldest(s, s.teams.t01!.roster);
 		const ev = evaluateTrade(s, { from: "t01", to: "t02", give: [vet], receive: [], receivePicks: [{ season: 2, round: 1, original: "t02" }] });
 		expect(ev.legal).toBe(true);
@@ -174,5 +174,30 @@ describe("offers and coaches", () => {
 		expect(s.coaches![before]!.teamId).toBeUndefined();
 		expect(coachOf(s, "t01")?.id).toBe(human.id);
 		expect(s.transactions.some((x) => x.kind === "coach" && x.action === "dismissed")).toBe(true);
+	});
+
+	it("a club never re-appoints the coach it has just dismissed", () => {
+		// `dismissCoach` drops the man straight into the candidate pool and the very
+		// next statement hires the pool's best fit, so without an exclusion the club
+		// could -- and for some seeds did -- print "part ways with X" and "appoint X"
+		// in the same phase. Sack every club's coach at once so every club draws
+		// from a pool that contains its own.
+		for (const seed of ["rehire-a", "rehire-b", "rehire-c"]) {
+			const s = smallLeague(seed);
+			s.autoMode = true;
+			advanceSeasons(s, engine, 1);
+			const outgoing = new Map(s.teamIds.map((t) => [t, coachOf(s, t)!.id]));
+			for (const t of s.teamIds) {
+				s.teams[t]!.frontOffice!.ambition = 0.9;
+				coachOf(s, t)!.record = [{ season: 1, wins: 0, expected: 9 }];
+				s.teams[t]!.history[0] = { season: s.season, wins: 0, losses: 14, rank: 8, champion: false, runnerUp: false };
+			}
+			reviewCoaches(s);
+			for (const t of s.teamIds) {
+				expect(coachOf(s, t)?.id, `${seed}/${t} re-appointed its own outgoing coach`).not.toBe(outgoing.get(t));
+			}
+			// The sacked coaches are still available -- to somebody else.
+			expect(s.coachPool!.length).toBeGreaterThan(0);
+		}
 	});
 });

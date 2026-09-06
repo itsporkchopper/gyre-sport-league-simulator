@@ -83,11 +83,15 @@ export const matchdaySquad = (state: LeagueState, teamId: string): MatchdaySquad
 	const fit = roster.filter((p) => isAvailable(state.careers[p.id]));
 	const emergency: string[] = [];
 	if (fit.length < ON_PITCH) {
+		// A knock is a reason not to pick a man; a ban is a reason he may not play.
+		// Sorting the suspended last was not enough -- a club under seven fielded
+		// them anyway, and because they then had seconds played, ingest routed them
+		// to `recoverKnocks` and never ticked the ban, so they served nothing.
 		const hurt = roster
-			.filter((p) => !fit.includes(p) && state.careers[p.id]?.status === "active")
+			.filter((p) => !fit.includes(p) && state.careers[p.id]?.status === "active" && !state.careers[p.id]?.suspension)
 			.sort((a, b) => {
-				const ao = (state.careers[a.id]?.injury?.matchesOut ?? 0) + (state.careers[a.id]?.suspension ? 1000 : 0);
-				const bo = (state.careers[b.id]?.injury?.matchesOut ?? 0) + (state.careers[b.id]?.suspension ? 1000 : 0);
+				const ao = state.careers[a.id]?.injury?.matchesOut ?? 0;
+				const bo = state.careers[b.id]?.injury?.matchesOut ?? 0;
 				return ao - bo || (a.id < b.id ? -1 : 1);
 			});
 		for (const p of hurt) {
@@ -96,7 +100,7 @@ export const matchdaySquad = (state: LeagueState, teamId: string): MatchdaySquad
 			emergency.push(p.id);
 		}
 	}
-	if (fit.length < ON_PITCH) throw new Error(`matchdaySquad: ${teamId} cannot field seven players (${fit.length} on the roster)`);
+	if (fit.length < ON_PITCH) throw new Error(`matchdaySquad: ${teamId} cannot field seven players (${fit.length} available of ${roster.length}; suspended players may not be fielded)`);
 	const attrs: Record<string, GyreAttributes> = {};
 	for (const p of fit) attrs[p.id] = attrsOfPlayer(p);
 	const fitIds = new Set(fit.map((p) => p.id));
