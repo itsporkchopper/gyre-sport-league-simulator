@@ -13,6 +13,7 @@
 
 import { CLAIMS, type ClaimMetric } from "../attributes/claims";
 import { ATTRIBUTE_KEYS, PROBE_SHIFT, type RawKey } from "../attributes/keys";
+import { orUsage, parseFlags, UsageError } from "../cli/args";
 import { gyreEngine } from "../engine/engine";
 import type { MatchResult } from "../engine/types";
 import { buildRequest } from "../demo/request";
@@ -23,15 +24,17 @@ import type { Player } from "../player/types";
 import type { Team } from "../team/types";
 import { pairedT, sd } from "./stats";
 
-const argv = process.argv.slice(2);
-const opt = (f: string, d: string): string => {
-	const i = argv.indexOf(f);
-	return i >= 0 && argv[i + 1] ? argv[i + 1]! : d;
-};
-const games = Number(opt("--games", "60"));
-const shift = Number(opt("--shift", String(PROBE_SHIFT)));
-const only = opt("--only", "").split(",").filter(Boolean) as RawKey[];
-const keys = only.length > 0 ? only : ATTRIBUTE_KEYS;
+const USAGE = "probe:attributes [--games N] [--shift SD] [--only k1,k2]";
+const { games, shift, keys } = orUsage(USAGE, () => {
+	const a = parseFlags(process.argv.slice(2), { numbers: ["games", "shift"], multiple: ["only"] });
+	const games = a.num("games", 60);
+	if (!Number.isInteger(games) || games < 1) throw new UsageError(`--games expects a whole number of at least 1, got ${games}`);
+	const only = a.list("only") as RawKey[];
+	// A misspelled key used to reach CLAIMS as undefined and throw one match in.
+	const unknown = only.filter((k) => !ATTRIBUTE_KEYS.includes(k));
+	if (unknown.length) throw new UsageError(`--only names no such attribute: ${unknown.join(", ")}`);
+	return { games, shift: a.num("shift", PROBE_SHIFT), keys: only.length > 0 ? only : ATTRIBUTE_KEYS };
+});
 
 const rng = new Rng("probe");
 const subjectBase = generateTeam(rng.fork(labels.genTeam("subject")), { id: "subject", name: "Subject" });

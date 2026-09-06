@@ -4,18 +4,24 @@
  * gate a change.
  */
 
+import { orUsage, parseFlags, UsageError } from "../cli/args";
 import { collectSharded, shardCount } from "./parallel";
 import { describe, measure } from "./measure";
 import type { MatchSample } from "./sample";
 import { GYRE_TARGETS, overallStatus, summarizeReport } from "./targets";
 import type { CollectArgs } from "./collect";
 
-const argv = process.argv.slice(2);
-const positional = argv.filter((a) => !a.startsWith("--"));
-const seed = positional[0] ?? "gyre";
-const n = Number(positional[1] ?? 400);
-const shardsArg = argv.find((a) => a.startsWith("--shards="));
-const shards = shardsArg ? Number(shardsArg.split("=")[1]) : shardCount();
+const USAGE = "calibrate:match [seed] [n] [--shards k]";
+const { seed, n, shards } = orUsage(USAGE, () => {
+	const a = parseFlags(process.argv.slice(2), { numbers: ["shards"] });
+	const whole = (label: string, raw: string | undefined, fallback: number): number => {
+		if (raw === undefined) return fallback;
+		const value = Number(raw);
+		if (!Number.isInteger(value) || value < 1) throw new UsageError(`${label} expects a whole number of at least 1, got ${JSON.stringify(raw)}`);
+		return value;
+	};
+	return { seed: a.positionals[0] ?? "gyre", n: whole("n", a.positionals[1], 400), shards: whole("--shards", a.has("shards") ? String(a.num("shards")) : undefined, shardCount()) };
+});
 
 const t0 = Date.now();
 const samples = await collectSharded<CollectArgs, MatchSample>({

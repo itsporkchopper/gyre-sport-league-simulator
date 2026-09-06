@@ -7,6 +7,7 @@
  */
 
 import { gyreEngine } from "../engine/engine";
+import { orUsage, parseFlags, UsageError } from "../cli/args";
 import { buildRequest } from "./request";
 import { playByPlayText } from "../pbp/render";
 import { renderBoxScore, renderMatchSummary } from "../pbp/summary";
@@ -20,14 +21,14 @@ import { GYRE_TARGETS, summarizeReport } from "../calibrate/targets";
 import type { Role } from "../engine/types";
 import type { Team } from "../team/types";
 
-const argv = process.argv.slice(2);
-const flag = (f: string): boolean => argv.includes(f);
-const opt = (f: string, d: string): string => {
-	const i = argv.indexOf(f);
-	return i >= 0 && argv[i + 1] ? argv[i + 1]! : d;
-};
-const seed = opt("--seed", "gyre");
-const n = Number(opt("--n", "0"));
+const USAGE = "demo:match [--seed s] [--highlights] [--n N] [--no-pbp] [--json]";
+const opts = orUsage(USAGE, () => {
+	const a = parseFlags(process.argv.slice(2), { strings: ["seed"], numbers: ["n"], booleans: ["highlights", "no-pbp", "json"] });
+	const n = a.num("n", 0);
+	if (!Number.isInteger(n) || n < 0) throw new UsageError(`--n expects a whole number of nights, got ${n}`);
+	return { seed: a.str("seed", "gyre"), n, highlights: a.bool("highlights"), pbp: !a.bool("no-pbp"), json: a.bool("json") };
+});
+const { seed, n } = opts;
 
 const ROLE_OF_SLOT: Record<string, Role> = { W: "warden", P1: "pivot", P2: "pivot", S1: "shelf", S2: "shelf", A: "anchor", R: "runner" };
 const rolesOf = (t: Team): Record<string, Role> => {
@@ -51,7 +52,7 @@ if (n > 0) {
 	const away = generateTeam(rng.fork(labels.genTeam("away")), { id: "away", name: "Northgate Keep", abbrev: "NOR" });
 	const request = buildRequest(`demo:${seed}`, home, away);
 	const { result, telemetry } = gyreEngine.simulateDetailed!(request, rng.fork(labels.match(`demo:${seed}`)));
-	if (flag("--json")) {
+	if (opts.json) {
 		console.log(stableStringify(result));
 	} else {
 		const names = new Map<string, string>();
@@ -62,7 +63,7 @@ if (n > 0) {
 		console.log("");
 		console.log(renderBoxScore(result, nameOf, teamName).join("\n"));
 		console.log(`ticks ${telemetry.ticks}, events ${result.events?.length ?? 0}, possessions ${telemetry.possessions.length}`);
-		if (!flag("--no-pbp")) {
+		if (opts.pbp) {
 			console.log("");
 			console.log(
 				playByPlayText(result.events ?? [], {
@@ -70,7 +71,7 @@ if (n > 0) {
 					awayName: away.name,
 					nameOf,
 					roles: { ...rolesOf(home), ...rolesOf(away) },
-					mode: flag("--highlights") ? "highlights" : "full",
+					mode: opts.highlights ? "highlights" : "full",
 				}),
 			);
 		}

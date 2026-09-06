@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseFlags, UsageError } from "./args";
+import { orUsage, parseFlags, UsageError } from "./args";
 
 describe("parseFlags", () => {
 	const spec = { strings: ["seed"], numbers: ["shards"], booleans: ["force"], multiple: ["fields"] };
@@ -18,5 +18,12 @@ describe("parseFlags", () => {
 	it("rejects unknown flags and non-finite numbers", () => {
 		expect(() => parseFlags(["--nope"], spec)).toThrow(UsageError);
 		expect(() => parseFlags(["--shards", "many"], spec).num("shards")).toThrow(UsageError);
+	});
+});
+
+describe("orUsage", () => {
+	it("passes the read through and rethrows anything that is not a usage error", () => {
+		expect(orUsage("x", () => parseFlags(["--seed", "s"], { strings: ["seed"] }).str("seed"))).toBe("s");
+		expect(() => orUsage("x", () => { throw new RangeError("not a usage problem"); })).toThrow(RangeError);
 	});
 });

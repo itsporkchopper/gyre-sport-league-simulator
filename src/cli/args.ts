@@ -1,10 +1,10 @@
 /**
  * Flag parsing for every CLI.
  *
- * Three entry points each hand-rolled their own `--flag value` scan, one of
- * which silently took the next flag as a value. One parser over
- * `node:util`'s `parseArgs`, accepting `--k v` and `--k=v`, with typed
- * accessors that raise a usage error instead of returning NaN.
+ * Every entry point hand-rolled its own `--flag value` scan, one of which
+ * silently took the next flag as a value. One parser over `node:util`'s
+ * `parseArgs`, accepting `--k v` and `--k=v`, with typed accessors that raise
+ * a usage error instead of returning NaN.
  */
 
 import { parseArgs } from "node:util";
@@ -77,5 +77,21 @@ export const parseFlags = (argv: readonly string[], spec: FlagSpec): ParsedArgs 
 		return new ParsedArgs(positionals, values as Record<string, string | boolean | string[] | undefined>);
 	} catch (e) {
 		throw new UsageError(e instanceof Error ? e.message : String(e));
+	}
+};
+
+/**
+ * A one-shot runner has no error surface of its own: a bad flag should print
+ * the usage line and exit 2, not a stack trace. Read every flag inside the
+ * callback so an accessor's complaint lands here too. The GM driver keeps its
+ * own exit-code table and does not use this.
+ */
+export const orUsage = <T>(usage: string, read: () => T): T => {
+	try {
+		return read();
+	} catch (e) {
+		if (!(e instanceof UsageError)) throw e;
+		process.stderr.write(`${e.message}\nUsage: ${usage}\n`);
+		process.exit(2);
 	}
 };

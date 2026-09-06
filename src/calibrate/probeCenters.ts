@@ -6,12 +6,19 @@
  */
 
 import { GYRE_ATTRIBUTE_KEYS, type GyreAttributeKey } from "../attributes/derive";
+import { orUsage, parseFlags, UsageError } from "../cli/args";
 import { Rng } from "../rng/Rng";
 import { generateLeague } from "../team/generate";
 import { SLOT_IDS, SLOT_ROLE, type Role } from "../team/types";
 
-const seed = process.argv[2] ?? "centers";
-const teams = Number(process.argv[3] ?? 60);
+const USAGE = "probe:centers [seed] [teams]";
+const { seed, teams } = orUsage(USAGE, () => {
+	const a = parseFlags(process.argv.slice(2), {});
+	const raw = a.positionals[1];
+	const teams = raw === undefined ? 60 : Number(raw);
+	if (!Number.isInteger(teams) || teams < 1) throw new UsageError(`teams expects a whole number of at least 1, got ${JSON.stringify(raw)}`);
+	return { seed: a.positionals[0] ?? "centers", teams };
+});
 const league = generateLeague(new Rng(seed).fork("league"), { teams, spreadSd: 0.08 });
 
 const sums: Record<Role | "any", Record<string, number>> = { W: {}, P: {}, S: {}, A: {}, R: {}, any: {} };

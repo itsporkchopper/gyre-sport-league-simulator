@@ -9,24 +9,19 @@ import { Rng } from "../rng/Rng";
 import { labels } from "../rng/labels";
 import { generateTeam } from "../team/generate";
 import { buildRequest } from "./request";
+import { orUsage, parseFlags, UsageError } from "../cli/args";
 
-const argv = process.argv.slice(2);
-const opt = (name: string, fallback: string): string => {
-	const index = argv.indexOf(name);
-	if (index < 0) return fallback;
-	const value = argv[index + 1];
-	if (!value || value.startsWith("--")) throw new Error(`Missing value for ${name}`);
-	return value;
-};
-const positive = (name: string, fallback: string): number => {
-	const value = Number(opt(name, fallback));
-	if (!Number.isFinite(value) || value <= 0) throw new Error(`${name} must be a finite positive number`);
-	return value;
-};
-const seed = opt("--seed", "gyre");
-const speed = positive("--speed", "1");
-const turnSeconds = positive("--turn-seconds", "900");
-const json = argv.includes("--json");
+const USAGE = "demo:live [--seed s] [--speed x] [--turn-seconds s] [--highlights] [--json]";
+const opts = orUsage(USAGE, () => {
+	const a = parseFlags(process.argv.slice(2), { strings: ["seed"], numbers: ["speed", "turn-seconds"], booleans: ["highlights", "json"] });
+	const positive = (name: string, fallback: number): number => {
+		const value = a.num(name, fallback);
+		if (value <= 0) throw new UsageError(`--${name} must be a finite positive number, got ${value}`);
+		return value;
+	};
+	return { seed: a.str("seed", "gyre"), speed: positive("speed", 1), turnSeconds: positive("turn-seconds", 900), highlights: a.bool("highlights"), json: a.bool("json") };
+});
+const { seed, speed, turnSeconds, json } = opts;
 const rng = new Rng(seed);
 const home = generateTeam(rng.fork(labels.genTeam("home")), { id: "home", name: "Harbour Gyre", abbrev: "HAR" });
 const away = generateTeam(rng.fork(labels.genTeam("away")), { id: "away", name: "Northgate Keep", abbrev: "NOR" });
@@ -63,7 +58,7 @@ const publish = (frame: RealtimeMatchFrame): void => {
 		if (frame.events.length) {
 			if (process.stderr.isTTY) process.stderr.write("\r\x1b[2K");
 			events.push(...frame.events);
-			const lines = renderPlayByPlay(events, { homeName: home.name, awayName: away.name, nameOf, mode: argv.includes("--highlights") ? "highlights" : "full" });
+			const lines = renderPlayByPlay(events, { homeName: home.name, awayName: away.name, nameOf, mode: opts.highlights ? "highlights" : "full" });
 			for (const line of lines.slice(printed)) console.log(line);
 			printed = lines.length;
 		}
