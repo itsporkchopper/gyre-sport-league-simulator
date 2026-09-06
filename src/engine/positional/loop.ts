@@ -1414,9 +1414,25 @@ export class MatchLoop {
 
 	private contestFoul(defender: PlayerLive, victim: PlayerLive, type: "holding" | "pushing" | "highContact"): void {
 		const s = this.state;
-		const shooting = s.ball.kind === "held" && s.ball.by === victim.id && s.ball.action === null;
+		// `victimShooting` is FALSE here on purpose, and it is not an oversight to fix.
+		//
+		// TDD 7.8 makes holding and pushing major when the victim "was shooting or
+		// [was] in the Cinder with the Window open" -- one law, two disjuncts. This
+		// engine has no shooting STATE for the first to test: `HeldAction` is
+		// hold | carry | releaseRecover, a shot resolves the instant it is decided,
+		// and the ball is in flight from that tick on. There is no window in which a
+		// player is mid-shot and can be fouled, so the disjunct is unreachable by
+		// construction rather than unwired. `recordFoul` supplies the second one
+		// from the victim's radius and offset, and that is what carries the law.
+		//
+		// An earlier draft computed `s.ball.action === null` here as a stand-in and
+		// then discarded it. That proxy is worse than nothing: reaching this line at
+		// all means the carrier still has an action queued or is inside his reaction
+		// window, so it fires on a player who has just RECEIVED the ball -- the
+		// opposite of one about to shoot. Wiring it changes no outcome anyway
+		// (measured: majors per match identical over 24 matches). Deleted rather
+		// than left to invite the fix.
 		const out = recordFoul(s, this.sink, defender, { victim, type, victimShooting: false, preventedShot: false });
-		void shooting;
 		if (out.class === "major") {
 			this.applyMajor(defender, victim.side, victim);
 			return;

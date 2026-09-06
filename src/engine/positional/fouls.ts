@@ -37,6 +37,13 @@ export interface FoulOutcome {
 export interface FoulOptions {
 	victim: PlayerLive | null;
 	type: FoulType;
+	/**
+	 * The first disjunct of TDD 7.8's holding/pushing escalation. Always false in
+	 * this engine: a shot resolves the instant it is decided, so there is no state
+	 * in which a player is mid-shot and can be fouled. The second disjunct -- in
+	 * the Cinder with the Window open -- is derived below and is what enforces the
+	 * law. Kept as a parameter so the rule reads as the TDD writes it.
+	 */
 	victimShooting: boolean;
 	preventedShot: boolean;
 	/** The foul was held for advantage and is being sanctioned late. */
