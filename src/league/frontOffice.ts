@@ -27,6 +27,15 @@ import {
 import { teamOf } from "./roster";
 import type { FrontOffice, LeagueState, Window } from "./types";
 
+/**
+ * The stand-in for a club with no front office.
+ *
+ * Note that it is NOT the same neutral as an absent one everywhere: `horizonOf`
+ * is given the raw `frontOffice` field, so absent means horizon zero (today
+ * only, the pre-identity policy), while this object's "retool" window means
+ * horizon two. Every club minted by `createLeague` has a real front office, so
+ * the two only diverge for a hand-built state.
+ */
 export const NEUTRAL_FRONT_OFFICE: FrontOffice = { ambition: 0.5, risk: 0.5, youth: 0.5, loyalty: 0.5, scouting: 0.5, spend: 0.5, window: "retool", windowSince: 0 };
 
 export const frontOfficeOf = (state: LeagueState, teamId: string): FrontOffice => state.teams[teamId]?.frontOffice ?? NEUTRAL_FRONT_OFFICE;
@@ -58,7 +67,14 @@ export const strengthShares = (state: LeagueState): Map<string, number> => {
 	return new Map(rows.map((r, i) => [r.id, 1 - i / n]));
 };
 
-/** Minutes-weighted age of the starting seven. */
+/**
+ * Mean age of the starting seven.
+ *
+ * Not minutes-weighted, despite what this said: the seven are all on targets
+ * within a fifth of each other (six starters at STARTER_TARGET_SEC, the Warden
+ * at WARDEN_TARGET_SEC), so weighting them moves the number by hundredths and
+ * the claim was doing nothing but inviting someone to trust it.
+ */
 export const coreAge = (state: LeagueState, teamId: string): number => {
 	const team = state.teams[teamId]!;
 	if (team.roster.length < 7) return 27;
