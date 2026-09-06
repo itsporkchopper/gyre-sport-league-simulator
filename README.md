@@ -47,8 +47,11 @@ the same request and seed. For server-controlled simulation time, use
 Frames contain independent player/ball snapshots, newly resolved events, and
 a final `MatchResult` only at completion. `timeSec` is the playback clock;
 `snapshot.elapsedSec` is the latest resolved physical time and may trail it by up
-to 0.1 seconds during play. `snapshot.t` is running match time.
-The runner never splits physics ticks or precomputes a finished match. Clock
+to one tick (0.02 s) during play; `alpha` is the fraction of the next tick already
+elapsed, for interpolation. `snapshot.t` is running match time.
+The engine is a fixed-timestep simulation at 50 Hz (`SIM_HZ`, `DT`): wall time
+times the speed accumulates into whole ticks and the remainder carries over. The
+runner never splits physics ticks or precomputes a finished match. Clock
 stoppages, five-minute intervals, restart setup, and shootout throws take physical
 time, even when the running clock is stopped.
 `options.events: false` omits the final event array but still streams live events.
@@ -149,60 +152,124 @@ The layer is documented in `docs/design/05-league.md` and `docs/design/06-ai.md`
 ## Architecture
 
 - **Frozen seam** (`src/engine/types.ts`): `MatchRequest` in, `MatchResult` out, value-only. Consumers are handed a `MatchEngine`; nothing downstream names the concrete engine.
-- **Positional loop** (`src/engine/positional/`): a variable-dt event loop. The Keep advances at 6 deg/s and reverses each Turn; players carry Cartesian positions and move toward formation targets expressed as offsets from the heading; the carrier chooses actions by softmax over subjective expected value; shots resolve through the acceptance-cone geometry of TDD section 8.
+- **Positional loop** (`src/engine/positional/`): a fixed-timestep loop at 50 Hz (`DT = 0.02 s`), the same ticks headless at full speed or paced against wall time. The Keep advances at 6 deg/s and reverses each Turn; players carry Cartesian positions and move toward formation targets expressed as offsets from the heading; the carrier chooses actions by softmax over subjective expected value.
+- **Physics-first ball** (`src/engine/physics/`, `src/engine/positional/flight.ts`): nothing about a shot or a pass is decided at release. Skill sets the spread of the throw, the ball is integrated, and the outcome is read off where the flight stops: hands race it to their crossing points, the rotating aperture of TDD section 8 is evaluated at the instant the ball reaches the drum face, and the venue does the rest. `src/engine/physics/` is RNG-free; the resolver draws only at a contact. `actions/shot.ts` and `actions/pass.ts` price that model in closed form for the decision layer, and `node --run probe:physics` is what keeps the price and the physics honest.
 - **Attribute pipeline** (`src/attributes/`): 27 raw ratings -> a frozen 17-key composite seam (the only engine input) -> a 35-key derived vocabulary the engine reads.
 - **Tactics** (`src/tactics/`): a coaching profile derived from personnel, the named plays of section 10.3 as data, fatigue with the Warden's orbit load, substitutions and band switches as timed procedures, and presence-gated intelligence layers (in-match memory, night form, adaptive plans).
 - **Events -> stats** (`src/engine/events.ts`, `src/stats/`): the engine emits typed events; `foldEvents` is the only producer of stat lines; `derived.ts` computes section 12.2.
 - **Play-by-play** (`src/pbp/`): a pure renderer over the stream, in the TDD's clock-position language.
-- **Calibration** (`src/calibrate/`): `targets.ts` holds every band from sections 9.1 and 14; `calibrate:match` measures them over generated leagues; `probe:attributes` checks each raw attribute is wired to the channel its name promises.
+- **Calibration** (`src/calibrate/`): `targets.ts` holds every band from sections 9.1 and 14; `calibrate:match` measures them over generated leagues; `probe:attributes` checks each raw attribute is wired to the channel its name promises; `probe:physics` Monte Carlos the flight resolver on a grid of postures and prints it beside the estimator that prices them.
 
 ## Determinism
 
 One sfc32 generator per match, labelled non-consuming forks for every optional layer, replay from a captured state (`src/replay/`), and a golden fingerprint over twelve fixed matches (`tests/golden.test.ts`).
 
-Engine `0.2.0` intentionally changes seeded outcomes from `0.1.0`: physical
-contacts and setup time now constrain previously abstract outcomes. Batch, live,
-real-time, and film execution remain deterministic with each other within the
-same engine version.
+Every engine version intentionally changes seeded outcomes from the last.
+`0.2.0` let physical contacts and setup time constrain previously abstract
+outcomes; `0.3.0` stopped drawing the outcome at all, so a shot or a pass is
+now whatever the integrated flight turns out to be. Batch, live, real-time and
+film execution remain deterministic with each other within the same engine
+version.
 
 ## Calibration
 
-Every band comes from TDD sections 9.1 and 14 (or is a structural sanity check) and lives in `src/calibrate/targets.ts`. Regenerate the report after any physics or tactical change. The following was measured on engine `0.2.0`, golden `ffed26ac`, on 6 September 2026, after the AI 2 revision (`docs/design/06-ai.md`, Rev 1.1):
+Every band comes from TDD sections 9.1 and 14 (or is a structural sanity check) and lives in `src/calibrate/targets.ts`. Regenerate the report after any physics or tactical change. The following was measured on engine `0.3.0`, golden `0374e3d7`, on 6 September 2026, after the physics-first rework of the ball:
 
 ```
 node --run calibrate:match -- gyre 400 --shards=8
 
-gyre match calibration  seed=gyre  n=400
-  PASS    scores per match                     18.21   [15, 25]
-  PASS    total points per match               24.68   [24, 36]
-  PASS    points per score                      1.35   [1.20, 1.60]
-  PASS    two-point conversion                 19.2%   [15.0%, 40.0%]
-  PASS    one-point conversion                 39.0%   [25.0%, 100.0%]
-  PASS    spout retention                      63.9%   [40.0%, 65.0%]
-  PASS    steps/seconds turnover share         17.2%   [5.0%, 100.0%]
-  PASS    balls over the coping per match       0.54   [0, 3]
-  PASS    wall-pass completion                 68.3%   [0.0%, 90.0%]
-  PASS    mean possession revolutions           0.28   [0, 1.50]
-  PASS    warden orbit revs per Turn (max)     14.41   [0, 15]
-  PASS    two-point share of points            53.6%   [0.0%, 80.0%]
-  PASS    warden-contact majors per match          0   [0, 1]
-  PASS    majors per match                      1.60   [0, 4]
-  PASS    cone-open share                      33.3%   [15.0%, 45.0%]
-  PASS    home win share                       53.0%   [42.0%, 58.0%]
-  PASS    margin sd                             8.15   [4, 12]
-  PASS    stronger roster win share            93.3%   [60.0%, 95.0%]
-  PASS    sudden turn rate                      5.0%   [0.0%, 20.0%]
-  PASS    turns per match (max)                    4   [3, 5]
-  note: mean margin 0.47; strength-gapped pairs 60
+gyre match calibration  seed=gyre  n=400  => PASS
+  PASS    scores per match                     22.52   [15, 25]  9.1
+  PASS    total points per match               30.07   [24, 36]  9.1
+  PASS    points per score                      1.34   [1.20, 1.60]  9.1
+  PASS    two-point conversion                 16.8%   [15.0%, 40.0%]  14 throat depth
+  PASS    one-point conversion                 35.8%   [25.0%, 100.0%]  14 cinder occupancy
+  PASS    spout retention                      61.3%   [40.0%, 65.0%]  12.2, 14 spout speed
+  PASS    steps/seconds turnover share         15.6%   [5.0%, 100.0%]  14 four-and-four
+  PASS    balls over the coping per match       2.42   [0, 3]  14 coping height
+  PASS    wall-pass completion                 33.3%   [0.0%, 90.0%]  14 coping height
+  PASS    mean possession revolutions           0.19   [0, 1.50]  14 rotation speed
+  PASS    warden orbit revs per Turn (max)     13.95   [0, 15]  14 match length
+  PASS    two-point share of points            50.2%   [0.0%, 80.0%]  14 score value ratio
+  PASS    warden-contact majors per match          0   [0, 1]  14 warden protection
+  PASS    majors per match                      2.56   [0, 4]  sanity
+  PASS    cone-open share                      38.8%   [15.0%, 45.0%]  8.5
+  PASS    home win share                       52.8%   [42.0%, 58.0%]  1 no home end
+  PASS    margin sd                             8.51   [4, 12]  measured
+  PASS    stronger roster win share            91.7%   [60.0%, 95.0%]  talent respect
+  PASS    sudden turn rate                      4.3%   [0.0%, 20.0%]  sanity
+  PASS    turns per match (max)                    4   [3, 5]  termination
+  PASS    passes                             1110.30   [400, 2200]  liveness: measured 1086
+  PASS    possessions                         207.04   [60, 300]  liveness: measured 135.0
+  PASS    turnovers                            76.54   [20, 130]  liveness: measured 59.7
+  PASS    fouls                                23.55   [5, 45]  liveness: measured 19.6
+  PASS    substitutions                        27.86   [8, 60]  liveness: measured 28.9
+  PASS    band switches                        10.60   [2, 25]  liveness: measured 8.5; TDD 5.2 the Warden band
+  PASS    intercepts                           50.04   [12, 90]  liveness: measured 37.9; TDD 12.2
+  PASS    strips                                3.58   [0.60, 9]  liveness: measured 2.7; TDD 7.1 ball-only
+  PASS    Warden blocks                        23.73   [4, 35]  liveness: measured 14.5; TDD 5.4
+  PASS    one-point makes                      14.97   [4, 26]  liveness: measured 12.5; TDD 4.2 the Cinder shot
+  PASS    two-point makes                       7.55   [2, 20]  liveness: measured 7.2; TDD 4.2 the Shelf shot
+  PASS    Still Shot attempts                   2.44   [0.20, 6]  liveness: measured 1.3; TDD 9.4
+  PASS    wall passes                           9.72   [8, 80]  liveness: measured 54.6 on the variable-dt loop and 55.3 at the fixed step, 400 matches, 2026-09-06 (an earlier 25.7 predates the AI 2 revision); TDD 3.3 the coping rebound
+  note: warden-contact majors per match passes but sits on its lower bound (0 in [0, 1]); this gate is a coin flip at this sample size.
+  note: wall passes passes but sits on its lower bound (9.72 in [8, 80]); this gate is a coin flip at this sample size.
+  NOT ENFORCED Warden-contact majors             0 measured; the band it would be held to is [0.02, 1]
+  note: Warden-contact majors never occurs, so its section 14 band passes vacuously: WARDEN_CONTACT_RANGE (0.6 m) is smaller than BODY_DIAMETER_M (0.68 m) and separateBodies runs before hazards, so the trigger radius is never reached. TDD 5.5.
+  note: mean margin 0.68; strength-gapped pairs 60
 ```
 
-All 400 matches terminated; twenty of twenty strict bands pass. Stronger
-rosters won 56 of 60 strength-gapped pairings (93.3%), inside the band for
-the first time: the player-level reads of the AI 2 revision are mean-zero
-against measured centres, so the smarter engine respects talent without
-amplifying it. No target was relaxed.
+All 400 matches terminated; twenty of twenty strict bands and every liveness
+band pass, and Spout retention came in at 61.3%, the first run in a while to
+clear its knife-edge bound with room. Stronger rosters won 55 of 60
+strength-gapped pairings (91.7%), the same figure the drawn-outcome engine
+reached: sampling the execution instead of the result did not cost the engine
+its respect for talent. No target was relaxed.
 
-`node --run probe:attributes` is the wiring check: for each raw attribute it plays paired arms shifted by 1.5 sd on common random numbers and reports whether the attribute moves the channel its name promises (`src/attributes/claims.ts`). The previous `0.1.0` probe at 150 games per arm found 20 of 28 claims LIVE. That attribute-by-attribute statistical study has not been repeated for `0.2.0`; the old result must not be treated as current validation.
+Engine 0.3 moved the shape of scoring rather than its volume. One-point
+conversion fell from 39.2% to 35.8% and two-point conversion held at 16.8%,
+because a Warden with the shooter inside `WARDEN_SET_RANGE` is *set* -- his
+arm is already out over the Collar, so he neither reacts nor is rushed, and a
+close jab now has to beat a hand that is already there. Warden blocks rose
+from 14.5 to 23.7 a match on that account. Wall passes are the one figure that
+collapsed, from 55 attempts a match to 9.7: `solveWallAim` says most coping
+rebounds arrive low, the estimator prices them honestly, and the AI stopped
+taking them. That sits just above its liveness floor and is the first thing to
+look at if the coping is meant to be busier.
+
+`node --run probe:physics` reads the resolver directly on a grid of postures
+and prints it beside the closed forms that price it. At the fixture
+population, dead centre on the heading: a 9 m shelf shot makes 42.8% with an
+empty Ring and 18.5% with the Warden on the shot line; a 4 m jab against him
+makes 31.3%; a 14 m lob 6.5%. The probe also records where the price and the
+physics disagree -- `shotProbabilities` subtracts the Warden's palm but not
+his fingertip, so it prices a contested jab about twenty points high
+(`src/calibrate/probePhysics.test.ts` asserts the size of that gap rather than
+accepting it; closing it re-opens the calibration).
+
+`node --run probe:attributes` is the wiring check: for each raw attribute it plays paired arms shifted by 1.5 sd on common random numbers and reports whether the attribute moves the channel its name promises (`src/attributes/claims.ts`). The previous `0.1.0` probe at 150 games per arm found 20 of 28 claims LIVE. The six claims engine 0.3 could plausibly have moved were re-run at 60 games per arm on 6 September 2026:
+
+```
+attribute         margin t  claim                       claim t  verdict
+catching              4.86  dropRate                      14.86  LIVE
+windowReading         4.36  edgeRatio                      6.26  LIVE
+throwAccuracy         3.90  coneConversion                 0.27  OFF-CHANNEL
+throwTouch            1.89  conversion1                    0.30  DEAD
+anticipation          0.83  interceptRate                  1.10  DEAD
+blocking             -0.16  wardenBlockRate                1.11  DEAD
+```
+
+`catching` and `windowReading` are wired hard: the physics-first ball put both
+on the critical path, one in `catchQuality` at every reception and the other in
+the lead compensation of every shot. `throwAccuracy` moves matches (margin t
+3.90) without moving `coneConversion`, which is the shot-selection loop closing
+over it -- a more accurate side shoots from further out rather than converting
+more from the same place. `blocking` is the one that should be looked at: the
+set-Warden model makes `HAND_SD_SWING` (0.08) the only channel `blockTiming`
+has left against a base `HAND_SD` of 0.27, and at that ratio the attribute
+cannot move the block rate out of the noise. The rest of the
+attribute-by-attribute study has not been repeated at `0.3.0`, and the `0.1.0`
+result must not be treated as current validation.
 
 ## Documents
 

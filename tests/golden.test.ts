@@ -30,7 +30,17 @@ import { goldenRequests } from "./fixtures/teams";
 // window is a physical beat (PICKUP_BEAT_SEC) rather than one tick. Every
 // instant now resolves on the first tick at or past it, so the whole stream
 // moved; every band still passes at 400 matches.
-export const GOLDEN = "c611716c";
+// 2026-09-06, engine 0.3.0 (physics-first ball): nothing about a shot or a
+// pass is decided at release any more. The throw is executed with a spread,
+// the ball is integrated, and the outcome is read off where the flight stops:
+// hands race it to their crossing points and draw a placement error, the
+// rotating aperture is evaluated at the instant the ball reaches the drum
+// face, and the venue does the rest. A set Warden's arm is already out, so he
+// neither reacts nor is rushed; a reacquiring Warden's placement widens
+// instead. Every drawn outcome the old resolvers produced is gone, so the
+// whole stream moved. All twenty strict bands and every liveness band pass at
+// 400 matches (README).
+export const GOLDEN = "0374e3d7";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

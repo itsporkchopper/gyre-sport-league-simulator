@@ -65,3 +65,25 @@ interval. Outside-to-outside paths now route around that occupied zone; the exac
 seed is a regression test. Intervals also have a generous 600-second physical
 failure bound with actor/roster diagnostics, so impossible future setups throw
 instead of hanging or inventing completion.
+
+## Engine 0.3: the physics-first ball
+
+The renderer contract is unchanged. `sampleBall` still yields
+`pos / height / velocity / visible / carrier / gather / flight.trajectory /
+touch`, and a consumer written against 0.2 needs no edit. What changed is
+underneath it: until 0.2 a shot's or a pass's fate was drawn at release and
+the trajectory was bent to agree with the draw, so the visible flight was an
+illustration of a decided outcome. In 0.3 the throw is executed with an error
+drawn from the thrower's skill, the ball is integrated, and the outcome is
+read off where the flight stops -- a hand that reaches it, the aperture at the
+instant it meets the drum face, the coping, the roof, the floor. The
+trajectory a renderer draws is now the reason for the result rather than a
+picture of it, and `touch` marks a contact that physically happened at a
+position a hand could occupy.
+
+The 400-match `gyre` calibration on engine 0.3.0 passes all twenty strict
+bands and every liveness band (README): 22.52 scores, 30.07 points, 61.3%
+Spout retention, and stronger rosters winning 55 of 60 strength-gapped
+pairings. The reviewed replay fingerprint moved from `c611716c` to `0374e3d7`
+because every drawn outcome the old resolvers produced is gone from the
+stream. No calibration target was relaxed.

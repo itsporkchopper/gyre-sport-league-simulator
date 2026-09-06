@@ -35,17 +35,18 @@ interface PlayerLive {
 
 `WRITE_AUTHORITY` (one owner per field, mma `scheduler.ts` pattern): `keep.heading` → clock integrator; `players.pos/vel` → movement integrator; `ball` → ball integrator + action resolvers; `fatigue/orbitLoad` → fatigue module (`tactics/fatigue.ts`); `score/possession` → resolvers; `fouls/exclusions` → fouls module; `attrs` → match start only; `stoppage/keep.stopped` → restarts module; `target/mode` → tactics (via PlayCall) and sub/band state machines; telemetry → `observe` only.
 
-Timekeeping: `t` advances only in the running clock; stoppage procedures (Still Shot setup, Spout restart) advance a separate `wallSec` counter that never touches `t` or `heading`. Each Turn's last dt is clamped so `turnEnd.t === n·900` exactly.
+Timekeeping: `t` advances only in the running clock; stoppage procedures (Still Shot setup, Spout restart) advance `elapsedSec` and `stoppedSec` and never touch `t` or `heading`. Each Turn's last dt is clamped so `turnEnd.t === n·900` exactly.
 
 ### 12.2 The loop (`loop.ts`)
 
-Variable-dt event loop. Per tick:
+Fixed-timestep loop at `SIM_HZ = 50` (`DT = 0.02 s`, `constants.ts`). Play, stoppage procedures, the interval and the shootout all step by the same `DT`; nothing shortens a tick to land on an instant of interest. Per tick:
 
-1. **Next instant** = min of: carrier's current action end; ball `arriveT`/`exitT`; carrier's cone-edge crossing time (±30°, ±36.5°, computed analytically from omega and carrier velocity); possession clock expiry (`heldSinceT + 4`); ground-ball first-arrival time; Turn end; exclusion ends; advantage lapse (4 s); sub/band state-machine step; `DT_MAX = 0.5 s`. `DT_MIN = 0.05 s`.
-2. **Integrate dt**: `heading += omega·dt` (wrapped); movement for all on-pitch players (12.3); ball ground roll; fatigue accrual; per-player seconds/distance/zone/orbit integrals; `clock −= dt`, `t += dt`.
-3. **Resolve the instant**: dispatch on what fired (action end → resolve action; ball arrival → catch/intercept/shot resolution; ground arrival → pickup contest; transit exit → Spout roll; clock expiry → violation roll; cone edge → carrier re-decides; Turn end → `turnEnd`).
-4. **Continuous hazards** evaluated over the dt with rates × dt (strip attempts, marking fouls, Warden-contact, occupancy violations) — Bernoulli on `rate·dt` so the draw count depends on ticks but is deterministic given the seed.
-5. `observe(telemetry, state, dt)` after all draws. Guard: `MAX_TICKS_PER_TURN = 40_000` (throws with diagnostics; termination test asserts < 200k ticks per match).
+1. **Integrate DT**: `heading += omega·dt` (wrapped); movement for all on-pitch players (12.3); ball ground roll; fatigue accrual; per-player seconds/distance/zone/orbit integrals; `clock −= dt`, `t += dt`. The only shortened tick is the last of a Turn (`min(DT, clock)`), so the Turn ends on its length exactly.
+2. **Resolve what the tick reached**: every instant of interest (action end, ball `arriveT`/`exitT`, possession clock expiry at `heldSinceT + 4`, reaction end, release-and-recover, exclusion end, advantage lapse at 4 s) is a `t >= instant − ε` test, so it resolves on the first tick at or past it, at most one tick late. Dispatch: action end → resolve action; ball arrival → catch/intercept/shot resolution; ground arrival → pickup contest; transit exit → Spout roll; clock expiry → violation roll; Turn end → `turnEnd`.
+3. **Continuous hazards** evaluated over the dt with rates × dt (strip attempts, marking fouls, Warden-contact, occupancy violations) — Bernoulli on `rate·dt` so the draw count depends on ticks but is deterministic given the seed.
+4. `observe(telemetry, state, dt)` after all draws. Guard: `MAX_TICKS_PER_TURN = 120_000` (throws with diagnostics; termination test asserts < 400k ticks per match).
+
+The loop is a generator that yields each tick's length. `MatchLoop.run` drains it headless at full speed (the batch `simulate`); `advanceTo(timeSec)` consumes whole ticks while `elapsedSec + DT <= timeSec` (the live API). `createRealtimeMatch` accumulates wall time × speed into that target, carries the remainder to the next update and reports `alpha`, the fraction of the next tick already elapsed, for interpolating renderers. Pause and speed changes only alter how wall time maps to match time; the physics step is `DT` in every mode, which is why batch, live, paced and film runs are bit-identical.
 
 Match structure: `for turn in 1..3` (Spin at start: Window 12, Spout to 6, players outside the Verge in their semicircles, §7.2) → if level, Sudden Turn (CW, first score wins, ≤ 600 s) → if still level, shootout on `fork("shootout:<id>")`: alternating Still Shots from `stillShotOrder`, best of 3, then sudden death (§7.1 law 1.4). Benches/gates swap after Turn 1 (law 1.3). Turn break: `onTurnBreak` (tactics adjust, fatigue recovery).
 
@@ -67,22 +68,69 @@ Subjective probability: `pEst = clamp(pTrue + gauss(0, 0.2·(1 − windowTiming/
 
 Forced decisions: at possession expiry − 0.3 s only `pass`/`shot`/`dumpToWarden` remain; on expiry a steps/seconds violation is charged (`turnover` cause `seconds` or `steps` by which limit hit first) with probability `1 − (release completed)`; the §14 band checks these are ≥ 5% of turnovers.
 
-### 12.5 Resolution (`resolve.ts`, `actions/*.ts`)
+### 12.5 Resolution (`flight.ts`, `physics/*`, `actions/*.ts`)
 
-Common core: `p = clamp(sigmoid(baseLogit + K_SKILL·(attSkill − defSkill) + Σ context), 0.01, 0.99)` with `K_SKILL = 0.04`; `sampleOutcomeDetailed` returns `{ succeeded, margin }` from one draw; margin tilts the failure branch (mma pattern).
+Engine 0.3 inverted the principle. Until 0.2 a shot's or a pass's fate was
+drawn at release from a logit and the flight was bent to match it; the physics
+could only veto. Now nothing is decided at release: the throw is executed with
+error, the ball is integrated, and the outcome is read off where the flight
+stops. Draws happen at exactly two places — the release spread and the quality
+of a hand on a ball — and `physics/` is RNG-free (on the `tests/gates.test.ts`
+allowlist).
 
-**Shot (`actions/shot.ts`)** — geometric, three gates then blockers:
-- Lateral aim sd in degrees `σ = (4.5 − 2.5·z50(shotAccuracy)) · (1 + 0.05·max(0, d − 8)) / outputMult`; arrival offset `α = offsetDeg + leadError` where `leadError = omega·flightTime(d)` signed against the rotation (§8.3) minus the shooter's compensation `(0.5 + 0.5·windowTiming/100)·omega·flightTime`.
-- `pLateral = P(|α + N(0, σ)| ≤ 36.5) · P(placement within projectedWidth(α) − d_ball)` with placement sd `d·tan(σ)` (§8.1 formula `w·cos α − t·sin α`).
-- `pVertical = sigmoid(2.2 + 0.03·z50(d ≤ 6 ? jabShot : lobShot)·50 − 0.25·max(0, d − (8 + 8·shotRange/100)))` (§8.4).
-- Warden block if the Warden is within `reachDeg = atan(reach_m / r_w)` of the shot line at the Collar and not out of position: `pBlock = sigmoid(−1.3 + 0.04·(blockTiming − quickRelease) − 2.0·angularGap/reachDeg + 0.8·(1 − lateness)) · reachMult(fatigue)`; other blockers within 1.5 m of the line near the shooter: `pBlockOther = sigmoid(−2.4 + 0.04·(reach − quickRelease))`.
-- `pScore = (1 − pBlock)(1 − pBlockOther) · pLateral · pVertical · (1 + nightForm + clutchAdj)`; outcome by which gate failed: block → `blocked_warden`/`blocked_other`; lateral fail with |α| > 36.5 → `miss_wide`, inside cone but placement clipped → `rim` (margin small); vertical fail → `miss_short`. Deflected-in on a Warden palm → `score` with `deflected: true`, value 1 (§7.4.4, B.2); fingertip → `tipped`, value unchanged (B.1). Kicked ground ball → value 1 (§7.3.2).
-- Ball after a miss: dead rebound off the matte drum (§4.1) landing 1–3 m from the Keep on a bearing within ±40° of the shooter's, ground; after a block, ground within 1 m of the blocker; `miss_wide` from ≥ 12 m at high power has `pOverCoping = 0.04` → dead, free pass (§7.3.8; ≤ 3 per match band).
-- Calibration anchors (constants, to be re-measured): 9 m dead-centre, attributes 50, no Warden ⇒ ≈ 0.45; Warden on axis ⇒ ≈ 0.30; 4 m jab vs Warden ⇒ ≈ 0.40.
+**The release.** `execution.ts` turns skill into spreads, every lever mean-zero
+at the measured centre of its attribute (invariant 8) and widened by
+`fatigueEffects`: `shotError` (yaw, pitch, speed-fraction), `passError` (plus
+`PASS_LEAD_ERR` per m/s of the receiver's speed and a wall multiplier),
+`stillShotError`. `launch.ts` solves the ballistic launch to an aim point and
+height (`solveLaunch`, `flatThrow` as the fallback), perturbs it
+(`perturbLaunch`), and solves a coping aim for a wall pass (`solveWallAim`).
+A shot aims through the Throat centre at the heading predicted for the arrival,
+compensating `LEAD_COMP + LEAD_COMP_SWING·z50(windowTiming)` of the rotation
+lead (§8.3); a pass aims at the receiver's hands, or at `PASS_VERGE_AIM` when
+the receiver is within `PASS_VERGE_BAND` of the coping, since a miss at hand
+height by the Verge clears the 0.9 m wall.
 
-**Pass (`actions/pass.ts`)**: `pComplete = sigmoid(2.3 + 0.04·(passAccuracy − 50) + 0.02·(catching − 50) − 0.12·max(0, d − 6) − 0.8·receiverMoving − laneCongestion)`; interception per defender in the lane corridor: `pInt = sigmoid(−2.6 + 0.04·(interception − passAccuracy) − 1.6·perpDist + 0.5·(1 − anticipationDelay))`, first success wins; failure without interception → `drop` (ground near receiver) or `coping_out` (long passes, p 0.02). Wall pass: reflection point on the r = 18 circle solved from passer and receiver's predicted position at arrival; rebound speed × COR 0.58 (§5); extra landing error `σ_wall = 0.9 − 0.5·z50(wallPass)` m; `pComplete` uses the same formula with `d = leg1 + leg2` and −0.4 wall penalty; band `wallPassCompletion ≤ 0.90`.
+**The flight.** `stepFlight(s, rng, t0, t1)` resolves the slice of the flight
+this tick covers, in physical order: hands first (earliest contact, id order on
+a tie), then the drum face, the coping, the roof, the floor. `reach.ts` gives
+each player a reach cylinder (`reachOf`) and the instant the ball enters it
+(`contactAt`), plus the `interceptPoint` movement steers to. `surfaces.ts`
+(`firstSurfaceHit`, `reflect`) is the venue. `aperture.ts` reads the drum face
+at the crossing instant — the heading evaluated *then*, lateral acceptance as
+§8.1's projected slot — and returns `score | throat | drum | null`. A pass may
+bounce on the floor up to `PASS_BOUNCES` times and still be caught.
 
-**Contests (`actions/contest.ts`)**: strip hazard while a defender is within 1.2 m of the carrier: `λ = 0.35/s · sigmoid(0.04·(stripping − security)) · (0.7 + 0.6·aggression/100) · mistakeGain(carrier)`; each attempt also rolls a holding/pushing foul `pFoul = 0.12·(1 − z50(discipline))·(1 + 0.5·aggression/100)`, classified by `classifyFoul` (major if the victim was shooting or in the Cinder with the Window open on them, §7.8). Ground ball: arrival time per nearby player `dist/vmax + 0.3·(1 − anticipation/100)`; earliest wins unless within 0.4 s of another, then `sigmoid(0.04·(groundBall + 0.5·strength − opp))`; shoulder contests have a pushing-foul hazard.
+**A hand on the ball.** At a contact the resolver draws a placement error
+`N(0, handPlacementSd)` about the crossing point: inside `PALM_R` is a palm
+(the ball comes off the hand, loose, and a blocked shot's fate waits for its
+rebound to land or score, §4.4), inside `FINGER_R` a fingertip (a small
+`TIP_DEFLECT_RAD` deflection, the flight goes on, B.1), beyond it a miss. The
+placement sd is `HAND_SD − HAND_SD_SWING·z50(blockTiming) + HAND_LATE_SD·rushed`,
+where `rushed` is how far inside `HAND_SETTLE_SEC` the hand's spare time fell.
+A Warden with the shooter inside `WARDEN_SET_RANGE` is *set*: his arm is
+already out over the Collar, so he neither reacts (`REACT_BLOCK` does not apply)
+nor is rushed, and everything about his blocking is `HAND_SD`, `HAND_SD_SWING`,
+`PALM_R` and `FINGER_R`. A Warden still reacquiring after a band switch (10.3)
+widens his placement by `REACQUIRE_HAND`: a set Warden's reaction is already
+zero, so the cost of not knowing whose hands to read has to land on the hand,
+not the clock. A receiver draws `catchQuality`; a lane defender draws
+`interceptQuality` (a clean take, else `INTERCEPT_KNOCK` of the failures knock
+it down); Plugging is drawn at the Warden's contact (§7.8, B.7).
+
+**The price.** `actions/shot.ts` and `actions/pass.ts` no longer resolve
+anything; they are adapters that price the same model with the closed forms of
+`estimate.ts`, so `select.ts` and `values.ts` read the shapes they always did.
+`pLateral` is the erf of the projected slot against `d·yawSd` with the
+uncompensated lead as a bias; `pVertical` puts pitch and speed sd through the
+ballistic partials against the sill and head band; `pHandRace` and
+`pReachInTime` are the reach race, softened by `RACE_SOFT` because the physics
+is a step and the price is a logistic. `probe:physics` Monte Carlos the
+resolver on a grid of postures and prints it beside these forms
+(`probePhysics.test.ts` pins cells): the estimator is a different code path,
+and nothing but that probe keeps the two honest.
+
+**Contests (`contest.ts`)**: strip hazard while a defender is within 1.2 m of the carrier: `λ = 0.35/s · sigmoid(0.04·(stripping − security)) · (0.7 + 0.6·aggression/100) · mistakeGain(carrier)`; each attempt also rolls a holding/pushing foul `pFoul = 0.12·(1 − z50(discipline))·(1 + 0.5·aggression/100)`, classified by `classifyFoul` (major if the victim was shooting or in the Cinder with the Window open on them, §7.8). Ground ball: nobody picks up until a player is inside pickup range (`PICKUP_RADIUS` widened by ground-ball skill); once one is, every player who reaches range within `PICKUP_BEAT_SEC` (0.1 s) at his current velocity is a contestant and the picker is a weighted draw on `exp(0.06·(groundBall + strength − 100))`. The beat is a physical window, not a tick: at the fixed 0.02 s step a same-tick rule let the first body across the line take every loose ball uncontested, and the calibration's talent-respect band moved from 93% to 100%. Shoulder contests have a pushing-foul hazard.
 
 ### 12.6 Spout, restarts, fouls, Still Shot (`spout.ts`, `restarts.ts`, `fouls.ts`, `stillShot.ts`)
 
@@ -98,15 +146,19 @@ Fatigue accrual/recovery and `fatigueEffects` come from `tactics/fatigue.ts` and
 
 ### 12.8 Constants (`constants.ts`, banner sections, each knob with its TDD § and the measurement that motivated it)
 
-Clock & structure · Geometry-derived (from `geometry/constants.ts`, never duplicated) · Movement (SPRINT 7.5, ring lateral cap, accel) · Decision (temperature terms, pEst noise, openness decay, objective warps) · Shot model (aim sd base 4.5°, distance growth 0.05/m, vertical logit, block logits, over-coping p) · Pass model · Contest hazards · Foul hazards · Spout (transit gauss, decel, contested gap) · Restarts (clearances, suspension windows) · Anti-livelock (DT_MIN/MAX, MAX_TICKS) · Calibration anchors (the 9 m / 4 m reference probabilities and `PPR_ANCHOR`, flagged `MEASURED: false` until `calibrate:match` runs).
+Clock & structure · Geometry-derived (from `geometry/constants.ts`, never duplicated) · Movement (SPRINT 7.5, ring lateral cap, accel) · Decision (temperature terms, pEst noise, openness decay, objective warps) · Shot model (aim sd base 4.5°, distance growth 0.05/m, vertical logit, block logits, over-coping p) · Pass model · Contest hazards · Foul hazards · Spout (transit gauss, decel, contested gap) · Restarts (clearances, suspension windows) · Clock (SIM_HZ/DT, MAX_TICKS) · Calibration anchors (the 9 m / 4 m reference probabilities and `PPR_ANCHOR`, flagged `MEASURED: false` until `calibrate:match` runs).
 
 ### 12.9 Anti-livelock mechanisms
 
-Possession clock (4 s hard, violation at expiry); `hold` bounded by remaining possession seconds; `DT_MIN`; per-Turn tick cap with diagnostic throw; ground balls always have a nearest player forced to `ball` mode within 3 s; the Spout roll always stops ≥ 3 m out and inside the Cinder where a pivot can reach it; sub and band state machines time out (botch after 8 s); "no Warden" windows bounded by the hand-off duration; Sudden Turn capped at 600 s then shootout; the last dt of every Turn is clamped to the Turn end.
+Possession clock (4 s hard, violation at expiry); `hold` bounded by remaining possession seconds; the fixed `DT`; per-Turn tick cap with diagnostic throw; ground balls always have a nearest player forced to `ball` mode within 3 s; the Spout roll always stops ≥ 3 m out and inside the Cinder where a pivot can reach it; sub and band state machines time out (botch after 8 s); "no Warden" windows bounded by the hand-off duration; Sudden Turn capped at 600 s then shootout; the last dt of every Turn is clamped to the Turn end.
 
 ### 12.10 Files and budgets
 
-`state.ts` 300 · `scheduler.ts` 100 · `loop.ts` 500 · `movement.ts` 300 · `occupancy.ts` 120 · `ball.ts` 220 · `select.ts` 350 · `values.ts` 200 · `resolve.ts` 180 · `actions/shot.ts` 350 · `actions/pass.ts` 260 · `actions/carry.ts` 140 · `actions/contest.ts` 260 · `spout.ts` 180 · `restarts.ts` 280 · `stillShot.ts` 120 · `shootout.ts` 100 · `fouls.ts` 260 · `observe.ts` 120 · `constants.ts` 420. RNG-free by construction: `state.ts`, `scheduler.ts`, `movement.ts`, `occupancy.ts`, `values.ts`, `observe.ts`, `constants.ts`, plus all of `geometry/` and `rules/`.
+Measured at engine 0.3. `engine/physics/`: `launch.ts` 149 · `execution.ts` 165 · `surfaces.ts` 123 · `reach.ts` 107 · `estimate.ts` 99 · `aperture.ts` 97. `engine/positional/`: `loop.ts` 1465 · `movement.ts` 604 · `constants.ts` 401 · `flight.ts` 371 · `restarts.ts` 348 · `state.ts` 329 · `roster.ts` 316 · `select.ts` 274 · `setup.ts` 215 · `marks.ts` 193 · `ballMotion.ts` 139 · `values.ts` 120 · `fouls.ts` 114 · `actions/shot.ts` 114 · `actions/pass.ts` 114 · `contest.ts` 84 · `observe.ts` 73 · `clock.ts` 41 · `scheduler.ts` 22.
+
+RNG-free by construction, and asserted by `tests/gates.test.ts`: the whole of `engine/physics/`, plus `state.ts`, `scheduler.ts`, `movement.ts`, `values.ts`, `observe.ts`, `constants.ts`, `geometry/` and `rules/`. `flight.ts` is the one new module that draws, and it draws only at a contact.
+
+Gone with 0.3: `resolve.ts` and `actions/{carry,contest}.ts` (contests moved to `positional/contest.ts`); `ball.ts` split into `ballMotion.ts` (integration) and `flight.ts` (resolution); `spout.ts`, `stillShot.ts` and `shootout.ts` folded into `restarts.ts` and `loop.ts`.
 
 ---
 
