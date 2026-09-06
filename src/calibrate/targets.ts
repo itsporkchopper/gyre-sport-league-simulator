@@ -40,6 +40,14 @@ export interface CalibrationReport {
 	seed: string;
 	sampleSize: number;
 	results: BandResult[];
+	/**
+	 * Laws the engine declares and does not enforce (`KNOWN_DEAD`), kept OUT of
+	 * `results` so they cannot change the run's status. PENDING means "no data";
+	 * a registered dead law is a different statement and gets its own section,
+	 * or the headline of every clean run reads PENDING for a reason that has
+	 * nothing to do with the sample.
+	 */
+	dead?: BandResult[];
 	notes: string[];
 }
 
@@ -107,6 +115,9 @@ export const summarizeReport = (report: CalibrationReport): string => {
 		const [lo, hi] = r.band;
 		const near = r.value !== null && r.value - lo < hi - r.value ? "lower" : "upper";
 		lines.push(`  note: ${r.label} passes but sits on its ${near} bound (${fmt(r.value, r.unit)} in [${fmt(lo, r.unit)}, ${fmt(hi, r.unit)}]); this gate is a coin flip at this sample size.`);
+	}
+	for (const d of report.dead ?? []) {
+		lines.push(`  NOT ENFORCED ${d.label.padEnd(w)}  ${fmt(d.value, d.unit)} measured; the band it would be held to is [${fmt(d.band[0], d.unit)}, ${fmt(d.band[1], d.unit)}]`);
 	}
 	for (const n of report.notes) lines.push(`  note: ${n}`);
 	return lines.join("\n");
