@@ -35,6 +35,22 @@ describe("calibration primitives", () => {
 		}
 	});
 
+	it("a registered dead law never sets the run's status", () => {
+		// PENDING means "no data". A law the engine declares and does not enforce is
+		// a different statement, and if it shared the status every clean run would
+		// report PENDING for a reason that has nothing to do with the sample.
+		const clean: CalibrationReport = {
+			name: "t",
+			seed: "s",
+			sampleSize: 400,
+			results: [evaluateBand("a", 1, [0, 2])],
+			dead: [{ label: "a dead law", value: 0, band: [0.02, 1], unit: "", source: "known dead", status: "PENDING" }],
+			notes: [],
+		};
+		expect(overallStatus(clean)).toBe("PASS");
+		expect(summarizeReport(clean)).toContain("NOT ENFORCED");
+	});
+
 	it("the known-dead register names every law and why, and is not a place to park failures", () => {
 		// Entries here are reported PENDING, never PASS: a law nothing enforces is
 		// not a passing law. Adding one is a deliberate act with a stated reason.

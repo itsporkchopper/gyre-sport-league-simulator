@@ -7,7 +7,7 @@
  * spread of a hundred thousand arguments overflows the call stack.
  */
 
-import { GYRE_TARGETS, KNOWN_DEAD, LIVENESS, LIVENESS_KEYS, evaluateBand, type CalibrationReport, type LivenessKey, type MatchTargets } from "./targets";
+import { GYRE_TARGETS, KNOWN_DEAD, LIVENESS, LIVENESS_KEYS, evaluateBand, type BandResult, type CalibrationReport, type LivenessKey, type MatchTargets } from "./targets";
 import type { MatchSample } from "./sample";
 import { mean, ratio, sd } from "./stats";
 
@@ -116,12 +116,14 @@ export const measure = (samples: readonly MatchSample[], targets: MatchTargets =
 		results.push(evaluateBand(key, n ? sum(LIVENESS_OF[key]) / m : null, spec.band, "", spec.source));
 	}
 	const notes: string[] = [];
-	// A law that has come back to life is good news, so this never FAILs a run;
-	// it reports PENDING and says which way to move the entry.
+	// Registered dead laws live outside `results` so they cannot set the run's
+	// status: a law coming back to life is good news and must not fail a build,
+	// and a law still dead is not the same thing as a band with no data.
+	const deadRows: BandResult[] = [];
 	for (const [label, dead] of Object.entries(KNOWN_DEAD)) {
 		const of = DEAD_OF[label];
 		const per = of && n ? sum(of) / m : null;
-		results.push({ label, value: per, band: dead.band, unit: "", source: "known dead, not enforced", status: "PENDING" });
+		deadRows.push({ label, value: per, band: dead.band, unit: "", source: "known dead, not enforced", status: "PENDING" });
 		notes.push(
 			per !== null && per > 0
 				? `${label} is no longer dead (${per.toFixed(3)} per match): move it from KNOWN_DEAD into LIVENESS.`
@@ -129,5 +131,5 @@ export const measure = (samples: readonly MatchSample[], targets: MatchTargets =
 		);
 	}
 	if (n) notes.push(`mean margin ${mean(margins).toFixed(2)}; strength-gapped pairs ${gapped.length}`);
-	return { name, seed, sampleSize: n, results, notes };
+	return { name, seed, sampleSize: n, results, ...(deadRows.length > 0 ? { dead: deadRows } : {}), notes };
 };
