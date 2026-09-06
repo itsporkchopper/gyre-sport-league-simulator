@@ -639,9 +639,23 @@ export class MatchLoop {
 		const b = s.ball;
 		const c = player(s, b.by);
 		const heldSec = s.t - b.heldSinceT;
-		// Four-and-four (3.3).
-		if (heldSec >= s.rs.possessionSeconds - 1e-9 || b.steps > s.rs.possessionSteps + 1e-6) {
-			this.violation(c, b.steps > s.rs.possessionSteps + 1e-6 ? "steps" : "seconds");
+		// Four-and-four (3.3), and only the SECONDS half can be violated here.
+		//
+		// The step half is enforced by prohibition, not by sanction: a carry is
+		// planned against a `stepsBudget`, `integrateCarrier` clamps the count at
+		// the limit and ends the carry the moment it is reached, so the carrier
+		// stops rather than oversteps. Measured over 24 matches: 5828 of 13273
+		// carries (44%) end exactly at the limit and not one produces a turnover.
+		//
+		// That is a deliberate design and letting steps run past the limit instead
+		// would not restore the law, it would break the sport -- those same 44% of
+		// carries would each become a turnover, about 243 a match against a current
+		// total near 60. The consequence to KNOW is that `turnoversBy.steps` is
+		// structurally zero, so section 14's four-and-four trigger
+		// (`stepsSecondsShare`) is measuring the seconds half alone. Registered in
+		// `calibrate/targets.ts` under KNOWN_DEAD so a run says so out loud.
+		if (heldSec >= s.rs.possessionSeconds - 1e-9) {
+			this.violation(c, "seconds");
 			return;
 		}
 		// Release and recover (3.4).

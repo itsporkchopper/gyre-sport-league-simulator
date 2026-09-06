@@ -26,6 +26,8 @@ export interface MatchSample {
 	ownScores: number;
 	turnovers: number;
 	turnoversStepsSeconds: number;
+	/** The steps half alone: registered dead, see KNOWN_DEAD. */
+	turnoversSteps: number;
 	overTheTop: number;
 	wallPassAtt: number;
 	wallPassComp: number;
@@ -76,6 +78,7 @@ export const sampleOf = (r: MatchResult, tel: MatchTelemetry, strengths: [number
 		ownScores: h.ownScores + a.ownScores,
 		turnovers: h.turnovers + a.turnovers,
 		turnoversStepsSeconds: h.turnoversBy.steps + h.turnoversBy.seconds + a.turnoversBy.steps + a.turnoversBy.seconds,
+		turnoversSteps: h.turnoversBy.steps + a.turnoversBy.steps,
 		overTheTop: h.ballsOverCoping + a.ballsOverCoping,
 		wallPassAtt: h.wallPasses + a.wallPasses,
 		wallPassComp: h.wallPassesComplete + a.wallPassesComplete,

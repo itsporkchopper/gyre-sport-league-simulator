@@ -54,7 +54,7 @@ describe("calibration primitives", () => {
 	it("the known-dead register names every law and why, and is not a place to park failures", () => {
 		// Entries here are reported PENDING, never PASS: a law nothing enforces is
 		// not a passing law. Adding one is a deliberate act with a stated reason.
-		expect(Object.keys(KNOWN_DEAD)).toEqual(["Warden-contact majors"]);
+		expect(Object.keys(KNOWN_DEAD)).toEqual(["Warden-contact majors", "steps turnovers"]);
 		for (const [label, dead] of Object.entries(KNOWN_DEAD)) {
 			expect(dead.why.length, `${label} needs a reason`).toBeGreaterThan(40);
 			expect(dead.band[0], `${label} needs the band it gets on promotion`).toBeGreaterThan(0);

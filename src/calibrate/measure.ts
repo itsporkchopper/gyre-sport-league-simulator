@@ -77,6 +77,7 @@ const LIVENESS_OF: Readonly<Record<LivenessKey, (s: MatchSample) => number>> = {
 /** Per-match count of each mechanic the engine declares but has never produced. */
 const DEAD_OF: Readonly<Record<string, (s: MatchSample) => number>> = {
 	"Warden-contact majors": (s) => s.wardenContactMajors,
+	"steps turnovers": (s) => s.turnoversSteps,
 };
 
 export const measure = (samples: readonly MatchSample[], targets: MatchTargets = GYRE_TARGETS.match, seed = "", name = "match"): CalibrationReport => {

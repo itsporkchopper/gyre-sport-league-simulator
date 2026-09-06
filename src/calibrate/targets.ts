@@ -196,6 +196,10 @@ export const KNOWN_DEAD: Readonly<Record<string, { band: Band; why: string }>> =
 		band: [0.02, 1],
 		why: "WARDEN_CONTACT_RANGE (0.6 m) is smaller than BODY_DIAMETER_M (0.68 m) and separateBodies runs before hazards, so the trigger radius is never reached. TDD 5.5.",
 	},
+	"steps turnovers": {
+		band: [0.5, 20],
+		why: "The step half of the four-and-four (TDD 3.3) is enforced by prohibition, not sanction: a carry is planned against a stepsBudget and ends the moment it is spent, so 44% of carries stop exactly at the limit and none oversteps. Deliberate -- letting them overstep would cost about 243 turnovers a match -- but it means section 14's four-and-four trigger measures the seconds half alone.",
+	},
 };
 
 export interface MatchTargets {
