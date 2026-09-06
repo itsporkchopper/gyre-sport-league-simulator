@@ -3,6 +3,22 @@ import { Rng } from "./Rng";
 
 const draws = (rng: Rng, n: number): number[] => Array.from({ length: n }, () => rng.next());
 
+describe("triangular", () => {
+	it("returns the point itself for a degenerate range", () => {
+		const rng = new Rng("tri");
+		for (let i = 0; i < 20; i++) expect(rng.triangular(24, 24, 24)).toBe(24);
+	});
+
+	it("stays inside the range and leans on the mode", () => {
+		const rng = new Rng("tri2");
+		const xs = Array.from({ length: 4000 }, () => rng.triangular(18, 36, 26));
+		expect(Math.min(...xs)).toBeGreaterThanOrEqual(18);
+		expect(Math.max(...xs)).toBeLessThanOrEqual(36);
+		const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+		expect(mean).toBeCloseTo((18 + 36 + 26) / 3, 0);
+	});
+});
+
 describe("Rng", () => {
 	it("is deterministic for a seed", () => {
 		expect(draws(new Rng("gyre"), 8)).toEqual(draws(new Rng("gyre"), 8));

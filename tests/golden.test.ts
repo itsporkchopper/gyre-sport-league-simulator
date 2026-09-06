@@ -18,7 +18,13 @@ import { goldenRequests } from "./fixtures/teams";
 // momentum, the tempo and anchorEarly levers, closing sevens by margin, the
 // `play` event, a defence fork keyed on the defending side, and the
 // boxed-out band handoff fix) moved the stream; calibration still passes.
-export const GOLDEN = "a2eb9455";
+// 2026-09-06, the population model: molds double-centred so an archetype is a
+// shape and not a level, the jabber given the Pivot's pressing half, the age
+// curve extended from fourteen attributes to all twenty-seven, derived `height`
+// removed as a byte copy of `strength`, and the regret tie-break in
+// assignLineup restored. Generation, role fit and lineups all move, so every
+// match moves. Centres re-measured with probe:centers in the same commit.
+export const GOLDEN = "1ee61a43";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

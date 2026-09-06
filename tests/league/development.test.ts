@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ATHLETIC_KEYS } from "../../src/attributes/keys";
-import { developPlayer, retirementHazard } from "../../src/league/development";
+import { resolveComposites } from "../../src/attributes/composites";
+import { ATHLETIC_KEYS, ATTRIBUTE_KEYS } from "../../src/attributes/keys";
+import { FULL_MATCH_SEC } from "../../src/league/constants";
+import { injuryProbability } from "../../src/league/injuries";
+import { developPlayer, growthFor, retirementHazard } from "../../src/league/development";
 import { generatePlayer } from "../../src/player/generate";
 import { Rng } from "../../src/rng/Rng";
 import type { PlayerCareer } from "../../src/league/types";
@@ -48,5 +51,51 @@ describe("development", () => {
 		expect(retirementHazard(38, 60, false)).toBe(1);
 		expect(retirementHazard(31, 60, true)).toBeGreaterThan(retirementHazard(31, 60, false));
 		expect(retirementHazard(31, 35, false)).toBeGreaterThan(retirementHazard(31, 60, false));
+	});
+});
+
+describe("ageing reaches the things it should", () => {
+	it("makes an older player more likely to get hurt", () => {
+		// `durability` had no age curve at all, so `robustness` -- which is
+		// `durability` straight through -- was flat, and age had no effect
+		// whatever on injury risk. A 36-year-old is now measurably more fragile
+		// than a 28-year-old, and so is a teenager.
+		const rng = new Rng("inj");
+		const robustnessAt = (age: number): number => {
+			const xs = Array.from({ length: 400 }, (_, i) => {
+				const p = generatePlayer(rng.fork(`a${age}:${i}`), { id: "p", ageRange: [age, age] });
+				return resolveComposites(p.raw, p.anthro).robustness;
+			});
+			return xs.reduce((a, b) => a + b, 0) / xs.length;
+		};
+		const young = robustnessAt(19);
+		const prime = robustnessAt(28);
+		const old = robustnessAt(36);
+		expect(prime).toBeGreaterThan(young + 1);
+		expect(prime).toBeGreaterThan(old + 4);
+		const p = (rob: number): number => injuryProbability(FULL_MATCH_SEC, rob);
+		expect(p(old)).toBeGreaterThan(p(prime) * 1.1);
+		expect(p(young)).toBeGreaterThan(p(prime));
+	});
+
+	it("develops craft faster than raw athleticism, and temperament not at all", () => {
+		// One growth scalar was applied identically to all twenty-seven attributes.
+		expect(growthFor("vision", 1, 20)).toBeGreaterThan(growthFor("speed", 1, 20));
+		expect(growthFor("catching", 1, 20)).toBeGreaterThan(growthFor("speed", 1, 20));
+		expect(growthFor("aggression", 1, 20)).toBe(0);
+		expect(growthFor("vision", 1, 30)).toBe(0);
+	});
+
+	it("keeps a developing player under the same soft ceiling generation applies", () => {
+		// Growth clamped only at 100, so a high-growth player walked past a cap the
+		// population he is measured against cannot cross.
+		const player = generatePlayer(new Rng("cap"), { id: "p", ageRange: [19, 19] });
+		for (const k of ATTRIBUTE_KEYS) player.raw[k] = 84;
+		const career = { playerId: "p", status: "active" as const, growth: 2, majorsThisSeason: 0, seasons: [], awards: [] };
+		const rng = new Rng("dev");
+		for (let season = 2; season < 12; season++) developPlayer(rng.fork(`s${season}`), player, career, season);
+		const peak = Math.max(...ATTRIBUTE_KEYS.map((k) => player.raw[k]));
+		expect(peak).toBeGreaterThan(85);
+		expect(peak, `soft cap breached: ${peak}`).toBeLessThan(93);
 	});
 });

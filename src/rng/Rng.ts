@@ -267,8 +267,13 @@ export class Rng {
 		}
 	}
 
-	/** Triangular distribution in [min, max] with mode. */
+	/**
+	 * Triangular distribution in [min, max] with mode. A degenerate range is the
+	 * value itself: `ageRange: [24, 24]` is a legitimate request, and without this
+	 * the shape factor is 0/0 and the result was only correct by accident.
+	 */
 	triangular(min: number, max: number, mode: number): number {
+		if (!(max > min)) return min;
 		const u = this.next();
 		const f = (mode - min) / (max - min);
 		if (u < f) {
