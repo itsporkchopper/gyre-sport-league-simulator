@@ -14,6 +14,7 @@ import type { Player } from "../player/types";
 import { buildTeam } from "../team/generate";
 import type { Team } from "../team/types";
 import { WAIVE_CHARGE_SHARE } from "./constants";
+import { isActiveContract } from "./contracts";
 import type { FranchiseState, LeagueState } from "./types";
 
 export const sortIds = (ids: string[]): string[] => ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -84,7 +85,10 @@ export const waiveFromRoster = (state: LeagueState, teamId: string, playerId: st
 	const team = state.teams[teamId];
 	if (!career || !team) return 0;
 	const contract = career.contract;
-	const charge = contract && contract.endSeason >= chargeSeason ? Math.round(contract.amount * WAIVE_CHARGE_SHARE * 100) / 100 : 0;
+	// `isActiveContract`, not `endSeason >= chargeSeason`: a deal that has not
+	// started yet is not on that season's books, so waiving out of it charges
+	// nothing there. Same boundary `payroll` gets wrong if it is written by hand.
+	const charge = contract && isActiveContract(contract, chargeSeason) ? Math.round(contract.amount * WAIVE_CHARGE_SHARE * 100) / 100 : 0;
 	removeFromRoster(state, teamId, playerId);
 	delete career.contract;
 	if (charge > 0) team.capCharges.push({ season: chargeSeason, amount: charge, playerId });
