@@ -8,13 +8,22 @@
  */
 
 // --- Clock and loop structure -------------------------------------------------
-/** Smallest and largest tick, s. The loop advances to the next instant of interest, clamped to these. */
-export const DT_MIN = 0.05;
-// Ten physical updates per second keep sampled paths outside the padded Collar/Ring
-// and retain short catches/throws for a visual consumer. Movement substeps run at 60 Hz.
-export const DT_MAX = 0.1;
-/** Hard guard per Turn: a livelock throws with diagnostics rather than spinning. */
-export const MAX_TICKS_PER_TURN = 40_000;
+/**
+ * The simulation rate, Hz. One fixed tick everywhere: play, stoppage
+ * procedures, the interval and the shootout all step by DT, so a paced
+ * consumer maps wall time onto whole ticks and a headless run is the same
+ * ticks without the pacing. Instants of interest (a ball arrival, an action
+ * end, the possession clock) resolve on the first tick at or past them; the
+ * only shortened tick is the last of a Turn, so the Turn ends on its length
+ * exactly (law 1.1). Fifty updates per second keep a rolling ball and a
+ * sprinting player inside their contact envelopes without substep tuning
+ * and give a renderer a frame every 20 ms.
+ */
+export const SIM_HZ = 50;
+/** The fixed timestep, s. */
+export const DT = 1 / SIM_HZ;
+/** Hard guard per Turn: a livelock throws with diagnostics rather than spinning. A 900 s Turn is 45,000 running ticks plus its stoppages. */
+export const MAX_TICKS_PER_TURN = 120_000;
 
 // --- Renderable ball motion -------------------------------------------------------
 /** Earth gravity, m/s^2; flight heights follow the ballistic model in TDD 8.4. */
@@ -174,7 +183,14 @@ export const REORGANISE_LEAD_SEC = 4;
 export const REORGANISE_BOTCH_MULT = 1.5;
 export const REORGANISE_POSSESSIONS = 2;
 
-/** Aim error grows by this extra fraction per metre beyond 12 m (the lob gets wild). */
+/**
+ * Angular placement error, radians, at shotAccuracy centre: placement sd in
+ * metres is this times the distance, so a 4 m jab is far more forgiving than
+ * a 12 m lob (8.4: "the two-point shot is a lob and the one-point shot a jab").
+ */
+export const AIM_SIGMA_RAD = 0.034;
+export const AIM_SIGMA_SWING = 0.011;
+/** Aim error grows by this extra fraction per metre beyond the comfortable range (the lob gets wild). */
 export const AIM_SD_DISTANCE_GROWTH = 0.04;
 /** Fraction of the required lead a shooter compensates at windowTiming 0 and 100. */
 export const LEAD_COMP_FLOOR = 0.5;
@@ -257,6 +273,15 @@ export const STRIP_FOUL_P = 0.08;
 /** Ground-ball pickup radius, m, at groundBall centre, plus its skill swing. */
 export const PICKUP_RADIUS = 0.7;
 export const PICKUP_RADIUS_SWING = 1.5;
+/**
+ * Two arrivals "within a beat" contest a ground ball (7.2). The beat is a
+ * physical window: a player who reaches pickup range within it at his
+ * current velocity is a contestant. Before the fixed step the window was
+ * implicitly one tick (0.1 s with a ball on the ground), and at 0.02 s the
+ * first body across the line took every loose ball uncontested, which
+ * amplified pace and positioning over ground-ball skill and strength.
+ */
+export const PICKUP_BEAT_SEC = 0.1;
 export const GROUND_REACTION = 0.3;
 /** Contested Spout: an opponent within this distance of the collector at pickup. */
 export const SPOUT_CONTEST_RANGE = 1.5;
@@ -316,3 +341,84 @@ export const PROCEDURE_TIMEOUT = 8;
 export const ANCHOR_P_9M_OPEN = 0.45;
 export const ANCHOR_P_9M_WARDEN = 0.3;
 export const ANCHOR_P_4M_JAB = 0.4;
+
+/**
+ * Execution and hands (engine 0.3, physics-first ball).
+ *
+ * Randomness lives only where a human executes: the release (yaw, pitch,
+ * speed) and the quality of a hand on a ball. Everything between is geometry.
+ * Every lever below is the identity at the measured centre of the attribute
+ * that drives it (invariant 8); the base values are the ones calibration
+ * re-centres. Angles in radians, speeds as fractions, times in seconds.
+ */
+/** Shot pitch (elevation) error sd at the jab/lob skill centre and its swing per unit z50. */
+export const SHOT_PITCH_SD = 0.012;
+export const SHOT_PITCH_SWING = 0.005;
+/** Shot speed error sd as a fraction of the release speed, and its swing on lobShot. */
+export const SHOT_SPEED_SD = 0.03;
+export const SHOT_SPEED_SWING = 0.012;
+/** Pitch and speed error growth per metre beyond the comfortable range (8.4: the lob gets wild). */
+export const SHOT_RANGE_GROWTH = 0.06;
+/** Share of the required Window lead a shooter compensates at the windowTiming centre, and its swing (8.3). */
+export const LEAD_COMP = 0.75;
+export const LEAD_COMP_SWING = 0.5;
+/** Pass yaw error sd at the passAccuracy centre, its swing, and its growth per metre beyond PASS_DISTANCE_FREE. */
+export const PASS_YAW_SD = 0.03;
+export const PASS_YAW_SWING = 0.012;
+export const PASS_DISTANCE_GROWTH = 0.05;
+/** Pass pitch and speed error sd, and the swing of both on passAccuracy (throwTouch reaches it through the passing composite). */
+export const PASS_PITCH_SD = 0.02;
+export const PASS_SPEED_SD = 0.04;
+export const TOUCH_SWING = 0.4;
+/** Extra yaw error per m/s of the receiver's speed: leading a runner is harder than hitting a standing man. */
+export const PASS_LEAD_ERR = 0.004;
+/** Wall pass: yaw error multiplier at the wallPass centre and its swing; the coping is aimed at this height. */
+export const WALL_YAW_MULT = 1.6;
+export const WALL_SKILL_SWING = 0.5;
+export const WALL_AIM_HEIGHT = 0.55;
+/** Share of the tangential velocity a coping bounce keeps (the normal share is BALL_COR, section 5). */
+export const WALL_TANGENT = 0.85;
+/** Still Shot yaw error sd at the stillShot centre and its swing; pitch and speed use the shot terms at range. */
+export const STILL_YAW_SD = 0.012;
+export const STILL_YAW_SWING = 0.005;
+/** Warden reaction to a release at the blockTiming centre, its swing, and the shooter's wind-up the Warden reads before release at the quickRelease centre. */
+export const REACT_BLOCK = 0.32;
+export const REACT_BLOCK_SWING = 0.12;
+export const WINDUP_SEC = 0.12;
+export const WINDUP_SWING = 0.1;
+/** Other defenders' reaction to a shot near them. */
+export const REACT_BLOCK_OTHER = 0.42;
+/** Lane reaction to a pass release at the laneReading centre and its swing. */
+export const REACT_LANE = 0.35;
+export const REACT_LANE_SWING = 0.15;
+/** Hand travel speed toward the crossing point, m/s. */
+export const HAND_SPEED = 5;
+/** Hand placement error at the crossing point, m: base at the blockTiming centre, swing, and the extra for a rushed hand. */
+export const HAND_SD = 0.32;
+export const HAND_SD_SWING = 0.1;
+export const HAND_LATE_SD = 0.5;
+/** A hand with this much spare time is settled; less is rushed in proportion. */
+export const HAND_SETTLE_SEC = 0.25;
+/** Palm radius (a block or a deflection) and fingertip radius (a tip) about the hand's centre, m. */
+export const PALM_R = 0.11;
+export const FINGER_R = 0.24;
+/** Restitution of a palmed ball and the tangential share it keeps; a tip adds this much random deflection, rad. */
+export const BLOCK_COR = 0.35;
+export const BLOCK_TANGENT = 0.6;
+export const TIP_DEFLECT_RAD = 0.06;
+/** A fumbled ball comes off the hands at this share of its speed. */
+export const FUMBLE_COR = 0.3;
+/** Catch quality logit: base at the catching centre, skill per rating point, cost per m/s of ball speed relative to the hands, per metre from the ideal height, for a moving receiver, and for a marker within MARKED_RANGE. */
+export const CATCH_BASE = 2.6;
+export const CATCH_SKILL = 0.04;
+export const CATCH_SPEED = 0.08;
+export const CATCH_HEIGHT = 1.2;
+export const CATCH_IDEAL_HEIGHT = 1.4;
+export const CATCH_MOVING = 0.4;
+export const CATCH_MARKED = 0.5;
+/** Intercept quality: logit of a clean take at the interception centre, per rating point, and the share of failed takes that knock the ball down. */
+export const INTERCEPT_BASE = 0.4;
+export const INTERCEPT_SKILL = 0.04;
+export const INTERCEPT_KNOCK = 0.5;
+/** Softness of the estimator's reach races, s: the physics is a step, the price is a logistic. */
+export const RACE_SOFT = 0.05;

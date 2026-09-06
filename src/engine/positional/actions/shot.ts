@@ -21,6 +21,8 @@ import type { Rng } from "../../../rng/Rng";
 import type { ResolvedRuleset } from "../../ruleset";
 import {
 	AIM_SD_DISTANCE_GROWTH,
+	AIM_SIGMA_RAD,
+	AIM_SIGMA_SWING,
 	BLOCK_BASE,
 	BLOCK_GAP,
 	BLOCK_OTHER_BASE,
@@ -42,18 +44,13 @@ import {
 } from "../constants";
 import type { PlayerLive } from "../state";
 
-/**
- * Angular placement error, radians, at shotAccuracy centre: placement sd in
- * metres is this times the distance, so a 4 m jab is far more forgiving than
- * a 12 m lob (8.4: "the two-point shot is a lob and the one-point shot a jab").
- */
-export const AIM_SIGMA_RAD = 0.034;
+export { AIM_SIGMA_RAD, AIM_SIGMA_SWING } from "../constants";
+
 /** A shooter inside this radius is contesting the opposing Warden at arm's length. */
 export const RING_SHOT_RADIUS = 3.2;
 export const RING_BLOCK_RANGE = 3.0;
 export const RING_BLOCK_BASE = 1.2;
 export const RING_BLOCK_DIST = 1.6;
-export const AIM_SIGMA_SWING = 0.011;
 
 export interface ShotGeometry {
 	distanceM: number;
