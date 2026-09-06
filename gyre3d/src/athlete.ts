@@ -1,0 +1,40 @@
+import * as T from "three";
+import { label, mesh } from "./arena";
+import { toWorld } from "./playback";
+import type { MatchSnapshot } from "./match";
+import type { MotionSample } from "./rig/motion";
+import { PlayerModel } from "./rig/model";
+
+export class Athlete {
+ root = new T.Group();
+ readonly model: PlayerModel;
+ private number: T.Sprite;
+ private marker: T.Mesh;
+ constructor(readonly id: string, side: "home" | "away", number: number) {
+  this.model = new PlayerModel(side, number); this.root.add(this.model.root);
+  this.number = label(String(number), side === "home" ? "#ffc4b2" : "#b9e9ff", .95); this.number.position.y = 2.28; this.root.add(this.number);
+  this.marker = mesh(new T.RingGeometry(.38, .44, 40), new T.MeshBasicMaterial({ color: 0xffe49d, side: T.DoubleSide }), this.root, [0, .04, 0]); this.marker.rotation.x = -Math.PI / 2;
+  this.root.userData.playerId = id;
+ }
+ update(p: MatchSnapshot["players"][number], snapshot: MatchSnapshot & { motion?: MotionSample }, selected: boolean, numbers: boolean) {
+  this.root.visible = p.visible;
+  const motion = snapshot.motion?.[p.id];
+  const facing = motion?.facing ?? p.facing;
+  this.root.position.set(...toWorld(p.pos, 0)); this.root.rotation.y = -facing * Math.PI / 180;
+  this.number.visible = numbers || selected; this.marker.visible = selected;
+  const inverse = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), facing * Math.PI / 180);
+  const ball = snapshot.ball.carrier === p.id && snapshot.ball.pos ? new T.Vector3(...toWorld(snapshot.ball.pos, snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse) : undefined;
+  const flight = snapshot.ball.flight;
+  const flightTime = flight?.timeBase === "elapsed" ? snapshot.elapsedSec : snapshot.t;
+  const released = flight?.by === p.id;
+  const firstLeg = flight?.trajectory?.[0];
+  const releaseOrigin = released && firstLeg ? new T.Vector3(...toWorld(firstLeg.from, firstLeg.startHeight)).sub(this.root.position).applyQuaternion(inverse) : undefined;
+  const releaseDirection = released && firstLeg ? new T.Vector3(firstLeg.to.x-firstLeg.from.x, firstLeg.endHeight-firstLeg.startHeight, -(firstLeg.to.y-firstLeg.from.y)).applyQuaternion(inverse).normalize() : undefined;
+  const actionTime = p.action === "block" && flight?.touch ? flightTime-flight.touch.atT : released ? flightTime-flight!.releaseT : undefined;
+  this.model.update({ id: p.id, time: snapshot.elapsedSec, speed: motion?.speed ?? Math.hypot(p.vel.x, p.vel.y), action: p.action,
+   distance: snapshot.motion?.[p.id]?.distance ?? 0, cycle: snapshot.motion?.[p.id]?.cycle, ball, actionTime, releaseOrigin, releaseDirection,
+   moveDirection: new T.Vector3(p.vel.x, 0, -p.vel.y).applyQuaternion(inverse),
+   footTargets: motion?.feet.map(foot=>({point:new T.Vector3(...foot.point).sub(this.root.position).applyQuaternion(inverse),contact:foot.contact,pitch:foot.pitch,yaw:(facing-foot.yaw)*Math.PI/180})),
+  }, p.isWarden);
+ }
+}
