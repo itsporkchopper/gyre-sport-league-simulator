@@ -10,11 +10,12 @@ A deterministic, headless match engine for Gyre: seven-a-side, hands-only, playe
 - `node --run probe:attributes -- --games 60 [--only throwAccuracy]` (paired-arm wiring test)
 - `node --run probe:centers` (measured population centres for `src/attributes/centers.ts`)
 - `node --run probe:fingerprint` (golden value for `tests/golden.test.ts`)
+- `node --run gm -- help` / `node --run gm -- new league.json --seed x --team t01 [--engine quick]` / `node --run gm -- advance league.json season` / `node --run gm -- repl league.json` (the GM driver; `tests/gmCli.test.ts`)
 
 ## Invariants (load-bearing)
 
-1. Determinism: every stochastic function takes an explicit `Rng` first; `Math.random`, `Date.now`, `new Date` are forbidden in `src/` (a test greps for them). Fork labels (`src/rng/labels.ts`) key on ids, never indices.
-2. The seam (`src/engine/types.ts`) is frozen and value-only. Only `src/index.ts` and the CLIs name `gyreEngine`.
+1. Determinism: every stochastic function takes an explicit `Rng` first; `Math.random`, `Date.now`, `new Date` are forbidden in `src/` outside `src/demo/**`, `src/cli/**` and the calibrate runners (a test greps for them). Fork labels (`src/rng/labels.ts`) key on ids, never indices. The league's master `rngState` is never advanced, only forked; rosters stay sorted by player id.
+2. The seam (`src/engine/types.ts`) is frozen and value-only. Only `src/index.ts` and `src/cli/engines.ts` name `gyreEngine`/`quickEngine`; the league takes a `MatchEngine` by injection and tests inject `quickEngine`.
 3. Events are the single source of truth: never add a stat that `foldEvents` cannot derive from the stream; add the event instead. The engine folds its own stream.
 4. Observation never draws: events, telemetry and the play-by-play renderer read resolved state only. `simulateDetailed` is bit-identical to `simulate`.
 5. Presence-gated additive layers: an absent optional key is the off state and is byte-identical to the baseline (`tests/gates.test.ts`); the golden fingerprint guards it.
@@ -32,4 +33,4 @@ A deterministic, headless match engine for Gyre: seven-a-side, hands-only, playe
 
 ## Layer map
 
-`rng` (sfc32) -> `geometry` (pure trig, TDD 3/4/8) -> `attributes` (raw -> composite seam -> derived vocabulary, centres, claims) -> `player`/`team` (generator, role fit, depth chart) -> `rules/rulings.ts` (laws as pure functions) -> `engine/positional` (state, movement, shot/pass/contest models, decision softmax, restarts, fouls, roster procedures, loop) -> `tactics` (coach profile, formations, playbook, play selection, fatigue, intel, night form, adaptive plan) -> `engine/events`/`telemetry` -> `stats` (fold, derived, invariants) -> `pbp` (renderer, box score) -> `replay` -> `calibrate` (bands, harness, probes) -> `demo`.
+`rng` (sfc32) -> `geometry` (pure trig, TDD 3/4/8) -> `attributes` (raw -> composite seam -> derived vocabulary, centres, claims) -> `player`/`team` (generator, role fit, depth chart) -> `rules/rulings.ts` (laws as pure functions) -> `engine/positional` (state, movement, shot/pass/contest models, decision softmax, restarts, fouls, roster procedures, loop) -> `tactics` (coach profile, formations, playbook, play selection, fatigue, intel, night form, adaptive plan) -> `engine/events`/`telemetry` -> `stats` (fold, derived, invariants) -> `pbp` (renderer, box score) -> `replay` -> `calibrate` (bands, harness, probes) -> `league` (state model, phase pipeline, availability, economy, draft, awards; `league/control` is the GameController + Observation) -> `demo` / `cli` (the GM driver and REPL). See `docs/design/05-league.md`.

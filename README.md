@@ -78,6 +78,57 @@ would supply the arena, meshes, skeletal animation, hand placement, cameras,
 lighting, and sound. The feed is not skeletal motion capture or a finished 3D
 renderer; referee ball returns are an abstract timed transfer.
 
+## Playing a league as a GM (agent quickstart)
+
+Above the match engine sits a full league: seasons of matchdays, playoffs,
+awards, a draft with a lottery, re-signing, a sealed-bid free-agent market,
+CPU trades, injuries and suspensions carried between matches, development and
+retirement, records and history, all in one versioned JSON save. An agent
+drives it through one controller with two front ends: a one-shot CLI and a
+REPL. The loop is observe, decide, act or advance, repeat.
+
+```bash
+node --run gm -- help                                            # every verb, action shape and advance mode, as JSON
+node --run gm -- new league.json --seed dynasty --team t01       # 16 clubs; --teams n, --engine quick for instant seasons
+node --run gm -- observe league.json --compact                   # clock, your club, pending decision, table, legal actions
+node --run gm -- act league.json '{"type":"setTactics","tactics":{"tempo":"fast","shots":"twos"}}'
+node --run gm -- advance league.json week                        # matchday | week | toDecision | toPlayoffs | season | nextPhase
+node --run gm -- box league.json s1:m3:t01-t09                   # a box score; pbp for the play-by-play of your fixtures
+node --run gm -- undo league.json                                # swap back to the save before the last mutating verb
+```
+
+Every mutating verb writes the save back atomically, so a sequence of
+invocations is bit-for-bit identical to driving the controller in one process.
+Pure reads (`observe`, `legal`, `inspect`, `box`, `pbp`, `standings`,
+`schedule`, `leaders`, `history`, `news`, `trades`, `info`) leave the file
+byte-identical.
+
+When the calendar reaches one of your decisions, `advance` stops and the
+observation's `pending` carries the choice set and the action that clears it:
+`draftPick` (your pick is on the clock; `pending.board`), `resign` (one
+expiring player at a time; `resignDecision`), `freeAgency` (one market round;
+`submitFaOffers` or `skipFreeAgency`) and `rosterLimit` (your squad is outside
+12..16; `waive` or `signFreeAgent`). `act {"type":"setAutoMode","on":true}`
+lets CPU policy answer them so `advance season` never stops. Every legal action
+ships with a hint and a worked example inside the observation.
+
+Token economy: the default observation is about 10 KB; `--compact` halves it;
+`--sections clock,pending,legal` is about 3 KB; `--fields roster=id+name+ovr`
+and `--top leaders=10,freeAgents=5` trim tables. Deep detail is pull-only.
+
+Engines and wall time: the positional engine is the default and costs roughly
+five seconds of CPU a match, so `advance` shards a matchday across worker
+threads (`--shards k`; a 16-club matchday is eight matches). Pass
+`--engine quick` on `new` for an instant, conservation-clean stand-in with no
+play-by-play. The save remembers its engine.
+
+REPL: `node --run gm -- repl league.json` reads the same verbs one per line
+(`act` takes raw JSON after the verb, no shell quoting), prints one JSON object
+per command as `{"cmd","ok","result"|"error"}`, and writes the save after each
+mutating command. `.help`, `.save`, `.undo`, `.quit`.
+
+The layer is documented in `docs/design/05-league.md`.
+
 ## Architecture
 
 - **Frozen seam** (`src/engine/types.ts`): `MatchRequest` in, `MatchResult` out, value-only. Consumers are handed a `MatchEngine`; nothing downstream names the concrete engine.
