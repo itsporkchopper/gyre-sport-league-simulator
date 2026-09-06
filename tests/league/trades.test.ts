@@ -3,6 +3,8 @@ import { executeHumanTrade } from "../../src/league/actions";
 import { createLeague, advanceSeasons, advanceToPhase } from "../../src/league/engine";
 import { evaluateTrade } from "../../src/league/trades";
 import { playerValue } from "../../src/league/value";
+import { HARD_PAYROLL_MAX } from "../../src/league/constants";
+import { payroll } from "../../src/league/contracts";
 import { engine, smallLeague } from "./helpers";
 
 const byValue = (s: ReturnType<typeof smallLeague>, t: string): string[] =>
@@ -40,6 +42,41 @@ describe("trades", () => {
 		const late = executeHumanTrade(s, { from: "t01", to: b, give: [byValue(s, "t01")[0]!], receive: [] });
 		expect(late.ok).toBe(false);
 		if (!late.ok) expect(late.error.code).toBe("tradeDeadline");
+	});
+
+	it("no trade may put a club above the hard payroll ceiling", () => {
+		const s = smallLeague("hardcap");
+		const a = s.teamIds[0]!;
+		const b = s.teamIds[1]!;
+		// Put a just under the ceiling, then offer a salary-matched swap that clears it.
+		const out = byValue(s, a).at(-1)!;
+		const inn = byValue(s, b).at(-1)!;
+		s.careers[out]!.contract = { amount: 20, startSeason: 1, endSeason: 3 };
+		s.careers[inn]!.contract = { amount: 25, startSeason: 1, endSeason: 3 };
+		const filler = s.teams[a]!.roster.filter((id) => id !== out);
+		// Sit a at 128, two under the ceiling of 130: taking back 25 for 20 makes 133.
+		const each = (128 - 20) / filler.length;
+		for (const id of filler) s.careers[id]!.contract = { amount: each, startSeason: 1, endSeason: 3 };
+		expect(payroll(s, a)).toBeCloseTo(128, 1);
+		// 25 for 20 is inside the 1.25x + 1 salary-matching rule, so only the ceiling can stop it.
+		expect(25).toBeLessThanOrEqual(20 * 1.25 + 1);
+		const ev = evaluateTrade(s, { from: a, to: b, give: [out], receive: [inn] });
+		expect(ev.legal).toBe(false);
+		expect(ev.reasons.join(" ")).toMatch(/hard ceiling/);
+	});
+
+	it("a package books the need bonus once, not once per player", () => {
+		const s = smallLeague("need");
+		const a = s.teamIds[0]!;
+		const b = s.teamIds[1]!;
+		const three = byValue(s, a).slice(-3);
+		const single = evaluateTrade(s, { from: a, to: b, give: [three[0]!], receive: [] });
+		const packaged = evaluateTrade(s, { from: a, to: b, give: three, receive: [] });
+		const sumOfSingles = three.reduce((acc, id) => acc + evaluateTrade(s, { from: a, to: b, give: [id], receive: [] }).toDelta, 0);
+		expect(single.toDelta).toBeGreaterThan(0);
+		// b values all three, but its weakest slot is filled once: the package is
+		// worth less than the three valued in isolation.
+		expect(packaged.toDelta).toBeLessThan(sumOfSingles);
 	});
 
 	it("CPU clubs trade among themselves and never with the human club", () => {

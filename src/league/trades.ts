@@ -22,6 +22,9 @@ import {
 	CONTEND_AGE_DISCOUNT,
 	CONTEND_AGE_DISCOUNT_START,
 	CPU_TRADES_PER_ROUND_MAX,
+	HARD_PAYROLL_MAX,
+	RETOOL_CHASE_SHARE,
+	RETOOL_MIN_MATCHES,
 	PICK_TRADE_SEASONS,
 	REBUILD_VETERAN_AGE,
 	TRADE_ACCEPT_MARGIN,
@@ -42,6 +45,7 @@ import { payroll } from "./contracts";
 import { pickKey, pickOwner } from "./draft";
 import { frontOfficeOf, horizonOf, strengthShares } from "./frontOffice";
 import { addToRoster, isHuman, teamOf } from "./roster";
+import { standingsTable } from "./standings";
 import { playerName, pushNews, pushTransaction, teamAbbrev } from "./support";
 import type { DraftPick, LeagueState, TradeOffer } from "./types";
 import { contractAsk, horizonValue, pickValue, playerValue, tradeValue, weakestSlot, yearsLeft } from "./value";
@@ -101,7 +105,26 @@ export const clubTradeValue = (state: LeagueState, teamId: string, playerId: str
  * is three deep at their role or is selling its veterans, and more when they are a
  * contender's starters. This asymmetry is what lets both sides of a trade gain.
  */
-export const valueToDetailed = (state: LeagueState, teamId: string, playerId: string, direction: "in" | "out"): { value: number; why?: string } => {
+export interface ValueToOptions {
+	/**
+	 * Book the "he would start at our weakest slot" bonus. A package fills that
+	 * slot ONCE, so `sideValue` awards it to the best-fitting incoming player and
+	 * turns it off for the rest; a single-player caller keeps the default.
+	 */
+	needBonus?: boolean;
+}
+
+/** How much `teamId` gains at its weakest starting slot by adding `playerId`. */
+export const needGainFor = (state: LeagueState, teamId: string, playerId: string): number => {
+	const team = state.teams[teamId];
+	const p = state.players[playerId];
+	if (!team || !p || team.roster.length < 7) return 0;
+	const t = teamOf(state, teamId);
+	const need = weakestSlot(t.depthChart.starters.slots, t.attrs);
+	return Math.max(0, roleFit(attrsOfPlayer(p), need.role) - need.fit);
+};
+
+export const valueToDetailed = (state: LeagueState, teamId: string, playerId: string, direction: "in" | "out", opts: ValueToOptions = {}): { value: number; why?: string } => {
 	const p = state.players[playerId]!;
 	const base = clubTradeValue(state, teamId, playerId);
 	const team = state.teams[teamId]!;
@@ -112,7 +135,7 @@ export const valueToDetailed = (state: LeagueState, teamId: string, playerId: st
 	const name = playerName(state, playerId);
 	if (direction === "in") {
 		const need = weakestSlot(t.depthChart.starters.slots, t.attrs);
-		const gain = Math.max(0, roleFit(attrs, need.role) - need.fit);
+		const gain = opts.needBonus === false ? 0 : Math.max(0, roleFit(attrs, need.role) - need.fit);
 		let v = base + TRADE_NEED_GAIN * gain;
 		let why: string | undefined = gain > 2 ? `${name} would start at ${need.role} for us` : undefined;
 		if (fo?.window === "rebuild" && p.age >= REBUILD_VETERAN_AGE) {
@@ -131,7 +154,8 @@ export const valueToDetailed = (state: LeagueState, teamId: string, playerId: st
 	return { value: base };
 };
 
-export const valueTo = (state: LeagueState, teamId: string, playerId: string, direction: "in" | "out"): number => valueToDetailed(state, teamId, playerId, direction).value;
+export const valueTo = (state: LeagueState, teamId: string, playerId: string, direction: "in" | "out", opts: ValueToOptions = {}): number =>
+	valueToDetailed(state, teamId, playerId, direction, opts).value;
 
 /** A pick as one club values it: worth more to a club looking further ahead. */
 export const pickValueTo = (state: LeagueState, teamId: string, pick: DraftPick, shares: Map<string, number>): number => {
@@ -139,10 +163,31 @@ export const pickValueTo = (state: LeagueState, teamId: string, pick: DraftPick,
 	return round1(pickValue(state, pick, shares.get(pick.original) ?? 0.5) * (0.8 + 0.1 * h));
 };
 
+/**
+ * One side of a proposal, valued by `teamId`.
+ *
+ * The need bonus is a property of the SLOT, not of each body: three incoming
+ * players who would all start at our weakest role still fill it once. The
+ * first draft booked it per player, so a three-man package cleared the
+ * acceptance margin on the same phantom need three times over. Here the best
+ * fit takes the bonus and the others are valued without it.
+ */
 const sideValue = (state: LeagueState, teamId: string, ids: readonly string[], picks: readonly DraftPick[], direction: "in" | "out", shares: Map<string, number>, why: string[]): number => {
+	let needTaker: string | undefined;
+	if (direction === "in" && ids.length > 1) {
+		let bestGain = 0;
+		for (const id of ids) {
+			const gain = needGainFor(state, teamId, id);
+			if (gain > bestGain || (gain === bestGain && needTaker !== undefined && idOrder(id, needTaker) < 0)) {
+				bestGain = gain;
+				needTaker = id;
+			}
+		}
+	}
 	let v = 0;
 	for (const id of ids) {
-		const d = valueToDetailed(state, teamId, id, direction);
+		const opts: ValueToOptions = direction === "in" && ids.length > 1 && id !== needTaker ? { needBonus: false } : {};
+		const d = valueToDetailed(state, teamId, id, direction, opts);
 		v += d.value;
 		if (d.why) why.push(d.why);
 	}
@@ -198,6 +243,12 @@ export const evaluateTrade = (state: LeagueState, p: TradeProposal): TradeEvalua
 			reasons.push(`${teamId} would have ${size} players; the band is ${state.config.rosterMin}..${state.config.rosterMax}.`);
 		}
 		const after = payroll(state, teamId) - salaryOf(state, out) + salaryOf(state, inn);
+		// The hard ceiling is the one payroll rule no mechanism may break: `canSign`
+		// enforces it for signings, and no trade path calls `canSign`, so without
+		// this a club at 128 could take back 25 for 20 and sit above it for good.
+		if (after > HARD_PAYROLL_MAX + 1e-9) {
+			reasons.push(`${teamId} would have a payroll of ${after.toFixed(1)}, above the hard ceiling of ${HARD_PAYROLL_MAX}.`);
+		}
 		if (after > state.config.salaryCap && salaryOf(state, inn) > salaryOf(state, out) * TRADE_SALARY_MATCH + TRADE_SALARY_SLACK) {
 			reasons.push(`${teamId} would be over the cap taking back ${salaryOf(state, inn)} for ${salaryOf(state, out)} (limit ${TRADE_SALARY_MATCH}x plus ${TRADE_SALARY_SLACK}).`);
 		}
@@ -278,18 +329,34 @@ export const surplusOf = (state: LeagueState, teamId: string): string[] => {
 
 export type TradePosture = "buyer" | "seller" | "neutral";
 
-/** What a club is in the market for, from its window and the calendar. */
-export const postureOf = (state: LeagueState, teamId: string, matchday: number): TradePosture => {
+/**
+ * What a club is in the market for, from its window and the table.
+ *
+ * A rebuilder always sells and a contender always buys; only the retooler has
+ * to decide, and "in the race" is a fact about RESULTS. The first draft reached
+ * for the standings, threw them away (`void table`) and ranked on
+ * `strengthShares` instead -- roster strength -- so a retooler at 4-18 with
+ * good paper talent bought at the deadline and one at 16-6 with a thin roster
+ * sold. Here it is the real table: inside the playoff cut is a buyer, a gap
+ * bigger than the matchdays left can close is a seller, and an early season is
+ * too small a sample to act on.
+ */
+export const postureOf = (state: LeagueState, teamId: string): TradePosture => {
 	const fo = state.teams[teamId]?.frontOffice;
 	if (!fo) return "neutral";
 	if (fo.window === "rebuild") return "seller";
 	if (fo.window === "contend") return "buyer";
-	// A retooling club buys while it is in the race and sells once it is not.
-	const table = state.active ? state.history.seasons.length : 0;
-	void table;
-	const late = matchday > state.config.tradeDeadlineMatchday * 0.6;
-	const share = strengthShares(state).get(teamId) ?? 0.5;
-	return late ? (share >= 0.5 ? "buyer" : "seller") : "neutral";
+	const active = state.active;
+	if (!active) return "neutral";
+	const table = standingsTable(state.teamIds, active.results);
+	const rank = table.findIndex((r) => r.teamId === teamId);
+	const row = table[rank];
+	if (!row || row.played < RETOOL_MIN_MATCHES) return "neutral";
+	if (rank < state.config.playoffTeams) return "buyer";
+	const cutRow = table[Math.min(state.config.playoffTeams, table.length) - 1];
+	const behind = (cutRow?.wins ?? row.wins) - row.wins;
+	const left = Math.max(0, active.regularMatchdays - row.played);
+	return behind <= left * RETOOL_CHASE_SHARE ? "buyer" : "seller";
 };
 
 /** Veterans a seller would move: 29 and older, not on a minimum deal, healthy enough to trade. */
@@ -383,14 +450,14 @@ export const runCpuTradeRound = (rng: Rng, state: LeagueState, matchday: number)
 	for (const teamId of cpu) {
 		if (executed.length >= CPU_TRADES_PER_ROUND_MAX) break;
 		if (busy(teamId)) continue;
-		const posture = postureOf(state, teamId, matchday);
+		const posture = postureOf(state, teamId);
 		const me = teamOf(state, teamId);
 		const partners = rng.shuffle(cpu.filter((t) => t !== teamId && !busy(t)));
 		let done: { proposal: TradeProposal; ev: TradeEvaluation } | undefined;
 		if (posture === "seller") {
 			const vets = veteransOf(state, teamId).slice(0, 2);
 			for (const partner of partners) {
-				if (postureOf(state, partner, matchday) === "seller") continue;
+				if (postureOf(state, partner) === "seller") continue;
 				for (const vet of vets) {
 					done = firstAcceptable(state, sellerPackages(state, teamId, partner, vet));
 					if (done) break;
@@ -429,7 +496,7 @@ export const offerToHuman = (rng: Rng, state: LeagueState, matchday: number, cpu
 	const order = rng.shuffle([...cpu]);
 	const mine = teamOf(state, human);
 	for (const teamId of order) {
-		const posture = postureOf(state, teamId, matchday);
+		const posture = postureOf(state, teamId);
 		if (posture === "neutral") continue;
 		let candidates: TradeProposal[] = [];
 		if (posture === "seller") {

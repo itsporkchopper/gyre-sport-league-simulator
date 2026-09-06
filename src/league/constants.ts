@@ -255,6 +255,16 @@ export const PICK_VALUE_R1_SWING = 10;
 export const PICK_VALUE_R2 = 44;
 /** Discount per season of distance on a pick. */
 export const PICK_FUTURE_DISCOUNT = 0.9;
+/**
+ * A retooling club reads the TABLE, not its roster: matchdays it wants played
+ * before it believes the table at all, and the share of the remaining matchdays
+ * it will treat as a closable gap to the playoff cut. At 30 matchdays a club
+ * eight back with ten left (0.8 of them) is done; four back with ten left is
+ * still chasing.
+ */
+export const RETOOL_MIN_MATCHES = 6;
+export const RETOOL_CHASE_SHARE = 0.5;
+
 /** Coach review: the shortfall of wins against expectation (as a share of matches) that counts as a bad season. */
 export const COACH_UNDERPERFORM_SHARE = 0.1;
 /** Bad seasons before dismissal at neutral ambition; an ambitious owner allows one fewer, a patient one one more. */

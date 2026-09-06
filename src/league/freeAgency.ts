@@ -161,6 +161,16 @@ export const runFaRound = (state: LeagueState, progress: FaProgress, humanOffers
 		if (state.teams[humanId]!.roster.length >= state.config.rosterMax) {
 			humanOutcomes.push({ playerId: o.playerId, status: "rejected", reason: `Roster is at the maximum of ${state.config.rosterMax}.` });
 			humanBy.delete(o.playerId);
+			continue;
+		}
+		// The ask is a reserve price, not a suggestion. `cpuBid` walks away below it
+		// (line: `if (amount + 1e-9 < ask) return undefined`), and the human offer
+		// went straight into the bid list, so in a round where no CPU club could bid
+		// -- routine late, when clubs are capped or full -- a 1 beat an ask of 13.
+		const reserve = progress.asks[o.playerId] ?? contractAsk(playerValue(state.players[o.playerId]!));
+		if (o.amount + 1e-9 < reserve) {
+			humanOutcomes.push({ playerId: o.playerId, status: "rejected", reason: `${playerName(state, o.playerId)} is asking ${reserve}; ${o.amount} will not be considered.` });
+			humanBy.delete(o.playerId);
 		}
 	}
 

@@ -23,8 +23,19 @@ import { playerName, pushNews, pushTransaction, seasonRng, teamAbbrev } from "..
 import type { Contract, LeagueState } from "../types";
 import { askYears, contractAsk, horizonValue, playerValue } from "../value";
 
+/**
+ * Everyone on the roster whose deal does not cover next season.
+ *
+ * `<=`, not `===`: a contract that had somehow already lapsed was invisible to
+ * this phase, so the club never made a decision about him and `development`'s
+ * `requireContracts` invariant turned it into a LeagueError one phase later,
+ * pointing at the wrong place. Anyone unsigned for next season belongs here.
+ */
 export const expiringPlayers = (state: LeagueState, teamId: string): string[] =>
-	(state.teams[teamId]?.roster ?? []).filter((pid) => state.careers[pid]?.contract?.endSeason === state.season);
+	(state.teams[teamId]?.roster ?? []).filter((pid) => {
+		const c = state.careers[pid]?.contract;
+		return c !== undefined && c.endSeason <= state.season;
+	});
 
 export const resignAsk = (state: LeagueState, playerId: string): Contract => {
 	const p = state.players[playerId]!;

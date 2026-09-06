@@ -1,7 +1,12 @@
 /**
  * Payroll and the soft cap.
  *
- * A contract is an amount and a span of seasons; the cap is soft: any club
+ * A contract is an amount and a span of seasons, and payroll is always asked
+ * about ONE season: a deal that has not started yet does not sit on this
+ * season's books and an expired one does not either. (The first draft tested
+ * only `endSeason >= season`, so an off-season signing for next year showed up
+ * on top of this year's expiring deals and the human's cap space read lower
+ * than the number `canSign` was actually enforcing.) The cap is soft: any club
  * may re-sign its own players or sign minimum deals over it, nobody may pass
  * the hard ceiling, and only clubs under the cap may sign free agents above
  * the minimum. Waiving charges half the current season's amount to the cap
@@ -28,7 +33,7 @@ export const payroll = (state: LeagueState, teamId: string, season = state.seaso
 	let total = 0;
 	for (const pid of team.roster) {
 		const c = state.careers[pid]?.contract;
-		if (c && c.endSeason >= season) total += c.amount;
+		if (c && isActiveContract(c, season)) total += c.amount;
 	}
 	for (const charge of team.capCharges) if (charge.season === season) total += charge.amount;
 	return Math.round(total * 100) / 100;

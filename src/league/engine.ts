@@ -31,10 +31,11 @@ import { clubNameAt } from "./names";
 import { isMatchPhase, nextPhase, type LeaguePhase } from "./phases";
 import { emptyRecordBook } from "./records";
 import { normalizeRoster } from "./roster";
+import { makeContract } from "./contracts";
 import { simulatePrepared } from "./matchday";
 import { seasonRng } from "./support";
 import type { FranchiseState, LeagueState, PendingDecision, PlayerCareer, SeasonRecord } from "./types";
-import { askYears, contractAsk, playerValue } from "./value";
+import { contractAsk, playerValue } from "./value";
 import { generateFrontOffice } from "./frontOffice";
 import { hireCoach, mintCoach } from "./coaches";
 import { LEAGUE_SAVE_VERSION } from "./serialize";
@@ -106,13 +107,12 @@ export const createLeague = (opts: CreateLeagueOptions): LeagueState => {
 				playerId: p.id,
 				status: "active",
 				teamId: id,
-				contract: { amount: contractAsk(playerValue(p), config.contractMin, config.contractMax), startSeason: 1, endSeason: years },
+				contract: makeContract(contractAsk(playerValue(p), config.contractMin, config.contractMax), years, 1),
 				growth: root.fork(labels.growth(p.id)).gaussClamped(0, 1, -GROWTH_CLAMP, GROWTH_CLAMP),
 				majorsThisSeason: 0,
 				seasons: [],
 				awards: [],
 			};
-			void askYears;
 			state.careers[p.id] = career;
 			state.transactions.push({ kind: "sign", season: 1, teamId: id, playerId: p.id, contract: career.contract!, mechanism: "initial" });
 		}
