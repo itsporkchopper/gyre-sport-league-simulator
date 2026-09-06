@@ -78,6 +78,7 @@ const LIVENESS_OF: Readonly<Record<LivenessKey, (s: MatchSample) => number>> = {
 const DEAD_OF: Readonly<Record<string, (s: MatchSample) => number>> = {
 	"Warden-contact majors": (s) => s.wardenContactMajors,
 	"steps turnovers": (s) => s.turnoversSteps,
+	"crowding majors": (s) => s.crowdingMajors,
 };
 
 export const measure = (samples: readonly MatchSample[], targets: MatchTargets = GYRE_TARGETS.match, seed = "", name = "match"): CalibrationReport => {
@@ -128,7 +129,7 @@ export const measure = (samples: readonly MatchSample[], targets: MatchTargets =
 		notes.push(
 			per !== null && per > 0
 				? `${label} is no longer dead (${per.toFixed(3)} per match): move it from KNOWN_DEAD into LIVENESS.`
-				: `${label} never occurs, so its section 14 band passes vacuously: ${dead.why}`,
+				: `${label} is never produced, so nothing measures it: ${dead.why}`,
 		);
 	}
 	if (n) notes.push(`mean margin ${mean(margins).toFixed(2)}; strength-gapped pairs ${gapped.length}`);

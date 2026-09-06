@@ -196,6 +196,10 @@ export const KNOWN_DEAD: Readonly<Record<string, { band: Band; why: string }>> =
 		band: [0.02, 1],
 		why: "WARDEN_CONTACT_RANGE (0.6 m) is smaller than BODY_DIAMETER_M (0.68 m) and separateBodies runs before hazards, so the trigger radius is never reached. TDD 5.5.",
 	},
+	"crowding majors": {
+		band: [0.05, 3],
+		why: "TDD 7.8 escalates Crowding to a major when it directly prevents a shot, and B.6 when it directly produces one (the step-in). `crowdingFoul` hardcodes `preventedShot = false` and every other call site passes false too, so the escalation is unreachable and Crowding is always minor. Unlike the other entries here this one IS implementable: B.6 wants an occupancy check at shot release, so that a shot taken while your side is over the Cinder limit is a major and does not count. Not attempted -- it is a new model, not a wiring fix.",
+	},
 	"steps turnovers": {
 		band: [0.5, 20],
 		why: "The step half of the four-and-four (TDD 3.3) is enforced by prohibition, not sanction: a carry is planned against a stepsBudget and ends the moment it is spent, so 44% of carries stop exactly at the limit and none oversteps. Deliberate -- letting them overstep would cost about 243 turnovers a match -- but it means section 14's four-and-four trigger measures the seconds half alone.",

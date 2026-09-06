@@ -28,6 +28,8 @@ export interface MatchSample {
 	turnoversStepsSeconds: number;
 	/** The steps half alone: registered dead, see KNOWN_DEAD. */
 	turnoversSteps: number;
+	/** Crowding fouls that reached major: registered dead, see KNOWN_DEAD. */
+	crowdingMajors: number;
 	overTheTop: number;
 	wallPassAtt: number;
 	wallPassComp: number;
@@ -55,6 +57,13 @@ export interface MatchSample {
 	fingerprint?: string;
 }
 
+/**
+ * Crowding fouls that reached major. The fold keeps fouls by type and by class
+ * but not the cross, so this reads the stream where it is kept.
+ */
+const crowdingMajors = (r: MatchResult): number =>
+	(r.events ?? []).filter((e) => e.kind === "foul" && e.type === "crowding" && e.class === "major").length;
+
 export const sampleOf = (r: MatchResult, tel: MatchTelemetry, strengths: [number, number], i: number): MatchSample => {
 	const h = r.home;
 	const a = r.away;
@@ -79,6 +88,7 @@ export const sampleOf = (r: MatchResult, tel: MatchTelemetry, strengths: [number
 		turnovers: h.turnovers + a.turnovers,
 		turnoversStepsSeconds: h.turnoversBy.steps + h.turnoversBy.seconds + a.turnoversBy.steps + a.turnoversBy.seconds,
 		turnoversSteps: h.turnoversBy.steps + a.turnoversBy.steps,
+		crowdingMajors: crowdingMajors(r),
 		overTheTop: h.ballsOverCoping + a.ballsOverCoping,
 		wallPassAtt: h.wallPasses + a.wallPasses,
 		wallPassComp: h.wallPassesComplete + a.wallPassesComplete,
