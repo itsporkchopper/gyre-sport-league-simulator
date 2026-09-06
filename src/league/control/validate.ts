@@ -1,0 +1,82 @@
+/**
+ * Shape-checking an action from the wire.
+ *
+ * Actions arrive as parsed JSON from a process boundary, so the controller
+ * cannot trust the type. This narrows once, with a sentence per defect that
+ * names the missing or malformed field, so `act` never has to throw on a
+ * typo and the agent learns the shape from the error.
+ */
+
+import { SLOT_IDS, type SlotId } from "../../team/types";
+import { HINTS } from "./hints";
+import type { GameAction, GameActionType, TradeInput } from "./types";
+
+export type Validation = { ok: true; action: GameAction } | { ok: false; error: string };
+
+const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+const isId = (x: unknown): x is string => typeof x === "string" && x.length > 0;
+const isIdList = (x: unknown): x is string[] => Array.isArray(x) && x.every(isId);
+const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+
+const shapeError = (type: GameActionType, detail: string): Validation => ({ ok: false, error: `${type}: ${detail}. ${HINTS[type].hint}. Example: ${JSON.stringify(HINTS[type].example)}` });
+
+const tradeInput = (type: "evalTrade" | "executeTrade", x: unknown): Validation | TradeInput => {
+	if (!isRecord(x)) return shapeError(type, "trade must be an object");
+	if (!isId(x.partnerTeamId)) return shapeError(type, "trade.partnerTeamId must be a club id");
+	if (!isIdList(x.send)) return shapeError(type, "trade.send must be a list of player ids (may be empty)");
+	if (!isIdList(x.receive)) return shapeError(type, "trade.receive must be a list of player ids (may be empty)");
+	return { partnerTeamId: x.partnerTeamId, send: x.send, receive: x.receive };
+};
+
+export const validateAction = (input: unknown): Validation => {
+	if (!isRecord(input)) return { ok: false, error: `An action is a JSON object with a "type"; got ${input === null ? "null" : typeof input}. Types: ${Object.keys(HINTS).join(", ")}.` };
+	const type = input.type;
+	if (typeof type !== "string" || !(type in HINTS)) return { ok: false, error: `Unknown action type ${JSON.stringify(type)}. Types: ${Object.keys(HINTS).join(", ")}. Run help for shapes.` };
+	const t = type as GameActionType;
+	switch (t) {
+		case "setHumanTeam":
+			return isId(input.teamId) ? { ok: true, action: { type: t, teamId: input.teamId } } : shapeError(t, "teamId must be a club id");
+		case "clearLineup":
+		case "skipFreeAgency":
+			return { ok: true, action: { type: t } };
+		case "setAutoMode":
+			return typeof input.on === "boolean" ? { ok: true, action: { type: t, on: input.on } } : shapeError(t, "on must be true or false");
+		case "waive":
+		case "draftPick":
+			return isId(input.playerId) ? { ok: true, action: { type: t, playerId: input.playerId } } : shapeError(t, "playerId must be a player id");
+		case "signFreeAgent": {
+			if (!isId(input.playerId)) return shapeError(t, "playerId must be a player id");
+			if (input.years !== undefined && !finite(input.years)) return shapeError(t, "years must be a number");
+			return { ok: true, action: input.years === undefined ? { type: t, playerId: input.playerId } : { type: t, playerId: input.playerId, years: input.years } };
+		}
+		case "resignDecision":
+			if (!isId(input.playerId)) return shapeError(t, "playerId must be a player id");
+			if (typeof input.keep !== "boolean") return shapeError(t, "keep must be true or false");
+			return { ok: true, action: { type: t, playerId: input.playerId, keep: input.keep } };
+		case "setLineup": {
+			const given = input.slots;
+			if (!isRecord(given)) return shapeError(t, "slots must be an object keyed W, P1, P2, S1, S2, A, R");
+			const missing = SLOT_IDS.filter((s) => !isId(given[s]));
+			if (missing.length > 0) return shapeError(t, `slots is missing ${missing.join(", ")} (required: ${SLOT_IDS.join(", ")}, player ids from observe().you.roster)`);
+			if (input.bench !== undefined && !isIdList(input.bench)) return shapeError(t, "bench must be a list of player ids");
+			const slots = {} as Record<SlotId, string>;
+			for (const s of SLOT_IDS) slots[s] = given[s] as string;
+			return { ok: true, action: input.bench === undefined ? { type: t, slots } : { type: t, slots, bench: input.bench } };
+		}
+		case "setTactics":
+			return isRecord(input.tactics) ? { ok: true, action: { type: t, tactics: input.tactics } } : shapeError(t, "tactics must be an object ({} clears)");
+		case "submitFaOffers": {
+			if (!Array.isArray(input.offers)) return shapeError(t, "offers must be a list");
+			for (const o of input.offers) {
+				if (!isRecord(o) || !isId(o.playerId) || !finite(o.amount) || !finite(o.years)) return shapeError(t, "each offer needs playerId (string), amount (number) and years (number)");
+			}
+			return { ok: true, action: { type: t, offers: input.offers.map((o) => ({ playerId: (o as { playerId: string }).playerId, amount: (o as { amount: number }).amount, years: (o as { years: number }).years })) } };
+		}
+		case "evalTrade":
+		case "executeTrade": {
+			const trade = tradeInput(t, input.trade);
+			if ("ok" in trade) return trade;
+			return { ok: true, action: { type: t, trade } };
+		}
+	}
+};
