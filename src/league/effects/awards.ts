@@ -1,0 +1,72 @@
+/**
+ * Awards and the season's entry in history.
+ *
+ * Runs the RNG-free awards over the season's totals and writes every
+ * per-season ledger: champions, awards, season record, franchise lines,
+ * season record book. Career award refs are stamped here too.
+ */
+
+import { computeAwards } from "../awards";
+import type { PhaseDefinition } from "../definitions";
+import { structuralInvariants } from "../invariants";
+import { updateSeasonRecords } from "../records";
+import { standingsTable } from "../standings";
+import { playerName, pushNews, teamAbbrev } from "../support";
+import { SLOT_IDS, type SlotId } from "../../team/types";
+import type { AwardId, FranchiseSeasonLine, SeasonRecord } from "../types";
+
+export const awardsPhase: PhaseDefinition = {
+	phase: "awards",
+	enter({ state }) {
+		const active = state.active;
+		const outcome = state.pendingOutcome;
+		if (!active || !outcome) throw new Error("awards: season not finished");
+		const awards = computeAwards(state);
+		state.history.awards.push(awards);
+		state.history.champions.push({ season: state.season, teamId: outcome.champion, runnerUp: outcome.runnerUp });
+		const table = standingsTable(state.teamIds, active.results);
+		const best = table[0]!;
+		const record: SeasonRecord = { season: state.season, champion: outcome.champion, runnerUp: outcome.runnerUp, bestRecord: { teamId: best.teamId, wins: best.wins, losses: best.losses }, mvp: awards.mvp, table };
+		state.history.seasons.push(record);
+		table.forEach((row, i) => {
+			const line: FranchiseSeasonLine = { season: state.season, wins: row.wins, losses: row.losses, rank: i + 1, champion: row.teamId === outcome.champion, runnerUp: row.teamId === outcome.runnerUp };
+			const seed = outcome.seeds.indexOf(row.teamId);
+			if (seed >= 0) {
+				line.seed = seed + 1;
+				line.playoffRound = outcome.eliminatedRound[row.teamId] ?? 1;
+			}
+			state.teams[row.teamId]!.history.push(line);
+		});
+		const stamp = (pid: string, award: AwardId, slot?: SlotId): void => {
+			const career = state.careers[pid];
+			if (!career) return;
+			career.awards.push(slot ? { season: state.season, award, slot } : { season: state.season, award });
+		};
+		stamp(awards.mvp, "mvp");
+		stamp(awards.bestWarden, "bestWarden");
+		if (awards.rookieOfYear) stamp(awards.rookieOfYear, "rookieOfYear");
+		if (awards.finalsMvp) stamp(awards.finalsMvp, "finalsMvp");
+		for (const s of SLOT_IDS) stamp(awards.allLeague[s], "allLeague", s);
+		for (const pid of state.teams[outcome.champion]!.roster) stamp(pid, "champion");
+		updateSeasonRecords(
+			state.history.records,
+			state.season,
+			active.playerTotals,
+			(pid) => active.playerTeams[pid]?.at(-1) ?? state.careers[pid]?.teamId ?? "",
+			table.map((r) => ({ teamId: r.teamId, wins: r.wins })),
+		);
+		pushNews(state, { importance: "headline", category: "award", text: `${playerName(state, awards.mvp)} is the season ${state.season} MVP; ${playerName(state, awards.bestWarden)} is Best Warden.`, teamIds: [], playerIds: [awards.mvp, awards.bestWarden] });
+		if (awards.rookieOfYear) pushNews(state, { importance: "high", category: "award", text: `${playerName(state, awards.rookieOfYear)} is Rookie of the Year.`, teamIds: [], playerIds: [awards.rookieOfYear] });
+		pushNews(state, { importance: "medium", category: "award", text: `All-League seven: ${SLOT_IDS.map((s) => `${s} ${playerName(state, awards.allLeague[s])} (${teamAbbrev(state, state.careers[awards.allLeague[s]]?.teamId ?? "")})`).join(", ")}.`, teamIds: [], playerIds: SLOT_IDS.map((s) => awards.allLeague[s]) });
+	},
+	isComplete() {
+		return true;
+	},
+	invariants({ state }) {
+		const out = structuralInvariants(state);
+		const a = state.history.awards.at(-1);
+		if (!a || a.season !== state.season) out.push("no awards for this season");
+		else if (new Set(Object.values(a.allLeague)).size !== 7) out.push("All-League seven not distinct");
+		return out;
+	},
+};

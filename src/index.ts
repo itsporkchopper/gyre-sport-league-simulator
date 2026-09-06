@@ -36,3 +36,4 @@ export { buildRequest, teamInput } from "./demo/request";
 export type { TacticsConfig, TacticsOverride, FormationId } from "./tactics/types";
 export { buildCoachProfile, applyTacticsOverride, type CoachProfile } from "./tactics/coachProfile";
 export { GYRE_TARGETS, measure, describe as describeSamples, collectMatches } from "./calibrate";
+export * from "./league";

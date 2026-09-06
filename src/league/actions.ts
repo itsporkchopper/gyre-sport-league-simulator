@@ -1,0 +1,290 @@
+/**
+ * What a club's manager may do.
+ *
+ * Every mutation here is a value-returning function that validates first
+ * and never advances time; a bad request comes back as `{ ok: false }` with
+ * a code and a sentence, never a throw, because the caller is usually an
+ * agent that has to read the answer. When a human club is configured, only
+ * that club may act; a league with no human club lets tests act as anyone.
+ * `autoResolvePending` is the CPU policy applied to the human's own
+ * decision, so an autopiloted off-season matches an all-CPU one.
+ */
+
+import type { LineupInput } from "../engine/types";
+import type { TacticsOverride } from "../tactics/types";
+import { SLOT_IDS } from "../team/types";
+import { labels } from "../rng/labels";
+import { BENCH_MAX, CONTRACT_YEARS_MAX, FA_ROUNDS } from "./constants";
+import { canSign, contractSeasonOf, makeContract } from "./contracts";
+import { cpuPick } from "./draft";
+import { makeDraftPick, remainingProspects, stepDraft } from "./effects/draft";
+import { setFaPending } from "./effects/freeAgency";
+import { refreshRosterLimitGate } from "./effects/preseason";
+import { keepPlayer, nextResignPending, releasePlayer } from "./effects/resign";
+import { runFaRound, type FaRoundResult, type HumanOffer } from "./freeAgency";
+import { can, type LeagueAction } from "./guards";
+import { addToRoster, isHuman, waiveFromRoster } from "./roster";
+import { playerName, pushNews, pushTransaction, seasonRng, teamAbbrev } from "./support";
+import { evaluateTrade, executeTrade, type TradeEvaluation, type TradeProposal } from "./trades";
+import { fail, succeed, type ActionResult, type Contract, type DraftPickRecord, type LeagueState } from "./types";
+import { askYears, contractAsk, playerValue, tradeValue } from "./value";
+
+const idOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+const authorize = (state: LeagueState, teamId: string, action: LeagueAction): ActionResult => {
+	if (!state.teams[teamId]) return fail("unknownTeam", `Unknown club ${teamId}; ids are ${state.teamIds.join(", ")}.`);
+	const human = state.config.humanTeamId;
+	if (human !== undefined && teamId !== human) return fail("notHumanTeam", `You manage ${human} (${teamAbbrev(state, human)}); ${teamId} is not your club.`);
+	if (!can(state, action)) {
+		if (action === "trade" && state.phase.phase === "regularSeason") return fail("tradeDeadline", `The trade deadline (matchday ${state.config.tradeDeadlineMatchday}) has passed.`);
+		return fail("wrongPhase", `"${action}" is not allowed during ${state.phase.phase}.`);
+	}
+	return succeed(undefined);
+};
+
+const requireRostered = (state: LeagueState, teamId: string, playerId: string): ActionResult => {
+	if (!state.players[playerId]) return fail("unknownPlayer", `Unknown player ${playerId}.`);
+	if (!state.teams[teamId]!.roster.includes(playerId)) return fail("notOnRoster", `${playerName(state, playerId)} (${playerId}) is not on ${teamId}.`);
+	return succeed(undefined);
+};
+
+export const setHumanTeam = (state: LeagueState, teamId: string): ActionResult => {
+	if (!state.teams[teamId]) return fail("unknownTeam", `Unknown club ${teamId}; ids are ${state.teamIds.join(", ")}.`);
+	state.config.humanTeamId = teamId;
+	if (state.pending?.kind === "rosterLimit") delete state.pending;
+	refreshRosterLimitGate(state);
+	return succeed(undefined);
+};
+
+export const setAutoMode = (state: LeagueState, on: boolean): ActionResult => {
+	if (on) state.autoMode = true;
+	else delete state.autoMode;
+	return succeed(undefined);
+};
+
+export const setLineup = (state: LeagueState, teamId: string, lineup: LineupInput): ActionResult => {
+	const auth = authorize(state, teamId, "lineup");
+	if (!auth.ok) return auth;
+	const roster = state.teams[teamId]!.roster;
+	const slotIds = SLOT_IDS.map((s) => lineup.slots?.[s]);
+	const missing = SLOT_IDS.filter((s) => typeof lineup.slots?.[s] !== "string");
+	if (missing.length > 0) return fail("lineupInvalid", `Lineup is missing slots ${missing.join(", ")}. Required: ${SLOT_IDS.join(", ")}.`);
+	const all = [...slotIds, ...(lineup.bench ?? [])] as string[];
+	if (new Set(all).size !== all.length) return fail("lineupInvalid", "A player appears twice in the lineup.");
+	for (const id of all) if (!roster.includes(id)) return fail("notOnRoster", `${id} is not on ${teamId}.`);
+	if ((lineup.bench ?? []).length > BENCH_MAX) return fail("lineupInvalid", `At most ${BENCH_MAX} on the bench (section 6).`);
+	state.teams[teamId]!.lineup = { slots: { ...lineup.slots }, bench: [...(lineup.bench ?? [])] };
+	return succeed(undefined);
+};
+
+export const clearLineup = (state: LeagueState, teamId: string): ActionResult => {
+	const auth = authorize(state, teamId, "lineup");
+	if (!auth.ok) return auth;
+	delete state.teams[teamId]!.lineup;
+	return succeed(undefined);
+};
+
+const TACTICS_VOCAB: Record<string, readonly string[]> = {
+	tempo: ["slow", "balanced", "fast"],
+	shots: ["ones", "balanced", "twos"],
+	formation: ["sweep", "doubleShelf", "highPivot", "wideSweep"],
+	defence: ["axis", "shadeLead", "press"],
+	spoutPress: ["never", "situational", "always"],
+	bandSwitch: ["never", "loadOnly", "eager"],
+	subs: ["tight", "balanced", "deep"],
+	sixDrop: ["S2", "R"],
+};
+
+export const setTactics = (state: LeagueState, teamId: string, tactics: TacticsOverride | undefined): ActionResult => {
+	const auth = authorize(state, teamId, "tactics");
+	if (!auth.ok) return auth;
+	if (tactics === undefined || Object.keys(tactics).length === 0) {
+		delete state.teams[teamId]!.tactics;
+		return succeed(undefined);
+	}
+	const roster = state.teams[teamId]!.roster;
+	for (const [k, v] of Object.entries(tactics)) {
+		if (v === undefined) continue;
+		const vocab = TACTICS_VOCAB[k];
+		if (vocab) {
+			if (typeof v !== "string" || !vocab.includes(v)) return fail("tacticsInvalid", `${k} must be one of ${vocab.join(", ")}.`);
+		} else if (k === "closingSeven" || k === "stillShotOrder") {
+			if (!Array.isArray(v) || v.some((id) => typeof id !== "string" || !roster.includes(id))) return fail("tacticsInvalid", `${k} must list players on ${teamId}.`);
+			if (k === "closingSeven" && v.length !== 7) return fail("tacticsInvalid", "closingSeven must name exactly seven players.");
+			if (k === "stillShotOrder" && v.length !== 3) return fail("tacticsInvalid", "stillShotOrder must name exactly three players.");
+		} else {
+			return fail("tacticsInvalid", `Unknown tactics key "${k}". Keys: ${[...Object.keys(TACTICS_VOCAB), "closingSeven", "stillShotOrder"].join(", ")}.`);
+		}
+	}
+	state.teams[teamId]!.tactics = { ...tactics };
+	return succeed(undefined);
+};
+
+export const signFreeAgent = (state: LeagueState, teamId: string, playerId: string, years?: number): ActionResult<Contract> => {
+	const auth = authorize(state, teamId, "sign");
+	if (!auth.ok) return auth as ActionResult<Contract>;
+	const player = state.players[playerId];
+	const career = state.careers[playerId];
+	if (!player || !career) return fail("unknownPlayer", `Unknown player ${playerId}.`);
+	if (career.status !== "active" || career.teamId) return fail("notFreeAgent", `${player.name} is not a free agent${career.teamId ? ` (on ${career.teamId})` : ""}.`);
+	if (state.teams[teamId]!.roster.length >= state.config.rosterMax) return fail("rosterBand", `Roster is at the maximum of ${state.config.rosterMax}; waive someone first.`);
+	const season = contractSeasonOf(state);
+	const amount = contractAsk(playerValue(player), state.config.contractMin, state.config.contractMax);
+	const yrs = years ?? askYears(player.age);
+	if (!(yrs >= 1 && yrs <= CONTRACT_YEARS_MAX)) return fail("contractInvalid", `Years must be 1..${CONTRACT_YEARS_MAX}.`);
+	const check = canSign(state, teamId, amount, { season });
+	if (!check.ok) return check as ActionResult<Contract>;
+	const contract = makeContract(amount, yrs, season);
+	addToRoster(state, teamId, playerId);
+	career.contract = contract;
+	pushTransaction(state, { kind: "sign", season, teamId, playerId, contract, mechanism: isHuman(state, teamId) ? "human" : "market" });
+	pushNews(state, { importance: amount >= 10 ? "high" : "low", category: "transaction", text: `${teamAbbrev(state, teamId)} sign ${player.name} for ${amount} over ${yrs}.`, teamIds: [teamId], playerIds: [playerId] });
+	refreshRosterLimitGate(state);
+	return succeed(contract);
+};
+
+export const waivePlayer = (state: LeagueState, teamId: string, playerId: string): ActionResult<{ charge: number }> => {
+	const auth = authorize(state, teamId, "waive");
+	if (!auth.ok) return auth as ActionResult<{ charge: number }>;
+	const r = requireRostered(state, teamId, playerId);
+	if (!r.ok) return r as ActionResult<{ charge: number }>;
+	const charge = waiveFromRoster(state, teamId, playerId, contractSeasonOf(state));
+	if (state.resignProgress) nextResignPending(state);
+	refreshRosterLimitGate(state);
+	return succeed({ charge });
+};
+
+export const proposeTrade = (state: LeagueState, proposal: TradeProposal): TradeEvaluation => evaluateTrade(state, proposal);
+
+export const executeHumanTrade = (state: LeagueState, proposal: TradeProposal): ActionResult<TradeEvaluation> => {
+	const auth = authorize(state, proposal.from, "trade");
+	if (!auth.ok) return auth as ActionResult<TradeEvaluation>;
+	if (!state.teams[proposal.to]) return fail("unknownTeam", `Unknown club ${proposal.to}.`);
+	const ev = evaluateTrade(state, proposal);
+	if (!ev.legal) return fail("tradeIllegal", ev.reasons.join(" "));
+	if (!ev.acceptable) return fail("tradeRejected", ev.reasons.join(" "));
+	executeTrade(state, proposal, state.active?.matchday ?? 0);
+	refreshRosterLimitGate(state);
+	return succeed(ev);
+};
+
+export const draftPick = (state: LeagueState, teamId: string, playerId: string): ActionResult<DraftPickRecord> => {
+	const auth = authorize(state, teamId, "draftPick");
+	if (!auth.ok) return auth as ActionResult<DraftPickRecord>;
+	const pending = state.pending;
+	if (!pending || pending.kind !== "draftPick") return fail("notPending", "No draft pick is waiting on you.");
+	if (pending.teamId !== teamId) return fail("notOnTheClock", `${pending.teamId} is on the clock, not ${teamId}.`);
+	if (!state.players[playerId]) return fail("unknownPlayer", `Unknown prospect ${playerId}.`);
+	const left = remainingProspects(state);
+	if (!left.includes(playerId)) {
+		return fail(state.draftProgress?.taken.includes(playerId) ? "alreadyTaken" : "unknownPlayer", `${playerName(state, playerId)} is not available; ${left.length} prospects remain.`);
+	}
+	delete state.pending;
+	const record = makeDraftPick(state, playerId);
+	stepDraft(state);
+	return succeed(record);
+};
+
+export const resignDecision = (state: LeagueState, teamId: string, playerId: string, keep: boolean): ActionResult<Contract | undefined> => {
+	const auth = authorize(state, teamId, "resign");
+	if (!auth.ok) return auth as ActionResult<Contract | undefined>;
+	const pending = state.pending;
+	if (!pending || pending.kind !== "resign") return fail("notPending", "No re-signing decision is waiting on you.");
+	if (pending.playerId !== playerId) return fail("notPending", `The decision waiting is on ${playerName(state, pending.playerId)} (${pending.playerId}), not ${playerId}.`);
+	let contract: Contract | undefined;
+	if (keep) {
+		const check = canSign(state, teamId, pending.ask.amount, { resign: true, season: pending.season });
+		if (!check.ok) return check as ActionResult<Contract | undefined>;
+		keepPlayer(state, teamId, playerId, pending.ask);
+		contract = pending.ask;
+	} else {
+		releasePlayer(state, teamId, playerId);
+	}
+	if (state.resignProgress) state.resignProgress.remaining = state.resignProgress.remaining.filter((id) => id !== playerId);
+	delete state.pending;
+	nextResignPending(state);
+	return succeed(contract);
+};
+
+export const submitFaOffers = (state: LeagueState, teamId: string, offers: readonly HumanOffer[]): ActionResult<FaRoundResult> => {
+	const auth = authorize(state, teamId, "faOffers");
+	if (!auth.ok) return auth as ActionResult<FaRoundResult>;
+	const progress = state.faProgress;
+	if (!progress || state.pending?.kind !== "freeAgency") return fail("notPending", "The market is not open.");
+	for (const o of offers) {
+		if (typeof o.playerId !== "string" || typeof o.amount !== "number" || typeof o.years !== "number") return fail("contractInvalid", "Each offer needs playerId, amount and years.");
+	}
+	delete state.pending;
+	const result = runFaRound(state, progress, offers);
+	setFaPending(state);
+	refreshRosterLimitGate(state);
+	return succeed(result);
+};
+
+export const skipFreeAgency = (state: LeagueState, teamId: string): ActionResult<FaRoundResult[]> => {
+	const auth = authorize(state, teamId, "faOffers");
+	if (!auth.ok) return auth as ActionResult<FaRoundResult[]>;
+	const progress = state.faProgress;
+	if (!progress || state.pending?.kind !== "freeAgency") return fail("notPending", "The market is not open.");
+	delete state.pending;
+	const rounds: FaRoundResult[] = [];
+	while (progress.round <= FA_ROUNDS) rounds.push(runFaRound(state, progress));
+	setFaPending(state);
+	refreshRosterLimitGate(state);
+	return succeed(rounds);
+};
+
+/** CPU policy for the human's own pending decision. */
+export const autoResolvePending = (state: LeagueState): void => {
+	const pending = state.pending;
+	const human = state.config.humanTeamId;
+	if (!pending || !human) return;
+	switch (pending.kind) {
+		case "draftPick": {
+			const left = remainingProspects(state);
+			if (left.length === 0) return;
+			const pick = cpuPick(seasonRng(state).fork(labels.draftPick(pending.season, human, pending.round)), state, human, left);
+			delete state.pending;
+			makeDraftPick(state, pick);
+			stepDraft(state);
+			return;
+		}
+		case "resign": {
+			const value = playerValue(state.players[pending.playerId]!);
+			const keep = value >= 45 && canSign(state, human, pending.ask.amount, { resign: true, season: pending.season }).ok;
+			resignDecision(state, human, pending.playerId, keep);
+			return;
+		}
+		case "freeAgency": {
+			skipFreeAgency(state, human);
+			return;
+		}
+		case "rosterLimit": {
+			const team = state.teams[human]!;
+			const season = contractSeasonOf(state);
+			let guard = 0;
+			while (refreshRosterLimitGate(state) && guard++ < 32) {
+				const breach = state.pending?.kind === "rosterLimit" ? state.pending.breach : 0;
+				if (breach > 0) {
+					const worst = [...team.roster].sort((a, b) => tradeValue(state.players[a]!, state.careers[a]?.contract, season) - tradeValue(state.players[b]!, state.careers[b]?.contract, season) || idOrder(a, b))[0]!;
+					waiveFromRoster(state, human, worst, season);
+				} else if (breach < 0) {
+					const pool = Object.values(state.careers)
+						.filter((c) => c.status === "active" && !c.teamId)
+						.map((c) => c.playerId)
+						.sort((a, b) => playerValue(state.players[b]!) - playerValue(state.players[a]!) || idOrder(a, b));
+					const pid = pool.find(() => canSign(state, human, state.config.contractMin, { season }).ok);
+					if (!pid) return;
+					const contract = makeContract(state.config.contractMin, askYears(state.players[pid]!.age), season);
+					addToRoster(state, human, pid);
+					state.careers[pid]!.contract = contract;
+					pushTransaction(state, { kind: "sign", season, teamId: human, playerId: pid, contract, mechanism: "backfill" });
+				} else {
+					return;
+				}
+			}
+			refreshRosterLimitGate(state);
+			return;
+		}
+	}
+};
