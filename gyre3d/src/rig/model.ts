@@ -189,12 +189,18 @@ export class PlayerModel {
 			// cuff is the ring the arm comes out of.
 			this.legSkins.push([
 				new Skin({ profile: girth(LEG, build), radial: 18, caps: false }, skin, this.root),
-				new Skin({ profile: girth(SHORT_LEG, build), radial: 20, flatten: .90, caps: true, drape: [.230, .438] }, shorts, this.root),
+				// The hem swings, but not further than it has room to. A hem that takes the whole
+				// drape moves three centimetres, and it stands three from the thigh: a swing leg
+				// put its own thigh out through the front of the shorts, a tongue of skin above
+				// the hem, on every stride of every carry.
+				new Skin({ profile: girth(SHORT_LEG, build), radial: 20, flatten: .90, caps: true, drape: [.230, .438, .70] }, shorts, this.root),
 			]);
 			this.armSkins.push([
 				new Skin({ profile: girth(ARM, build), radial: 16, caps: false }, skin, this.root),
-				new Skin({ profile: girth(SLEEVE, build), radial: 20, flatten: .94, caps: true, drape: [.150, .352, .70] }, jersey, this.root),
-				new Skin({ profile: girth(CUFF, build), radial: 20, flatten: .94, caps: false, drape: [.150, .352, .70] }, shorts, this.root),
+				// A cuff that takes the whole drape moves two centimetres and stands one and a
+				// quarter off the arm inside it, so a driving arm came through its own sleeve.
+				new Skin({ profile: girth(SLEEVE, build), radial: 20, flatten: .94, caps: true, drape: [.150, .352, .45] }, jersey, this.root),
+				new Skin({ profile: girth(CUFF, build), radial: 20, flatten: .94, caps: false, drape: [.150, .352, .45] }, shorts, this.root),
 			]);
 			this.handSkins.push([
 				new Skin({ profile: girth(PALM, build), radial: 14, caps: true, bounds: .4 }, skin, this.root),

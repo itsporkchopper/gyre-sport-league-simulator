@@ -25,14 +25,28 @@ import { MathUtils as M, Quaternion as Q, Vector3 as V } from "three";
 import type { Curve, Profile } from "./skin";
 
 const UP = new V(0, 1, 0);
-/** How far either side of the joint the two bones' frames blend into each other, as a
- * fraction of the whole limb. Much narrower and the fold creases; much wider and the
- * thigh starts to bend, which is a limb made of rubber rather than of bone. */
-const FOLD = .085;
+/** How far either side of the joint the two bones' frames blend into each other, in
+ * metres of limb. Much narrower and the fold creases; much wider and the thigh starts to
+ * bend, which is a limb made of rubber rather than of bone.
+ *
+ * In metres and not as a fraction of the limb, because a knee and an elbow are about the
+ * same size and an arm is two thirds the length of a leg. Written as a fraction, the
+ * band that was right for a knee gave an elbow five centimetres where the leg had eight
+ * -- and an elbow folds twice as far as a knee does, so it was the one that needed more.
+ * A carried arm creased at a hard V with a point on the outside of it. This is the leg's
+ * own band, to the millimetre; only the arm changes. */
+const FOLD = .080;
 /** How far the surface is carried to the outside of a fully folded joint, as a share of
  * the bone above it: a knee stands proud of the crease by more than an elbow does, and
  * both by more than nothing, which is a hinge pinched shut. */
 const JOINT_OUT = .060;
+/** How much wider the rings inside the fold get at a fully folded joint. Two rigid tubes
+ * meeting at a corner cannot fill it -- the offset that would takes a tenth of a metre at
+ * an elbow carried at a hundred and forty degrees -- so a joint that keeps the width it
+ * had straight comes to a point on the outside of every hard bend. A real one does not
+ * keep it: the tissue bunches, and an elbow and a knee are both visibly thicker shut than
+ * open. Zero at full extension, so a straight limb is the limb it always was. */
+const JOINT_SWELL = .42;
 
 export class LimbCurve implements Curve {
 	private readonly proximal = new V();
@@ -50,6 +64,8 @@ export class LimbCurve implements Curve {
 	private split = .5;
 	private fold = 0;
 	private proud = 0;
+	/** `FOLD` as a fraction of this limb's own parameter. */
+	private band = .085;
 
 	/** `reference` points the way the joint does when the limb is straight and the fold
 	 * plane is undefined; it need not be perpendicular to the bones. */
@@ -59,6 +75,7 @@ export class LimbCurve implements Curve {
 		// Both bones point the way the limb runs, proximal to distal.
 		this.upper.copy(joint).sub(proximal); this.lower.copy(distal).sub(joint);
 		this.proud = this.upper.length() * JOINT_OUT;
+		this.band = Math.min(.30, FOLD / Math.max(.02, this.upper.length() + this.lower.length()));
 		this.upper.normalize(); this.lower.normalize();
 		// The fold opens toward the outside of the bend, which is the difference of the
 		// two bones. It vanishes as the limb straightens -- three collinear joints lie in
@@ -86,14 +103,21 @@ export class LimbCurve implements Curve {
 		into.multiply(this.roll.setFromAxisAngle(UP, Math.atan2(this.axis.dot(this.across), this.axis.dot(this.front))));
 	}
 
+	/** See `Curve.swell`. Shaped like the fold itself, so the widening and the carrying-out
+	 * of the corner are the same bump and cannot disagree at its edges. */
+	swell(t: number): number {
+		const near = 1 - M.clamp(Math.abs(t - this.split) / this.band, 0, 1);
+		return 1 + JOINT_SWELL * this.fold * near * near * (3 - 2 * near);
+	}
+
 	at(t: number, point: V, quat: Q): void {
-		const along = M.clamp((t - this.split) / FOLD * .5 + .5, 0, 1);
+		const along = M.clamp((t - this.split) / this.band * .5 + .5, 0, 1);
 		quat.copy(this.upperQuat).slerp(this.lowerQuat, along * along * (3 - 2 * along));
 		if (t < this.split) point.copy(this.proximal).lerp(this.joint, t / this.split);
 		else point.copy(this.joint).lerp(this.distal, (t - this.split) / (1 - this.split));
 		// Outside the fold the two bones are straight, so nothing here moves them; inside
 		// it the corner is carried out to where the kneecap is.
-		const near = 1 - M.clamp(Math.abs(t - this.split) / FOLD, 0, 1);
+		const near = 1 - M.clamp(Math.abs(t - this.split) / this.band, 0, 1);
 		if (near > 0) point.addScaledVector(this.out, this.proud * this.fold * near * near * (3 - 2 * near));
 	}
 }
@@ -120,11 +144,18 @@ export const LEG: Profile = [
 	[1.000, .0352, .90],
 ];
 /** The arm, shoulder to wrist. The bicep belly sits high on the humerus and the forearm
- * belly just below the elbow; both run out to a wrist that is flat rather than round. */
+ * belly just below the elbow; both run out to a wrist that is flat rather than round.
+ *
+ * The rings crowd at the elbow. A ring can only turn the corner in the steps it is given,
+ * and a sprinter carries the arm behind the hip at a hundred and forty degrees: over that
+ * fold the two frames face nearly opposite ways, and one gap of five centimetres across
+ * it drew a cone with a point on the end instead of an elbow. The leg was already twice
+ * as dense at the knee, which bends half as far. */
 export const ARM: Profile = [
 	[.000, .0620, 1.00], [.090, .0622, 1.00], [.200, .0592, .99], [.310, .0546, .98],
 	[.400, .0500, .97], [.448, .0474, .99], [.472, .0478, 1.02], [.502, .0466, 1.02],
-	[.552, .0498, 1.04], [.610, .0492, 1.02], [.690, .0442, .96], [.780, .0378, .88],
+	[.522, .0478, 1.03], [.544, .0492, 1.035], [.552, .0498, 1.04], [.580, .0496, 1.03],
+	[.610, .0492, 1.02], [.690, .0442, .96], [.780, .0378, .88],
 	[.870, .0322, .80], [.940, .0288, .74], [1.000, .0272, .70],
 ];
 /** The sleeve, and the deltoid it is stretched over. The cap closes over the top of the
@@ -134,7 +165,7 @@ export const ARM: Profile = [
 export const SLEEVE: Profile = [
 	[-.104, .0070], [-.092, .0262], [-.076, .0412], [-.055, .0550],
 	[-.028, .0682], [.010, .0780], [.075, .0798], [.150, .0762],
-	[.235, .0716], [.300, .0688], [.336, .0698], [.352, .0674],
+	[.235, .0720], [.300, .0700], [.336, .0716], [.352, .0700],
 ];
 /** The leg of a pair of shorts: a loose tube that leaves the thigh well before the knee
  * and flares as it goes, so the hem stands off the leg rather than gripping it.
@@ -147,12 +178,12 @@ export const SLEEVE: Profile = [
  * it, it has to leave that band alone, or the two surfaces meet and fight, and a
  * shorts-coloured quad with the wrong normals appears on the hip on every stride. */
 export const SHORT_LEG: Profile = [
-	[.030, .0560], [.075, .0790], [.130, .0960], [.200, .1040], [.300, .1054],
-	[.380, .1048], [.424, .1060], [.438, .1018],
+	[.030, .0620], [.075, .0880], [.130, .1030], [.200, .1075], [.300, .1070],
+	[.380, .1060], [.424, .1092], [.438, .1062],
 ];
 /** The cuff band, on the same curve as the sleeve and four millimetres proud of it. */
 export const CUFF: Profile = [
-	[.298, .0730], [.320, .0738], [.340, .0738], [.352, .0714],
+	[.298, .0742], [.320, .0754], [.340, .0756], [.352, .0736],
 ];
 /** The palm, wrist to knuckles. A hand used to be a ball five centimetres across parked
  * at the IK target, which is neither the size nor the shape of one and is the first

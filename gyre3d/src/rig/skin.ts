@@ -19,6 +19,11 @@ import * as T from "three";
  * The ring's own plane is the local xz plane, and local +y runs along the curve. */
 export interface Curve {
 	at(t: number, point: T.Vector3, quat: T.Quaternion): void;
+	/** How much wider the ring at `t` is than the profile says, if the curve has an
+	 * opinion. A joint is not the same size open and shut: a folded elbow is soft tissue
+	 * bunched on the outside of a corner two rigid tubes cannot fill between them, and one
+	 * that keeps the width it had straight comes to a point there. Absent is 1. */
+	swell?(t: number): number;
 }
 
 /** `[t along the curve, radius across the body, and optionally how much narrower the
@@ -157,9 +162,10 @@ export class Skin {
 		for (let k = 0; k < this.rings.length; k++) {
 			curve.at(this.rings[k]![0], this.point, this.quat);
 			if (drape && this.loose[k]) this.point.addScaledVector(drape, this.loose[k]!);
+			const swell = curve.swell ? curve.swell(this.rings[k]![0]) : 1;
 			for (let j = 0; j < this.across; j++) {
 				const at = (k * this.across + j) * 3;
-				this.scratch.set(this.rest[at]!, 0, this.rest[at + 2]!).applyQuaternion(this.quat);
+				this.scratch.set(this.rest[at]! * swell, 0, this.rest[at + 2]! * swell).applyQuaternion(this.quat);
 				out[at] = this.point.x + this.scratch.x; out[at + 1] = this.point.y + this.scratch.y; out[at + 2] = this.point.z + this.scratch.z;
 				this.scratch.set(this.restNormal[at]!, this.restNormal[at + 1]!, this.restNormal[at + 2]!).applyQuaternion(this.quat);
 				normals[at] = this.scratch.x; normals[at + 1] = this.scratch.y; normals[at + 2] = this.scratch.z;

@@ -27,10 +27,17 @@ export const JERSEY: Profile = [
  * of shorts hang on the thighs, and this is only the part that goes round both of them.
  * It has to be wider here than a waist looks, because at hip height the body is not the
  * pelvis -- it is the pelvis with a thigh either side of it, and the old profile was
- * three centimetres narrower than that, so the top of each thigh came through the kit. */
+ * three centimetres narrower than that, so the top of each thigh came through the kit.
+ *
+ * The last two rings tuck back inside the legs. A tube that ends wider than the tube
+ * below it ends in a shelf, and this one ended seven millimetres proud of the front of
+ * both thighs: a hard horizontal lip cutting across them, which read as a skirt worn
+ * over a separate pair of shorts. Whichever piece is outside is the one the eye sees,
+ * so the legs hang over the body here for the same reason the jersey hem hangs over the
+ * waistband above it. */
 export const SHORTS: Profile = [
 	[-.148, .2152, .600], [-.120, .2158, .620], [-.062, .2148, .648],
-	[-.014, .2094, .664], [.022, .1830, .666], [.046, .1660, .660], [.058, .1556, .654],
+	[-.014, .2094, .664], [.022, .1830, .666], [.046, .1600, .652], [.058, .1330, .626],
 ];
 /** The collar band: four millimetres proud of the jersey's own collar, in the colour of
  * the shorts. A kit in one flat colour with a number on it is a training bib; the trim

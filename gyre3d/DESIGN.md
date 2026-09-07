@@ -66,7 +66,11 @@ The user requested a premium real-life television broadcast presentation. The ar
   in the gap two cylinder ends leave. Profiles carry their own front-to-back
   scale, because a calf is deeper than it is wide; the rest normals are built once
   and only rotated per frame, which is what a skinned mesh does without the
-  skinning. The kit is rings of the same curves -- a jersey hem hanging over a
+  skinning. A joint is not the same size open and shut -- two rigid tubes cannot
+  fill the corner they make at a hundred and forty degrees, and one that keeps the
+  width it had straight comes to a point there -- so the rings inside a fold widen
+  with it (`Curve.swell`), and they crowd there, because a ring can only turn a
+  corner in the steps it is given. The kit is rings of the same curves -- a jersey hem hanging over a
   waistband cannot open the seam it covers -- and the loose edges of it trail what
   the athlete is doing (`Pose.drape`), because a hem that never answers a cut is
   the clearest tell that the shirt and the athlete are one object. The hands are
@@ -138,7 +142,10 @@ The user requested a premium real-life television broadcast presentation. The ar
   the athlete's own pelvis, because a sprinter's hand really does do seventeen
   metres a second past a fixed camera), and no part of the body may pass through
   another -- every point of both forearms against the trunk's own rings and the
-  skull, and both shoes against each other, over every clip and three athletes.
+  skull, both shoes against each other, each leg against the other and a held ball
+  against the athlete's own head, over every clip and three athletes. A third does
+  the same for rotation, which points cannot see: a head is a sphere on the end of
+  a neck and can spin through a half-turn while its centre moves two centimetres.
 
 ## Boundaries
 
