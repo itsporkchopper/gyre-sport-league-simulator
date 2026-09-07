@@ -39,7 +39,7 @@ export class LabStage {
   // The kit encloses the top of the thigh and the top of the arm, so without a normal
   // bias the shadow map has the enclosed geometry shadowing the shell over it: hard
   // angular patches on the shorts and the sleeve that move with the light, not the leg.
-  key.shadow.normalBias = .018;
+  key.shadow.normalBias = .030;
   this.scene.add(key);
   const rim = new T.DirectionalLight(0xb5d9ff, 2); rim.position.set(3, 3, 4); this.scene.add(rim);
   const floor = mesh(new T.PlaneGeometry(100, 100), material(0x526772), this.scene, [0, -.003, 0]); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;

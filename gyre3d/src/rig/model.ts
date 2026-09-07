@@ -1,6 +1,6 @@
 import { RIG } from "./dimensions";
 import * as T from "three";
-import { material, mesh, palette, textTexture } from "../arena";
+import { material, mesh, palette } from "../arena";
 import { SpineCurve, solvePose } from "./pose";
 import type { Pose, PoseInput } from "./pose";
 import { JERSEY, numberPanel, SHORTS } from "./trunk";
@@ -45,6 +45,28 @@ const complexion = (side: "home" | "away", number: number) => {
 /** A bone's share of its own limb, so the rings are spaced evenly across the joint. */
 const LEG_SPLIT = splitOf(RIG.thigh, RIG.shin), ARM_SPLIT = splitOf(RIG.upperArm, RIG.forearm);
 
+/** A shirt number fills the panel it is printed on.
+ *
+ * The shared text texture draws into a canvas twice as wide as it is tall, so a single
+ * digit occupied about a fifth of its width and the panel then stretched the empty rest
+ * of it across the athlete's back: the number came out a third of the size a shirt
+ * number is, and read at any distance as a smudge. This one is square and the glyph is
+ * drawn to fill it. */
+function numberTexture(number: number) {
+	const canvas = document.createElement("canvas");
+	canvas.width = canvas.height = 256;
+	const ctx = canvas.getContext("2d")!;
+	const text = String(number).padStart(2, "0");
+	ctx.fillStyle = "#f7f1e6"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+	// Two digits run wider than they are tall and one does not, so the size is set by
+	// whichever way round the glyph actually runs rather than by one constant for both.
+	ctx.font = `600 ${text.length > 1 ? 150 : 232}px "Avenir Next", sans-serif`;
+	ctx.fillText(text, 128, 134);
+	const texture = new T.CanvasTexture(canvas);
+	texture.colorSpace = T.SRGBColorSpace; texture.anisotropy = 4;
+	return texture;
+}
+
 export class PlayerModel {
 	readonly root = new T.Group();
 	pose!: Pose;
@@ -73,7 +95,7 @@ export class PlayerModel {
 		this.root.add(this.head);
 		// The kit is rings of one curve rather than three solids hung off one origin: see
 		// `trunk.ts` for what the old waist did the moment the shoulders turned.
-		const print = new T.MeshBasicMaterial({ map: textTexture(String(number), "#f7f1e6", 180), transparent: true });
+		const print = new T.MeshBasicMaterial({ map: numberTexture(number), transparent: true });
 		this.trunkSkins.push(new Skin({ profile: SHORTS, radial: 26, flatten: .66 }, shorts, this.root));
 		this.trunkSkins.push(new Skin({ profile: JERSEY, radial: 30, flatten: .66 }, jersey, this.root));
 		this.trunkSkins.push(new Skin(numberPanel(true), print, this.root));
@@ -159,7 +181,7 @@ export class PlayerModel {
 			const elbowward = new T.Vector3(0, 0, 1).applyQuaternion(p.chestQuat);
 			this.arms[i]!.set(p.shoulders[i]!, p.elbows[i]!, p.hands[i]!, elbowward, ARM_SPLIT);
 			for (const layer of this.armSkins[i]!) layer.update(this.arms[i]!);
-			this.hand(i, p.handCurl[i]!);
+			this.hand(i, p.handCurl[i]!, p.handRoll[i]!);
 			const pitch = p.footPitch[i]!;
 			this.shoes[i]!.rotation.set(pitch, p.footYaw[i]!, 0, "YXZ");
 			const soleHeight = RIG.soleDrop * Math.abs(Math.cos(pitch)) + RIG.soleHalf * Math.abs(Math.sin(pitch));
@@ -176,9 +198,13 @@ export class PlayerModel {
 	 * carry or a block. The wrist takes the forearm's own frame -- which is already rolled
 	 * so that the palm faces the way a palm faces -- the knuckles continue it, and the
 	 * fingers fold off them by however much the pose says the hand is closed. */
-	private hand(i: number, curl: number) {
+	private hand(i: number, curl: number, roll: number) {
 		const wristQuat = new T.Quaternion(), wrist = new T.Vector3();
 		this.arms[i]!.at(1, wrist, wristQuat);
+		// The forearm's own frame faces the palm the way the elbow points, which is
+		// forward on a running arm: a flat paddle. The wrist turns about the forearm to
+		// put the palm where the pose says it belongs.
+		wristQuat.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), roll));
 		const along = new T.Vector3(0, 1, 0).applyQuaternion(wristQuat);
 		const back = new T.Vector3(0, 0, 1).applyQuaternion(wristQuat);
 		const across = new T.Vector3(1, 0, 0).applyQuaternion(wristQuat);

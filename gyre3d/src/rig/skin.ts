@@ -36,10 +36,6 @@ export interface SkinOptions {
 	 * texture coordinates; an arc is a panel -- a number, a stripe -- and gets both. */
 	from?: number;
 	to?: number;
-	/** Which way a panel's texture runs. A number on the back is read from the other
-	 * side of the athlete than a number on the chest, so the two arcs run opposite ways
-	 * across the viewer even though both are swept the same way round the body. */
-	flipU?: boolean;
 	/** Close the ends. A limb that runs into a hand or a hip needs no lid. */
 	caps?: boolean;
 	/** How far the bounding sphere reaches from the athlete's own origin. Every vertex
@@ -93,7 +89,7 @@ export class Skin {
 				const n = this.scratch.set(f * s * dy, -f * dr, c * dy);
 				n.lengthSq() < 1e-12 ? n.set(s, 0, c) : n.normalize();
 				this.restNormal[at] = n.x; this.restNormal[at + 1] = n.y; this.restNormal[at + 2] = n.z;
-				if (uv) { uv[(k * across + j) * 2] = options.flipU ? 1 - j / radial : j / radial; uv[(k * across + j) * 2 + 1] = k / (profile.length - 1); }
+				if (uv) { uv[(k * across + j) * 2] = j / radial; uv[(k * across + j) * 2 + 1] = k / (profile.length - 1); }
 			}
 		}
 		if (this.capped) for (const [index, sign] of [[side, -1], [side + 1, 1]] as const) this.restNormal[index * 3 + 1] = sign;

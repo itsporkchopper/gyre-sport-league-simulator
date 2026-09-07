@@ -37,5 +37,5 @@ export const SHORTS: Profile = [
  * itself, four millimetres proud of the jersey it is printed on, so it wraps the ribs
  * and bends with them. */
 export const numberPanel = (back: boolean): SkinOptions => back
-	? { profile: [[.284, .1997], [.314, .2043], [.344, .2098], [.374, .2142], [.404, .2185]], radial: 14, flatten: .66, from: -.56, to: .56, flipU: true }
-	: { profile: [[.312, .2043], [.348, .2105], [.384, .2154]], radial: 12, flatten: .66, from: Math.PI - .40, to: Math.PI + .40 };
+	? { profile: [[.250, .1926], [.295, .2014], [.340, .2091], [.385, .2157], [.430, .2210]], radial: 16, flatten: .66, from: -.82, to: .82 }
+	: { profile: [[.298, .2016], [.334, .2086], [.370, .2136], [.402, .2178]], radial: 14, flatten: .66, from: Math.PI - .58, to: Math.PI + .58 };

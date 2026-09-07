@@ -65,6 +65,10 @@ export interface Pose {
 	 * mitten: a carrier grips a ball, a blocker plays one with the fingers open, and a
 	 * runner carries a loose fist somewhere between the two. */
 	handCurl: number[];
+	/** How far each hand is turned about its own forearm, radians. A hand built on the
+	 * elbow's frame alone comes out palm-forward, which on a running arm is a paddle
+	 * held out flat; a runner's palms face each other. */
+	handRoll: number[];
 	contacts: boolean[]; footPitch: number[]; footYaw: number[]; phase: number;
 	/** Segment orientations. The mesh needs the trunk twist that points alone cannot carry. */
 	pelvisQuat: Q; chestQuat: Q; headQuat: Q;
@@ -152,6 +156,15 @@ export function solvePose(input: PoseInput): Pose {
 	// How this particular athlete is built. Two independent draws off the id, so a
 	// squad stands in fourteen slightly different stances instead of one.
 	const build = traitOf(input.id, "stance"), carriage = traitOf(input.id, "carriage");
+	// And how they move, which is not the same question. A squad whose stances differ but
+	// whose gaits are identical still reads as one athlete instanced fourteen times the
+	// moment it starts running: the eye reads motion long before it reads proportion.
+	// Every one of these is a multiplier around one, so the mean athlete is the athlete
+	// the curves were authored for and nobody is posed outside the band they describe.
+	const swagger = mix(.86, 1.16, traitOf(input.id, "swagger"));
+	const elbowRoom = mix(.88, 1.13, traitOf(input.id, "elbow"));
+	const separation = mix(.84, 1.20, traitOf(input.id, "shoulders"));
+	const upright = mix(-.028, .030, traitOf(input.id, "upright"));
 	const direction = input.moveDirection?.clone().setY(0) ?? FORWARD.clone();
 	direction.lengthSq() > 1e-6 ? direction.normalize() : direction.copy(FORWARD);
 	// Which gait this is. Travel across the body is a slide and travel behind it is a
@@ -380,17 +393,31 @@ export function solvePose(input: PoseInput): Pose {
 	const driveAt = (at: number) => -M.clamp(sampleFoot(wrap(at), input.speed, posture).travel / Math.max(.10, stride * duty / 2), -1, 1);
 	const leadAt = (at: number) => M.clamp((sampleFoot(wrap(at), input.speed, posture).travel - sampleFoot(wrap(at + .5), input.speed, posture).travel) / Math.max(.14, stride * duty), -1, 1);
 	const leadLag = lead + (leadAt(phase - mix(.05, mix(.09, .12, sprint), run)) - leadAt(phase)) * moving * twist;
-	let pPitch = mix(.02, mix(.09, .13, sprint), run) * moving + leanPitch * .58;
-	let pYaw = -lead * mix(.05, mix(.13, .18, sprint), run) + shift * .018;
-	let pRoll = -list * .07 - bank * .46 + shift * .076;
+	// A body on one leg cannot hold its pelvis level: the swing side drops, and the
+	// trunk answers by side-bending over the leg that is carrying. Four degrees was a
+	// nod at it; a running athlete drops six to eight, and it is most of what separates
+	// a stride from a pair of legs alternating under a fixed box.
+	let pPitch = mix(.02, mix(.09, .13, sprint), run) * moving + leanPitch * .58 + upright;
+	let pYaw = (-lead * mix(.05, mix(.13, .18, sprint), run)) * separation + shift * .018 - bank * .11 * moving;
+	let pRoll = -list * mix(.07, .085, run) - bank * .46 + shift * .076;
 	let cPitch = pPitch + mix(.035, mix(.07, mix(.16, .23, sprint), run), moving) + leanPitch * .30 - breath * .006;
-	let cYaw = pYaw + leadLag * mix(.09, mix(.21, .27, sprint), run) - shift * .030;
-	let cRoll = pRoll - list * .05 - shift * .112 - bank * .34;
+	let cYaw = pYaw + leadLag * mix(.09, mix(.21, .27, sprint), run) * separation - shift * .030 - bank * .20 * moving;
+	// The drop is spent at the pelvis rather than passed on: the hips list further than
+	// they did and the shoulder line lists less extra over them, so the trunk gives some
+	// of it back over the leg that is carrying instead of piling onto it. How far the
+	// hips may go is not a taste -- past about five degrees the stance hip rises far
+	// enough over the planted foot that the leg runs out of length at the extremes of a
+	// stride, and the reach correction starts dragging feet.
+	let cRoll = pRoll - list * mix(.05, .040, run) - shift * .112 - bank * .34;
 	// The head keeps its own level; a trunk that leans does not drag the eyes down.
 	let headLevel = mix(.45, .70, run), headTip = -mix(.02, .09, run) * moving,
 		// A head that never moves is the tell of a mannequin. This is the small, slow look
 		// a standing athlete makes; every action below claims the gaze outright instead.
-		headTurn = Math.sin(clock * .31 + beat * 2.3) * .16 * life;
+		headTurn = Math.sin(clock * .31 + beat * 2.3) * .16 * life
+			// An athlete looks into a turn before the body gets there. The head is the one
+			// segment that leads the bank instead of answering it, and a body that banks
+			// with the eyes still down the old heading reads as a car, not a runner.
+			- bank * .62 * moving;
 	// Where the eyes go, and how much of the head goes with them. Two weighted
 	// targets rather than one, because a release moves the gaze off the ball and on
 	// to the line of the throw, and interpolating the point instead of the look
@@ -619,7 +646,7 @@ export function solvePose(input: PoseInput): Pose {
 	}
 
 	const hips: V[] = [], knees: V[] = [], ankles: V[] = [];
-	const shoulders: V[] = [], elbows: V[] = [], hands: V[] = [], handTargets: V[] = [], handCurl: number[] = [];
+	const shoulders: V[] = [], elbows: V[] = [], hands: V[] = [], handTargets: V[] = [], handCurl: number[] = [], handRoll: number[] = [];
 	for (let i = 0; i < 2; i++) {
 		const sign = i ? 1 : -1;
 		const hip = pelvis.clone().addScaledVector(axisOf(pelvisQuat, new V(sign * RIG.hipHalf, -.015, 0)), 1);
@@ -681,10 +708,18 @@ export function solvePose(input: PoseInput): Pose {
 		// swung half a metre out in front at navel height, which is a speed-walker. A
 		// runner's forward hand rises to the chest and stays close; the reach behind the
 		// hip -- which was already right -- is what carries the drive.
-		const flex = drive > 0 ? drive * mix(.30, mix(.55, .62, sprint), run) : drive * mix(.50, mix(.72, 1.00, sprint), run);
-		const bend = M.clamp(mix(.36, mix(.60, mix(1.02, 1.36, sprint), run), moving)
+		const flex = (drive > 0 ? drive * mix(.30, mix(.55, .62, sprint), run) : drive * mix(.50, mix(.72, 1.00, sprint), run)) * swagger;
+		const bend = M.clamp((mix(.36, mix(.60, mix(1.02, 1.36, sprint), run), moving)
 			+ mix(.24, mix(.63, .58, sprint), run) * Math.max(0, driveLag)
-			- mix(.14, mix(.28, .45, sprint), run) * Math.max(0, -driveLag), .10, 2.4);
+			- mix(.14, mix(.28, .45, sprint), run) * Math.max(0, -driveLag)) * elbowRoom, .10, 2.4);
+		// The forward swing comes across the body and the backswing opens away from it.
+		// Swung in the sagittal plane alone the forward hand finishes half a metre off the
+		// athlete's own line, out where nothing it could do with it is: a runner's forward
+		// hand arrives at the sternum, and the reason it does is that the arm adducts on
+		// the way there. Zero at a standstill, and it goes with the drive, so it is the
+		// same curve the rest of the swing is on rather than a second clock.
+		const cross = (Math.max(0, driveLag) * mix(.07, mix(.16, .21, sprint), run)
+			- Math.max(0, -driveLag) * mix(.02, .06, run)) * moving * mix(1, .10, guard);
 		// A standing athlete carries the elbows clear of the ribs and the hands ahead
 		// of the hip, or the forearms hang straight through the shorts.
 		// A leap takes both arms up with it: an athlete who left the floor with their hands
@@ -692,12 +727,17 @@ export function solvePose(input: PoseInput): Pose {
 		// and this is what the rest of a leap does with them.
 		const swing = armSwing(sign, chestQuat, shoulder,
 			mix(flex + mix(.07, 0, moving), .34, guard) + mix(0, 1.72, aloft) + breath * .014,
-			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) + mix(0, .22, aloft) + breath * .010,
+			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) - cross + mix(0, .22, aloft) + breath * .010,
 			mix(.05, .24, run), mix(mix(bend, 1.30, guard), .52, aloft));
 		let target = swing.hand, pole2 = swing.elbow.clone().sub(shoulder);
 		// A runner's hands are not open and not clenched: they close a little as the pace
 		// rises and the arms start to drive, and a guard's stay readier than either.
 		let curl = mix(mix(.38, .56, run), .26, guard);
+		// Turned in, so the palms face each other rather than the floor. A carry wants the
+		// same thing -- a ball cradled at the chest or tucked at the ribs is held with the
+		// palm inboard -- and it is only a contest and a throw that want the palm opened
+		// out to where the ball is, which is what the two branches below undo it for.
+		let roll = -sign * mix(1.24, 1.42, run);
 		const grip = (ball: V, lift: number) => ball.clone().addScaledVector(axisOf(chestQuat, new V(sign * .082, lift, 0)), 1);
 		if (input.action === "block") {
 			// Eased across the whole .25 s the engine gives, not yanked down in the middle
@@ -717,7 +757,7 @@ export function solvePose(input: PoseInput): Pose {
 			}
 			target = target.clone().lerp(lift, up); pole2 = pole2.clone().lerp(liftPole, up);
 			// A ball is contested with the fingers, not with two fists.
-			curl = mix(curl, .06, up);
+			curl = mix(curl, .06, up); roll = mix(roll, -sign * .22, up);
 		}
 		if (release) {
 			// The throwing hand starts on the engine's release point so the ball never
@@ -742,7 +782,10 @@ export function solvePose(input: PoseInput): Pose {
 			// The throwing elbow starts high and outboard of the aim and drops through it.
 			// The throwing hand has the ball right up to the release and opens through the
 			// follow-through; the free hand never had it, so it keeps the carriage it had.
-			if (throwing) curl = mix(curl, mix(.86, .22, M.smoothstep(age, 0, .15)), holding);
+			if (throwing) {
+				curl = mix(curl, mix(.86, .22, M.smoothstep(age, 0, .15)), holding);
+				roll = mix(roll, -sign * mix(1.05, .30, M.smoothstep(age, 0, .18)), holding);
+			}
 			pole2 = aimSide.clone().multiplyScalar(sign * (throwing ? .78 : .70))
 				.addScaledVector(aimGround, throwing ? -.35 : .25)
 				.add(new V(0, throwing ? mix(.45, -.30, M.smoothstep(age, .02, .16)) : -.45, 0))
@@ -769,9 +812,9 @@ export function solvePose(input: PoseInput): Pose {
 			mix(HAND_CLEARANCE, gap, smooth(M.clamp((gap - HAND_CLEARANCE) / .06, 0, 1))));
 		const [elbow, hand] = twoBone(shoulder, target, RIG.upperArm, RIG.forearm, pole2);
 		shoulders.push(shoulder); elbows.push(elbow); hands.push(hand); handTargets.push(target);
-		handCurl.push(M.clamp(curl, 0, 1));
+		handCurl.push(M.clamp(curl, 0, 1)); handRoll.push(roll);
 	}
-	return { pelvis, chest, head, hips, knees, ankles, feet, shoulders, elbows, hands, handTargets, handCurl, contacts, footPitch, footYaw, phase, pelvisQuat, chestQuat, headQuat,
+	return { pelvis, chest, head, hips, knees, ankles, feet, shoulders, elbows, hands, handTargets, handCurl, handRoll, contacts, footPitch, footYaw, phase, pelvisQuat, chestQuat, headQuat,
 		carry: reach ?? null, ballShift: reach && held ? reach.clone().sub(held) : null };
 }
 

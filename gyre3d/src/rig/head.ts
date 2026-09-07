@@ -60,8 +60,8 @@ export const HAIR_CAP: Profile = [
 /** The fall: the back two thirds only, from the same hairline down past the ears to the
  * nape, which is where a hairline actually is once it has left the forehead. */
 export const HAIR_BACK: Profile = [
-	[-.0416, .0818, 1.07], [-.0224, .0911, 1.09], [.0032, .0956, 1.10], [.0288, .0978, 1.09],
-	[.0496, .0974, 1.08], [.0624, .0945, 1.07],
+	[-.0416, .0818, 1.07], [-.0224, .0911, 1.09], [.0032, .0956, 1.10], [.0288, .0972, 1.09],
+	[.0496, .0942, 1.08], [.0640, .0898, 1.07], [.0760, .0836, 1.06],
 ];
 /** The neck, collar to skull base. Wide where it leaves the shoulders and turning back
  * out under the jaw, which is the shape that makes a neck a neck rather than a dowel. */
