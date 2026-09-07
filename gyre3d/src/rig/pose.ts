@@ -136,9 +136,14 @@ const REACHABLE = (RIG.upperArm + RIG.forearm) * .88;
  * reaching for the floor still has a bend in the knee at the moment of contact -- so a
  * foot that has to be lifted to be reachable is lifted to where the knee keeps it. */
 const SWING_REACH = LEG_REACH * .99;
-/** The most a swing foot is lifted to meet the leg: a stride's own arc is a third of
- * this at a sprint, so anything past it is a target that is wrong rather than low. */
-const SWING_RISE = .12;
+/** The most a swing foot is lifted to meet the leg. It is no longer a backstop against
+ * a wrong target but the mechanism itself -- the fold a swing leg makes where it runs
+ * out of length is paid for out of this -- so it has to have room to do the job. Held at
+ * .12, a turn ran out of it: the last centimetres came from the hard correction below
+ * instead, which pins the leg at exactly its own length for four frames, and a knee that
+ * near the hip-ankle line is decided by rounding. A stride's own arc is still half of
+ * this at a sprint, so a target that needs the whole of it is a target that is wrong. */
+const SWING_RISE = .26;
 /** How much of the leg's length the swing fold is spread over. A limit reached rather
  * than approached is a limit the body arrives at all at once: measured, a swing leg
  * spent a fifth of every stride pinned at exactly its own length, and the correction
