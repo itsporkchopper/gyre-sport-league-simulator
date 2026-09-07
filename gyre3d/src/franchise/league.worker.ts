@@ -44,7 +44,11 @@ self.onmessage = async ({ data }) => {
 		if (!draft) throw new Error("The league could not be created.");
 		let message = "";
 		let offerOutcomes: FaOfferOutcome[] = [];
-		if (data.kind === "act") {
+		if (data.kind === "edit") {
+			const result = draft.editPlayer(data.edit);
+			if (!result.ok) throw new Error(result.error?.message ?? "That player could not be edited.");
+			message = `${draft.state().players[data.edit.playerId]?.name ?? "That player"} was updated.`;
+		} else if (data.kind === "act") {
 			const result = draft.act(data.action);
 			if (!result.ok) throw new Error(result.error?.message ?? "The club could not complete that action.");
 			if (data.action.type === "evalTrade") { send("trade", { evaluation: result.trade }); return; }
