@@ -11,6 +11,29 @@ import type { Pose, PoseInput } from "./pose";
  * jersey, followed the chest instead of the pelvis. The pelvis, chest and head are
  * now three separately oriented groups, and the joints that used to leave visible
  * seams -- hips, ankles and the neck -- are filled in. */
+/** Twelve complexions, each with the hair tone that reads with it.
+ *
+ * Skin used to be four tones picked with `number % 4`, and because the broadcast
+ * numbers a roster 1..n, both sides walked the same short cycle in the same
+ * order: every fourth player on the floor was a visible repeat of a team-mate,
+ * and the home and away lines mirrored each other. The table is longer and the
+ * index is hashed off the side and the number, so a squad reads as a squad. */
+const COMPLEXIONS: readonly (readonly [skin: number, hair: number])[] = [
+	[0xf3d5c0, 0x8a6a45], [0xecc3a4, 0x6b4a2f], [0xe0b18c, 0x4a3527], [0xd7aa87, 0x2f2a26],
+	[0xc99a72, 0x3a2a20], [0xc49673, 0x25272b], [0xb07f5b, 0x22201e], [0xa5744f, 0x1c1a19],
+	[0x946b50, 0x201c1a], [0x82573c, 0x191615], [0x6f4c3c, 0x171514], [0x5a3a2a, 0x141212],
+];
+
+/** Deterministic per-athlete pick: the same side and number always dress the same.
+ *
+ * The stride is coprime with the table length, so a roster numbered 1..12 takes
+ * every entry exactly once instead of clustering; the two sides use different
+ * strides and offsets, so the lines never line up shirt-for-shirt. */
+const complexion = (side: "home" | "away", number: number) => {
+	const [stride, offset] = side === "home" ? [5, 2] : [7, 9];
+	return COMPLEXIONS[(number * stride + offset) % COMPLEXIONS.length]!;
+};
+
 export class PlayerModel {
 	readonly root = new T.Group();
 	pose!: Pose;
@@ -27,8 +50,9 @@ export class PlayerModel {
 	private shortLegs: T.Mesh[] = [];
 	constructor(readonly side: "home" | "away", readonly number: number) {
 		const jersey = material(palette[side]), shorts = material(side === "home" ? 0x453437 : 0x233e51);
-		const skin = material([0xd7aa87, 0x946b50, 0xc49673, 0x6f4c3c][number % 4]!);
-		const sole = material(0xb7bcb9), shoe = material(0xf1f0e8), hair = material(0x25272b);
+		const [tone, hairTone] = complexion(side, number);
+		const skin = material(tone);
+		const sole = material(0xb7bcb9), shoe = material(0xf1f0e8), hair = material(hairTone);
 		this.root.add(this.torso, this.seat, this.head);
 		// Matching waist profiles meet at one seam without intersecting cylinders.
 		// The old profile pinched to a .08 collar right where the shoulder joints sit, so
@@ -101,7 +125,7 @@ export class PlayerModel {
 			this.hands[i]!.position.copy(p.hands[i]!);
 			const pitch = p.footPitch[i]!;
 			this.shoes[i]!.rotation.set(pitch, p.footYaw[i]!, 0, "YXZ");
-			const soleHeight = .037 * Math.abs(Math.cos(pitch)) + .12 * Math.abs(Math.sin(pitch));
+			const soleHeight = RIG.soleDrop * Math.abs(Math.cos(pitch)) + RIG.soleHalf * Math.abs(Math.sin(pitch));
 			this.shoes[i]!.position.copy(p.feet[i]!).add(new T.Vector3(0, soleHeight, -.018));
 			const band = this.bands[i]!; band.visible = warden;
 			band.position.copy(p.shoulders[i]!).lerp(p.elbows[i]!, .40); band.quaternion.copy(this.limbs[i]![2]!.quaternion);
