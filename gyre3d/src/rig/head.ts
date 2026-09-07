@@ -54,6 +54,9 @@ export const SKULL: Profile = [
 ];
 /** Where a fall of hair is held and where it is loose, for `Skin`'s drape. The roots
  * are on the skull and the ends are not: hair that is rigid on the head is a helmet,
+ * and so is one whose sideburn is the same straight vertical line whatever the cut: the
+ * arc each cut carries is how far forward of the ear it comes, which is most of what
+ * separates a crop from a full head of hair at any distance a face is a face. The arc
  * and the moment an athlete cuts is the moment it shows. */
 export const HAIR_DRAPE = [.055, -.045, 1] as const;
 /** Three heads of hair, because one is a squad of clones.
@@ -67,21 +70,25 @@ export const HAIR_DRAPE = [.055, -.045, 1] as const;
  * In every style the fall's top rings sit inside the cap over them by a few
  * millimetres. They are the same surface twice at that height, and two surfaces that
  * agree to a fraction of a millimetre fight along the crown. */
-export const HAIRCUTS: readonly { cap: Profile; back: Profile }[] = [
+export const HAIRCUTS: readonly { cap: Profile; back: Profile; arc: number }[] = [
 	{
-		// A crop: the hairline sits well up the forehead and the nape is cut short.
+		// A crop: the hairline sits well up the forehead and the nape is cut short, and the
+		// sideburn stops at the front of the ear.
+		arc: 1.70,
 		cap: [[.0544, .0957, 1.08], [.0720, .0953, 1.07], [.0928, .0855, 1.03], [.1088, .0658, 1.00], [.1216, .0317, .96]],
 		back: [[-.0416, .0818, 1.07], [-.0224, .0911, 1.09], [.0032, .0956, 1.10], [.0288, .0972, 1.09],
 			[.0496, .0942, 1.08], [.0640, .0898, 1.07], [.0760, .0836, 1.06]],
 	},
 	{
 		// Fuller, worn low at the brow and over the ears to the collar.
+		arc: 2.00,
 		cap: [[.0400, .0975, 1.08], [.0620, .0980, 1.08], [.0850, .0900, 1.05], [.1050, .0700, 1.01], [.1220, .0340, .96]],
 		back: [[-.0620, .0700, 1.05], [-.0400, .0850, 1.07], [-.0150, .0950, 1.09], [.0120, .0985, 1.10],
 			[.0380, .0985, 1.09], [.0560, .0950, 1.08], [.0700, .0880, 1.07]],
 	},
 	{
-		// Shaved close: barely off the skull, and stopping above the ear.
+		// Shaved close: barely off the skull, and cut back behind the ear.
+		arc: 1.52,
 		cap: [[.0640, .0940, 1.08], [.0800, .0930, 1.07], [.0990, .0830, 1.03], [.1120, .0630, 1.00], [.1216, .0300, .96]],
 		back: [[-.0250, .0895, 1.09], [-.0060, .0938, 1.10], [.0160, .0952, 1.10], [.0360, .0948, 1.09],
 			[.0530, .0918, 1.08], [.0660, .0862, 1.06]],

@@ -146,7 +146,12 @@ export class PlayerModel {
 		// carries its own neck away from the collar it is supposed to sit in.
 		this.neck = new Skin({ profile: girth(NECK, build), radial: 16, caps: false }, skin, this.root);
 		// Crown, chin, jaw and occiput, on a centreline that is not straight: see `head.ts`.
-		const cut = HAIRCUTS[(number * 3 + (side === "home" ? 1 : 2)) % HAIRCUTS.length]!;
+		// Times SEVEN, not three. There are three haircuts and `number * 3` is a multiple of
+		// three for every number there is, so the whole of one side wore one cut and the
+		// whole of the other wore another -- and the third was never drawn at all. A squad
+		// with one haircut in it is the same athlete instanced fourteen times, which is the
+		// thing every trait here exists to avoid.
+		const cut = HAIRCUTS[(number * 7 + (side === "home" ? 1 : 2)) % HAIRCUTS.length]!;
 		for (const [profile, mat, options] of [
 			[SKULL, skin, { radial: 26 }],
 			[cut.cap, hair, { radial: 26 }],
@@ -154,8 +159,8 @@ export class PlayerModel {
 		// The back two thirds only, because a hairline is high at the brow and low at the
 		// nape and one stack of level rings can only cut it flat. This is the one piece of
 		// the head that is re-solved every frame: its ends are not attached to anything.
-		this.hair = new Skin({ profile: cut.back, caps: true, bounds: .4, radial: 18,
-			from: -1.94, to: 1.94, drape: HAIR_DRAPE }, hair, this.head);
+		this.hair = new Skin({ profile: cut.back, caps: true, bounds: .4, radial: 24,
+			from: -cut.arc, to: cut.arc, drape: HAIR_DRAPE }, hair, this.head);
 		// No two skulls are the same shape either, and at courtside range that reads long
 		// before proportion does. Small, and deterministic per athlete, like the kit.
 		const shape = (stride: number, spread: number) => 1 + ((number * stride + 5) % 7 / 6 - .5) * spread;
