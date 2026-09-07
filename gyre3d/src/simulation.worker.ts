@@ -10,7 +10,7 @@ self.onmessage = (event: MessageEvent<WorkerCommand>) => {
 	try {
 		const command = event.data;
 		if (command.kind === "start") {
-			const spec = makeMatch(command.seed, command.turnSeconds);
+			const spec = makeMatch(command.seed, command.turnSeconds, command.occasion);
 			match = openMatch(spec); time = 0; finished = false;
 			send({ kind: "ready", spec });
 			const frame = match.advanceTo(0);

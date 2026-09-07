@@ -9,13 +9,15 @@
 import { mountBroadcast } from "../broadcast/shell";
 import type { BroadcastHandlers, BroadcastSource } from "../broadcast/shell";
 import type { MatchRequest, MatchEvent, MatchSnapshot } from "../match";
+import type { CourtOccasion } from "../arena";
+import type { ArenaId } from "../arenas/catalog";
 
 export interface LeagueFrames { frames: MatchSnapshot[]; events: MatchEvent[]; finished: boolean }
 
-export function startBroadcast(host: HTMLElement, request: MatchRequest, send: (until: number) => void, onLeave: () => void) {
+export function startBroadcast(host: HTMLElement, request: MatchRequest, send: (until: number) => void, onLeave: () => void, occasion: CourtOccasion = "regular", arena: ArenaId = "foundry") {
 	let handlers: BroadcastHandlers | null = null;
 	const source: BroadcastSource = {
-		start(next) { handlers = next; next.ready({ seed: request.matchId, matchSeed: request.matchId, request }); },
+		start(next) { handlers = next; next.ready({ seed: request.matchId, matchSeed: request.matchId, request, occasion, arena }); },
 		advance(until) { send(until); },
 		dispose() { handlers = null; },
 	};
