@@ -431,7 +431,13 @@ export function solvePose(input: PoseInput): Pose {
 		const target = input.footTargets?.[i];
 		if (target) feet[i]!.copy(target.point);
 		contacts.push(target?.contact ?? f.contact);
-		footPitch.push(target?.pitch ?? f.pitch); footYaw.push(target?.yaw ?? -sign * toeOut);
+		footPitch.push(target?.pitch ?? f.pitch);
+		// The recorded yaw is what the planner put in the world -- which through a turn is
+		// the lag of a planted foot the body is turning over, and that is worth having. It
+		// is not the athlete's stance, though, and it was standing in for it: every foot
+		// in the broadcast pointed exactly down its own heading, because a recorded target
+		// replaced the toe-out rather than carrying it. The two add.
+		footYaw.push((target?.yaw ?? 0) - sign * toeOut);
 		// The outside edge of the right foot is on the athlete's right and of the left foot
 		// on their left, so one inversion curve serves both and only the sign differs.
 		footRoll.push(target?.roll ?? (sign > 0 ? -f.roll : f.roll) + slideRoll);
