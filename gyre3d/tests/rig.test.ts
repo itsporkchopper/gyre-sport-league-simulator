@@ -172,6 +172,19 @@ describe("carrying", () => {
    expect(p.hands[near]!.distanceTo(p.carry!), `player-${i} carries on its own side`).toBeLessThan(.16);
   }
  });
+ it("starts a gather from the pose the athlete was already in", () => {
+  // The engine ramps where the BALL is over the gather and the rig used to take the
+  // reach at full strength from the first frame of it: an athlete upright on one frame
+  // and folded to the floor on the next with both hands already down there. Reaching
+  // for a ball is a movement, and the frame it starts on is the one before it.
+  const free = solvePose({ ...idle, time: .5 });
+  for (const ball of [new Vector3(0, .09, -.4), new Vector3(0, .09, -1.145), new Vector3(.1, 1.875, 0)]) {
+   const reaching = solvePose({ ...idle, time: .5, action: "hold", ball, gather: 0 });
+   const joints = (p: typeof free) => [p.head, p.chest, p.pelvis, ...p.hands, ...p.knees, ...p.feet];
+   expect(Math.max(...joints(free).map((j, i) => j.distanceTo(joints(reaching)[i]!))),
+    `gather from ${ball.toArray()}`).toBeLessThan(.002);
+  }
+ });
  it("reaches the carry through the engine's gather without a jump", () => {
   const from = new Vector3(0, .09, -.4), hold = new Vector3(0, 1.7, 0);
   for (const speed of [0, 4]) {

@@ -316,7 +316,10 @@ export function solvePose(input: PoseInput): Pose {
 	// ball does not, and it has to go quickly. A ball leaves the hand at a dozen
 	// metres a second, but the shield is aimed at the fixed release point, so any
 	// of it that survives into the whip whips the head round the chest with it.
-	const shielding = input.ball ? 1 : release ? 1 - M.smoothstep(age, 0, .05) : 0;
+	// On the gather as well. The engine's gather can start with the ball already at head
+	// height, so a shield at full strength on its first frame turns the head away from a
+	// ball the athlete has not begun to reach for yet.
+	const shielding = input.ball ? settling : release ? 1 - M.smoothstep(age, 0, .05) : 0;
 	// Where the ball is actually held, and how much of the carry is one-armed. The
 	// throw starts in the hand that carried it and rejoins the engine's release line
 	// over the launch window, so neither the hands nor the drawn ball jump at the
