@@ -103,13 +103,18 @@ export class LimbCurve implements Curve {
  * bone and stretches them on the other. */
 export const splitOf = (upper: number, lower: number) => upper / (upper + lower);
 
-/** The leg, hip to ankle. The thigh carries its width at the hip and gives it up over
- * the knee; the calf is a belly high on the shin over a tendon that is barely wider
- * than the bone. Both are deeper than they are wide, which is the difference between a
- * leg and a table leg. */
+/** The leg, hip to ankle. The thigh carries its width high and gives it up over the
+ * knee; the calf is a belly on the shin over a tendon barely wider than the bone. Both
+ * are deeper than they are wide, which is the difference between a leg and a table leg.
+ *
+ * The first tenth of it is inside the shorts and never seen, and is drawn well under
+ * size on purpose. A ring is perpendicular to the femur, so a thigh swung out of
+ * vertical carries the far side of a ring several centimetres above the ring's own
+ * centre -- up into the band where the waist has already narrowed -- and a thigh sized
+ * for the hip comes through the kit there on every stride. */
 export const LEG: Profile = [
-	[.000, .0902, .96], [.070, .0932, .96], [.160, .0904, .95], [.260, .0846, .94],
-	[.350, .0782, .93], [.430, .0716, .95], [.478, .0672, .99], [.503, .0680, 1.02],
+	[.000, .0430, .96], [.045, .0660, .96], [.100, .0812, .96], [.170, .0888, .95],
+	[.260, .0876, .94], [.350, .0806, .93], [.430, .0722, .95], [.478, .0674, .99], [.503, .0682, 1.02],
 	[.532, .0648, 1.02], [.572, .0672, 1.06], [.622, .0714, 1.10], [.672, .0688, 1.08],
 	[.730, .0596, 1.02], [.800, .0500, .98], [.870, .0424, .95], [.935, .0378, .92],
 	[1.000, .0352, .90],
@@ -132,12 +137,18 @@ export const SLEEVE: Profile = [
 	[.235, .0716], [.300, .0688], [.336, .0698], [.352, .0674],
 ];
 /** The leg of a pair of shorts: a loose tube that leaves the thigh well before the knee
- * and flares as it goes, so the hem stands off the leg rather than gripping it. It runs
- * from just inside the waist band, because a hem that ends where another one begins is
- * a seam, and a seam is the thing that opens. */
+ * and flares as it goes, so the hem stands off the leg rather than gripping it.
+ *
+ * It starts well below the hip and narrow, and the reason is the tilt. A ring is
+ * perpendicular to the femur, so a thigh swung thirty degrees out of vertical carries
+ * the far side of its widest ring five centimetres higher than the ring's own centre --
+ * up into the band where the waist has already begun to narrow. Sized to clear the
+ * shorts at the hip the tube fitted; sized to clear them where the tilt actually puts
+ * it, it has to leave that band alone, or the two surfaces meet and fight, and a
+ * shorts-coloured quad with the wrong normals appears on the hip on every stride. */
 export const SHORT_LEG: Profile = [
-	[-.020, .1018], [.040, .1048], [.130, .1062], [.240, .1058],
-	[.330, .1050], [.398, .1056], [.424, .1068], [.436, .1024],
+	[.030, .0560], [.075, .0790], [.130, .0960], [.200, .1040], [.300, .1054],
+	[.380, .1048], [.424, .1060], [.438, .1018],
 ];
 /** The hand: a palm that widens to the knuckles and fingers that taper off them, flat
  * front to back the whole way. A hand used to be a ball five centimetres across parked

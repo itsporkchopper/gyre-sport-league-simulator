@@ -19,9 +19,12 @@
 import { Quaternion as Q, Vector3 as V } from "three";
 import type { Curve, Profile } from "./skin";
 
-/** A fixed line through the body, sampled by height: `[height, how far back]`. */
+/** A fixed line through a rigid part, sampled along it: `[distance, how far off-axis]`.
+ * `turn` lays the whole line down, for a part -- a shoe -- whose rings stack along
+ * something other than the body's up. */
 export class Centreline implements Curve {
-	constructor(private readonly line: readonly (readonly [y: number, z: number])[]) {}
+	constructor(private readonly line: readonly (readonly [t: number, offset: number])[],
+		private readonly turn = new Q()) {}
 	at(t: number, point: V, quat: Q): void {
 		const line = this.line;
 		let k = 1;
@@ -29,8 +32,8 @@ export class Centreline implements Curve {
 		const below = line[k - 1]!, above = line[k]!;
 		const span = above[0] - below[0];
 		const u = span > 1e-9 ? Math.max(0, Math.min(1, (t - below[0]) / span)) : 0;
-		point.set(0, t, below[1] + (above[1] - below[1]) * u);
-		quat.set(0, 0, 0, 1);
+		point.set(0, t, below[1] + (above[1] - below[1]) * u).applyQuaternion(this.turn);
+		quat.copy(this.turn);
 	}
 }
 

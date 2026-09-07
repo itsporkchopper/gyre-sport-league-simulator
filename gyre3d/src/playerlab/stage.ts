@@ -36,6 +36,10 @@ export class LabStage {
   this.scene.add(new T.HemisphereLight(0xe7f2ff, 0x627176, 2));
   const key = new T.DirectionalLight(0xfff2dd, 3.2); key.position.set(-3, 6, -4); key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048); key.shadow.camera.left = -4; key.shadow.camera.right = 4; key.shadow.camera.top = 4; key.shadow.camera.bottom = -4; key.shadow.bias = -.0002;
+  // The kit encloses the top of the thigh and the top of the arm, so without a normal
+  // bias the shadow map has the enclosed geometry shadowing the shell over it: hard
+  // angular patches on the shorts and the sleeve that move with the light, not the leg.
+  key.shadow.normalBias = .018;
   this.scene.add(key);
   const rim = new T.DirectionalLight(0xb5d9ff, 2); rim.position.set(3, 3, 4); this.scene.add(rim);
   const floor = mesh(new T.PlaneGeometry(100, 100), material(0x526772), this.scene, [0, -.003, 0]); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;

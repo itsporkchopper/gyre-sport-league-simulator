@@ -7,6 +7,7 @@ import { JERSEY, numberPanel, SHORTS } from "./trunk";
 import { Skin } from "./skin";
 import { ARM, HAND, LEG, LimbCurve, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
 import { HAIR_BACK, HAIR_CAP, NECK, SKULL, SKULL_LINE } from "./head";
+import { SHOE, SHOE_LINE, SOLE, SOLE_ARC } from "./foot";
 
 /** Production geometry, shared verbatim by the broadcast and Player Lab.
  *
@@ -59,7 +60,7 @@ export class PlayerModel {
 	private head = new T.Group();
 	private neck: Skin;
 	private throat = new LimbCurve();
-	private shoes: T.Mesh[] = [];
+	private shoes: T.Group[] = [];
 	private handSkins: Skin[][] = [];
 	private bands: Skin[] = [];
 	private scratch = new T.Vector3();
@@ -123,8 +124,11 @@ export class PlayerModel {
 				new Skin({ profile: HAND, radial: 14, caps: true }, skin, this.root),
 				new Skin({ profile: THUMB, radial: 10, caps: true }, skin, this.root),
 			]);
-			const foot = mesh(new T.CapsuleGeometry(.06, .11, 8, 16).rotateX(Math.PI / 2).scale(1, .58, 1), shoe, this.root);
-			mesh(new T.BoxGeometry(.126, .018, .24), sole, foot, [0, -.028, 0]); this.shoes.push(foot);
+			// The shoe is rigid in its own frame, so its rings are solved once and never
+			// again -- but they are rings, not a capsule with a box under it: see `foot.ts`.
+			const foot = new T.Group(); this.root.add(foot); this.shoes.push(foot);
+			new Skin({ profile: SHOE, radial: 20, caps: true, bounds: .32 }, shoe, foot).update(SHOE_LINE);
+			new Skin({ profile: SOLE, radial: 16, bounds: .32, ...SOLE_ARC }, sole, foot).update(SHOE_LINE);
 			// The armband sits on the forearm, below the cuff: worn on the humerus it would
 			// be under the sleeve, which is a band nobody can see.
 			this.bands.push(new Skin({ profile: [[.560, .0524], [.575, .0538], [.625, .0532], [.640, .0512]], radial: 16, caps: false }, armband, this.root));
