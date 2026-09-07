@@ -77,7 +77,20 @@ const SLIDE_STEP = .52;
 export function gaitProfile(speed: number, posture: Posture = ALIGNED) {
  const run = M.smoothstep(speed, 1.8, 2.8);
  const sprint = M.smoothstep(speed, 4, 8);
- const base = speed < 1.4 ? Math.max(.12, speed / 1.4 * 1.45) : speed < 4 ? M.lerp(1.45, 2.5, (speed - 1.4) / 2.6) : M.lerp(2.5, 3.6, M.clamp((speed - 4) / 4, 0, 1));
+ // Below a walk the stride goes as the ROOT of the speed, not as the speed. Linear
+ // there makes the cadence a constant -- 120 * speed / (speed * k) has no speed left in
+ // it -- so an athlete strolling to a restart at six tenths of a metre a second took
+ // mincing half-steps at a full walking tempo, which is a shuffle and not a walk. A
+ // person slowing down gives up step length and turnover together, in about equal
+ // measure; the root does that, and it meets the branch above it exactly at 1.4.
+ //
+ // A slide and a backpedal keep the constant cadence, and it is not an oversight there:
+ // a defender who has slowed down chops the feet rather than lengthening the step, which
+ // is the whole point of the gait -- and their base is derived from the step length, so
+ // a step that grows as the slide slows opens the stance past what the leg can span.
+ const walk = speed / 1.4;
+ const strolling = M.lerp(Math.sqrt(walk), walk, Math.max(posture.sideways, posture.backward));
+ const base = speed < 1.4 ? Math.max(.12, 1.45 * strolling) : speed < 4 ? M.lerp(1.45, 2.5, (speed - 1.4) / 2.6) : M.lerp(2.5, 3.6, M.clamp((speed - 4) / 4, 0, 1));
  const dutyRun = M.lerp(.62, M.lerp(.34, .24, sprint), run);
  // Neither gait has a flight phase. A slide always has a foot down -- that is what
  // makes it a slide and not a run -- and a backpedal keeps one down nearly as long.

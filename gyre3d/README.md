@@ -114,7 +114,7 @@ wrong: the stride at three speeds, both ends of a throw, a carry, a slide, a
 block and the top of a leap, each from the angle that shows what it does. Nothing
 in the test suite could see geometry, so a knee through a shin, a seam opening at
 the waist or a leap with the arms eight degrees above the horizontal passed every
-assertion in it -- all three of those were found this way. Two contracts now hold
+assertion in it -- all three of those were found this way. Three contracts now hold
 what the pictures found: `nothing moves faster than a body can` bounds how far
 any joint may travel between two frames, measured against the athlete's own
 pelvis; `the body does not pass through itself` puts every point of both forearms

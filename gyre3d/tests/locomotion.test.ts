@@ -394,14 +394,15 @@ describe("nothing moves faster than a body can",()=>{
  const spin = (a:Quaternion,b:Quaternion) => 2*Math.acos(Math.min(1,Math.abs(a.dot(b))))*120*180/Math.PI;
  // The same for the angles that are carried as numbers rather than as frames. A foot's
  // push-off is genuinely the fastest rotation in the rig -- fifty-four degrees in fifty
- // milliseconds at a sprint -- so its bound is high; what these caught was not a
- // push-off but a seam. A step launched early by a foot the stride had left behind took
+ // milliseconds at a sprint, and in thirty out of a stride the athlete is accelerating
+ // hard through, which is where its bound comes from and it is a smooth bell four frames
+ // wide -- so that bound is high; what these caught was not a push-off but a seam. A step launched early by a foot the stride had left behind took
  // the whole push-off in one frame, and the grip a throw opens held the throw's palm to
  // the last frame of the engine's window and then snapped back onto the idle carriage on
  // the frame after it.
  const turn = (x:number,y:number) => Math.abs(((x-y+Math.PI*3)%(Math.PI*2)-Math.PI))*120*180/Math.PI;
  const ANGLES: [string, (p:ReturnType<typeof solvePose>)=>number[], (x:number,y:number)=>number, number][] = [
-  ["foot pitch", p=>p.footPitch, turn, 1600], ["foot yaw", p=>p.footYaw, turn, 300],
+  ["foot pitch", p=>p.footPitch, turn, 2700], ["foot yaw", p=>p.footYaw, turn, 300],
   ["foot roll", p=>p.footRoll, turn, 450], ["hand roll", p=>p.handRoll, turn, 900],
   ["hand curl", p=>p.handCurl, (x,y)=>Math.abs(x-y)*120, 10],
  ];

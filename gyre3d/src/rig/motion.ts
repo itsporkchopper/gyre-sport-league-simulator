@@ -29,7 +29,10 @@ export interface MotionFrame { time: number; distance: number; cycle: number; fa
  velocity: [number,number,number]; accel: [number,number,number] }
 export interface PlayerMotion extends MotionFrame { samples?: MotionFrame[] }
 export type MotionSample = Record<string,PlayerMotion>;
-interface StepPlan { foot: TrackedFoot; from: V; start: number; land: number; next: number; stride: number; duty: number; pace: number; yawFrom: number; pitchFrom: number; rollFrom: number; plantPitch: number; plantRoll: number; target: V;
+interface StepPlan { foot: TrackedFoot; from: V; start: number; land: number; next: number; stride: number; duty: number; pace: number; yawFrom: number; pitchFrom: number; rollFrom: number; plantPitch: number; plantRoll: number;
+ /** When this stance began and how long it was granted at the pace it began at. A stance
+  * is a distance the body covers, not a duration. */
+ planted: number; due: number; target: V;
  /** Where this foot and the hips were at the instant the athlete left the floor. A
   * leaping foot has no gait to follow: it holds its place under the body and rides
   * the leap, so it lands in the same relation to the hips it took off in. */
@@ -145,10 +148,10 @@ export class MotionTrack {
       const leads=(i+first)%2===0;
       if(!running){
        const point=lateral.clone().add(pos).addScaledVector(direction,sampleFoot(stancePhase(leads),pace,posture).travel*posture.sideways);
-       plans.push({foot:{point:point.toArray(),contact:true,pitch:0,yaw:facing,roll:0,step:0},from:point,start:t,land:t,next:t+(leads?0:period*.5),stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:0,rollFrom:0,plantPitch:0,plantRoll:0,target:point.clone(),air:null});
+       plans.push({foot:{point:point.toArray(),contact:true,pitch:0,yaw:facing,roll:0,step:0},from:point,start:t,land:t,next:t+(leads?0:period*.5),planted:t,due:leads?0:period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:0,rollFrom:0,plantPitch:0,plantRoll:0,target:point.clone(),air:null});
       }else if(leads){
        const point=pos.clone().add(lateral).addScaledVector(direction,-reach);
-       plans.push({foot:{point:point.toArray(),contact:true,pitch:sampleFoot(profile.duty,pace,posture).pitch,yaw:facing,roll:edge(i)*sampleFoot(profile.duty,pace,posture).roll,step:0},from:point.clone(),start:t,land:t,next:t,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:0,rollFrom:0,plantPitch:0,plantRoll:0,target:point.clone(),air:null});
+       plans.push({foot:{point:point.toArray(),contact:true,pitch:sampleFoot(profile.duty,pace,posture).pitch,yaw:facing,roll:edge(i)*sampleFoot(profile.duty,pace,posture).roll,step:0},from:point.clone(),start:t,land:t,next:t,planted:t,due:0,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:0,rollFrom:0,plantPitch:0,plantRoll:0,target:point.clone(),air:null});
       }else{
        // Half a period from its next lift, so it touches down in period*(.5-duty).
        const settle=period*(.5-profile.duty), u=M.clamp(.5/(1-profile.duty),0,1), phase=profile.duty+(1-profile.duty)*u;
@@ -157,7 +160,7 @@ export class MotionTrack {
        const target=pos.clone().add(lateral).addScaledVector(velocity,settle).addScaledVector(direction,reach);
        const point=from.clone().lerp(target,M.smoothstep(u,0,1));
        point.y=sampled.lift;
-       plans.push({foot:{point:point.toArray(),contact:false,pitch:sampled.pitch,yaw:facing,roll:edge(i)*sampled.roll,step:0},from,start:t-period*.5,land:t+settle,next:t+period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:sampled.pitch,rollFrom:edge(i)*sampled.roll,plantPitch:0,plantRoll:0,target,air:null});
+       plans.push({foot:{point:point.toArray(),contact:false,pitch:sampled.pitch,yaw:facing,roll:edge(i)*sampled.roll,step:0},from,start:t-period*.5,land:t+settle,next:t+period*.5,planted:t,due:period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:sampled.pitch,rollFrom:edge(i)*sampled.roll,plantPitch:0,plantRoll:0,target,air:null});
       }
      }
     }
@@ -194,7 +197,7 @@ export class MotionTrack {
       // half a support apart so the first step out of it is a step and not a hop.
       plan.from.set(...foot.point);plan.target.set(...foot.point);plan.start=t;plan.land=t;plan.yawFrom=facing;plan.pitchFrom=foot.pitch;plan.rollFrom=foot.roll;
       plan.stride=profile.stride;plan.duty=profile.duty;plan.pace=pace;
-      plan.next=t+(profile.stride/Math.max(.15,pace))*profile.duty*(i?1:.5);
+      plan.next=t+(profile.stride/Math.max(.15,pace))*profile.duty*(i?1:.5);plan.planted=t;plan.due=plan.next-t;
      }
      // Nor may a step be planned onto the other foot. A slide's feet lie on the line of
      // travel, so a reversal has them trade sides, and the foot coming across has to be
@@ -266,11 +269,25 @@ export class MotionTrack {
       foot.pitch=M.lerp(plan.pitchFrom,held.pitch,leaving);
       foot.roll=M.lerp(plan.rollFrom,edge(i)*held.roll+slideRoll,leaving);
       foot.yaw=plan.yawFrom+delta(plan.yawFrom,facing)*blend;
-      if(u===1 && point.distanceTo(target)<.00001){foot.contact=true;foot.point[1]=0;plan.next=t+(plan.stride/Math.max(.15,plan.pace))*plan.duty;
+      if(u===1 && point.distanceTo(target)<.00001){foot.contact=true;foot.point[1]=0;plan.next=t+(plan.stride/Math.max(.15,plan.pace))*plan.duty;plan.planted=t;plan.due=plan.next-t;
        plan.plantPitch=foot.pitch;plan.plantRoll=foot.roll;}
      }else{
-      const stance=M.clamp(1-(plan.next-t)/Math.max(.001,(plan.stride/Math.max(.15,plan.pace))*plan.duty),0,1);
-      const planted=sampleFoot(stance*plan.duty,pace,posture),settled=M.smoothstep(stance,0,.14);
+      // A stance is a distance the body covers, not a duration. A foot planted at a
+      // stroll and left down on a clock set at that pace is still down when the athlete
+      // has accelerated a metre and a half past it: the planner then drags it home on
+      // the overextension rule and the pose solver skids it six centimetres getting
+      // there. What is left of the stance is re-timed against the pace the athlete has
+      // NOW. Only ever shorter -- a foot that slows down is a foot pushing off, not one
+      // glued to the floor -- and at a steady pace this is the number it always was.
+      const sooner=Math.min(1,plan.pace/Math.max(.15,pace));
+      plan.next=plan.planted+plan.due*sooner;
+      const stance=M.clamp(1-(plan.next-t)/Math.max(.001,(plan.stride/Math.max(.15,plan.pace))*plan.duty*sooner),0,1);
+      // Against the duty the athlete has NOW, not the one the step was planned with. A
+      // stance is a fraction of a cycle and the cycle changes shape as the pace does: a
+      // foot planted at a walk's .62 and still down at a run's .34 was sampling a sixth
+      // of a metre PAST the toe-off, on the swing half of the curve, and came back up
+      // twenty degrees while it was still on the floor.
+      const planted=sampleFoot(stance*profile.duty,pace,posture),settled=M.smoothstep(stance,0,.14);
       foot.pitch=M.lerp(plan.plantPitch,planted.pitch,settled);
       foot.roll=M.lerp(plan.plantRoll,edge(i)*planted.roll+slideRoll,settled);
      }
