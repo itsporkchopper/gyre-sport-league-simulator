@@ -58,6 +58,36 @@ The user requested a premium real-life television broadcast presentation. The ar
   carries on from, while the pose takes the arc instead of the gait's hip curves
   and puts the arms up. The crouch that loads a leap and the absorption that lands
   it are the same number going negative.
+- A body made of surfaces rather than primitives. Everything but the face is a
+  `rig/skin.ts` tube of rings threaded on a curve that is re-solved every frame,
+  so the trunk bends at the waist (`SpineCurve`: a Hermite whose end tangents are
+  the pelvis' and the chest's own up axes, with the bend spent low down the spine
+  and the twist high) and a knee or an elbow is surface rather than a ball parked
+  in the gap two cylinder ends leave. Profiles carry their own front-to-back
+  scale, because a calf is deeper than it is wide; the rest normals are built once
+  and only rotated per frame, which is what a skinned mesh does without the
+  skinning. The kit is rings of the same curves -- a jersey hem hanging over a
+  waistband cannot open the seam it covers -- and the loose edges of it trail what
+  the athlete is doing (`Pose.drape`), because a hem that never answers a cut is
+  the clearest tell that the shirt and the athlete are one object. The hands are
+  hands: a palm, fingers off the knuckles and a thumb off the radial edge, closing
+  by `Pose.handCurl` and turned about the forearm by `Pose.handRoll`, so a carrier
+  grips the ball, a blocker plays it with the fingers open and a runner carries a
+  loose fist with the palms facing each other.
+- Anatomy that pays for itself in the pose. The pelvis drops toward the swing leg
+  and the trunk gives some of it back over the leg that is carrying; the arm
+  adducts on the forward swing so the hand arrives at the sternum rather than half
+  a metre off the athlete's own line; the shoulder girdle rides up with an arm
+  going overhead instead of staying welded to the ribs; the foot lands on its
+  lateral border, pronates flat and leaves off the inside of the forefoot
+  (`Pose.footRoll`), and a slide is played on the edges because the push is across
+  the body; the head leads a bank instead of answering it, and sits up the neck
+  rather than on its own stabilised axis, so a body leaning into a drive does not
+  plant its skull vertically above its ribs. Every athlete also draws their own
+  stance, carriage, swing amplitude, elbow, hip/shoulder separation, trunk
+  carriage, skull shape and haircut off their id: a squad whose proportions differ
+  but whose gaits are identical still reads as one athlete instanced fourteen
+  times, because the eye reads motion long before it reads proportion.
 - Fifteen selectable camera angles (broadcast, reverse, tactical, overhead,
   skycam, ball, player, chase, Warden, courtside, rail, Window cam, Spout cam,
   long lens, drone) plus drag/zoom orbit, and an auto director (`camera.ts`)
@@ -99,7 +129,12 @@ The user requested a premium real-life television broadcast presentation. The ar
   interactions/screenshots at desktop and mobile sizes. Headless Chromium
   rasterises in software, so the flow tests pin `?render=plain`; `npm run look`
   boots the same build at a real tier and saves one frame per angle for judging
-  the picture.
+  the picture. `npm run pose` does the same for the athlete: the Player Lab is
+  entirely URL-driven, so a frame is a query string, and it saves a contact sheet
+  of the poses a rig gets wrong -- the stride at three speeds, both ends of a
+  throw, a carry, a slide, a block and the top of a leap. Nothing in the suite can
+  see geometry, so a knee through a shin or a seam opening at the waist passes
+  every assertion in it.
 
 ## Boundaries
 

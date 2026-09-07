@@ -104,7 +104,17 @@ To look at the picture rather than test it:
 ```sh
 npm run build && npm run look          # cinematic, into artifacts/look-*.png
 node tests/look.mjs broadcast          # or any other tier
+npm run pose                           # the athlete, into artifacts/pose/*.png
+SPEED=7 node tests/pose.mjs steadyRun side 1.20 1.34   # one clip, one angle, times
 ```
+
+`npm run pose` photographs the Player Lab, which is entirely URL-driven, so a
+frame is a query string. The default is a contact sheet of the poses a rig gets
+wrong: the stride at three speeds, both ends of a throw, a carry, a slide, a
+block and the top of a leap, each from the angle that shows what it does. Nothing
+in the test suite can see geometry, so a knee through a shin, a seam opening at
+the waist or a leap with the arms eight degrees above the horizontal passes every
+assertion in it -- all three of those were found this way.
 
 ## Verification
 
@@ -170,6 +180,27 @@ the ground. Athletes also leave the floor. A leap is a hip height the engine rul
 the take-off, gathers them under the hips and lands into a footfall it carries on
 from, while the pose takes the arc rather than the gait's hip curves. The player
 lab has a clip for each of them.
+
+The body itself is surfaces rather than primitives. `src/rig/skin.ts` is a tube of
+rings threaded on a curve that is re-solved every frame, and everything but the
+face is one: the trunk bends at the waist on a spine whose bend is spent low and
+whose twist is spent high, a knee and an elbow are surface rather than a ball
+parked in the gap two cylinder ends leave between them, and each ring carries its
+own front-to-back scale because a calf is deeper than it is wide. The rest normals
+are built once and only rotated per frame -- what a skinned mesh does, without the
+skinning. The kit is rings of the same curves, so a jersey hem hangs over a
+waistband rather than meeting it at a seam that can open, and its loose edges
+trail what the athlete is doing. The hands are hands, and they grip, contest or
+close into a loose fist depending on what the athlete is doing with them.
+
+The anatomy pays for itself in the pose: the pelvis drops toward the swing leg and
+the trunk gives some of it back over the leg that is carrying, the arm adducts on
+the forward swing so the hand arrives at the sternum, the shoulder girdle rides up
+with an arm going overhead, the foot lands on its lateral border and pronates
+flat, and the head leads a bank rather than answering it. Each athlete draws their
+own stance, carriage, swing, elbow, hip/shoulder separation, skull shape and
+haircut off their id, because a squad whose proportions differ but whose gaits are
+identical still reads as one athlete instanced fourteen times.
 
 The art and animation are procedural and stylized. Referee returns remain the
 engine's abstract timed transfers. A WebGL 2-capable browser with hardware
