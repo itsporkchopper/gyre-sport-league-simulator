@@ -48,7 +48,17 @@ export const COLLAR: Profile = [
 /** The panel a number is printed on, front and back. A flat plane floating a centimetre
  * off a curved chest is the oldest tell in the book; the print is a strip of the trunk
  * itself, four millimetres proud of the jersey it is printed on, so it wraps the ribs
- * and bends with them. */
+ * and bends with them.
+ *
+ * Big enough to read, which is the whole point of a number: the back was ten centimetres
+ * and the front six, on a broadcast where the athlete is a twentieth of the frame, and
+ * at any angle off square they were ghosts. Twelve and nine now, on the same rings.
+ * Each ring carries the jersey's own front-to-back scale rather than one flat number for
+ * the panel, because the jersey's changes by a tenth over this span, and a panel that
+ * keeps the collar's scale down at the ribs stands a centimetre proud there -- a shelf
+ * with a number on it rather than a print. */
 export const numberPanel = (back: boolean): SkinOptions => back
-	? { profile: [[.270, .1966], [.315, .2048], [.360, .2125], [.405, .2181], [.450, .2226]], radial: 14, flatten: .66, from: -.62, to: .62 }
-	: { profile: [[.330, .2074], [.366, .2124], [.404, .2168], [.436, .2200]], radial: 12, flatten: .66, from: Math.PI - .44, to: Math.PI + .44 };
+	? { profile: [[.250, .1926, .666], [.300, .2023, .667], [.350, .2108, .665], [.400, .2177, .657],
+		[.440, .2218, .639], [.462, .2236, .625]], radial: 16, from: -.64, to: .64 }
+	: { profile: [[.300, .2023, .667], [.345, .2100, .665], [.390, .2164, .659], [.435, .2214, .642],
+		[.462, .2236, .625]], radial: 14, from: Math.PI - .52, to: Math.PI + .52 };

@@ -62,11 +62,19 @@ function numberTexture(number: number, aspect: number) {
 	const text = String(number).padStart(2, "0");
 	const face = (size: number) => `600 ${size}px "Avenir Next", sans-serif`;
 	ctx.font = face(200);
-	// Fit the width once the panel has stretched it back out, and never past the height.
-	const size = Math.min(196, 200 * (.86 * 256 * aspect) / ctx.measureText(text).width);
+	// Fit the DIGITS to the panel, not the font's em box. A font at 200px draws a figure
+	// about 145 tall and reserves 256 for it, so a number sized against the box came out
+	// three fifths of the panel it was printed on -- a seven-centimetre number on a shirt
+	// whose wearer is a twentieth of the frame, which at any angle off square is a ghost.
+	// Measured, it fills the panel: twelve centimetres, and legible from the far touchline.
+	const box = ctx.measureText(text);
+	const tall = box.actualBoundingBoxAscent + box.actualBoundingBoxDescent;
+	const size = Math.min(200 * .94 * 256 / tall, 200 * (.90 * 256 * aspect) / box.width);
 	ctx.font = face(size);
-	ctx.fillStyle = "#f7f1e6"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-	ctx.translate(128, 134); ctx.scale(1 / aspect, 1);
+	const fitted = ctx.measureText(text);
+	ctx.fillStyle = "#f7f1e6"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+	ctx.translate(128, 128 + (fitted.actualBoundingBoxAscent - fitted.actualBoundingBoxDescent) / 2);
+	ctx.scale(1 / aspect, 1);
 	ctx.fillText(text, 0, 0);
 	const texture = new T.CanvasTexture(canvas);
 	texture.colorSpace = T.SRGBColorSpace; texture.anisotropy = 4;
