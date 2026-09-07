@@ -187,9 +187,17 @@ export const excursionOf = (speed: number, posture: Posture = ALIGNED) => {
  * The base widens instead, to the whole excursion each foot makes against the hips
  * plus a margin -- which is why a defender sliding hard finishes in a wide base and
  * a slow one does not, and why the feet never meet at any speed. */
+/** The widest a slide's base may open, m. A slid foot reaches the base plus its own
+ * excursion against the hips, and the base IS that excursion plus a margin, so a base of
+ * `a` puts a foot `2a - .11` from the body. A leg is a fixed length: at the hip height a
+ * slide is played from, it spans about .56 m of floor, and past that the pose cannot
+ * reach the foot the planner asked for and drags it -- thirteen centimetres of planted
+ * foot across the floor through every hard reversal, which is the one artefact a gait
+ * does not survive. The bound is what leaves the leg able to span its own base. */
+const SLIDE_BASE = .33;
 export const stanceHalfOf = (speed: number, posture: Posture = ALIGNED, base: number) =>
  posture.sideways < 1e-6 ? base
-  : M.lerp(base, Math.max(base, excursionOf(speed, posture) + FOOT_CLEARANCE), posture.sideways);
+  : M.lerp(base, M.clamp(excursionOf(speed, posture) + FOOT_CLEARANCE, base, SLIDE_BASE), posture.sideways);
 
 /** The hip rise at which the drive foot finally leaves the floor. An athlete extends
  * through the ankle and knee with the foot still planted, so a leap does not begin

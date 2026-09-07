@@ -199,7 +199,7 @@ export class MotionTrack {
      const clearOf=(target:V)=>{
       const away=target.clone().sub(new V(...other.foot.point));away.y=0;
       const gap=away.length();
-      if(gap>1e-4 && gap<.17)target.add(away.setLength(.17-gap));
+      if(gap>1e-4 && gap<.20)target.add(away.setLength(.20-gap));
       return target;
      };
      const overextended=new V(...foot.point).distanceTo(pos)>overCap;
