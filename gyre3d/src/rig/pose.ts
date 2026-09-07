@@ -993,7 +993,14 @@ export function solvePose(input: PoseInput): Pose {
 			// athlete's own axis at head height is directly above the joint, and the free
 			// swing it comes from and returns to hangs directly below it.
 			let from = reachToward(shoulder, target, grip(reach ?? releaseOrigin, -.015), holding);
-			from = reachToward(shoulder, from, throwing ? releaseOrigin.clone().addScaledVector(aimGround, .04).add(new V(0, -.02, 0))
+			// The throwing hand goes beside the release point, not onto it. The engine's
+			// release origin is a possession record on the athlete's own vertical axis at
+			// hand height -- the same point `carry.ts` exists because a held ball cannot
+			// sit on -- and it is exactly where the head is: a hand sent there takes the
+			// forearm across the face. The ball is drawn where the hand is over the launch
+			// window and is back on its own flight by the end of it, so it never notices.
+			from = reachToward(shoulder, from, throwing
+				? releaseOrigin.clone().addScaledVector(aimSide, sign * .14).addScaledVector(aimGround, .05).add(new V(0, -.03, 0))
 				: shoulder.clone().addScaledVector(freeGround, .28).addScaledVector(freeSide, sign * .10).add(new V(0, .10, 0)), launch);
 			// A pass finishes across the body and DOWN. The engine's release point is at
 			// 1.70 m, which is above the shoulder, so a third of a metre off it still
