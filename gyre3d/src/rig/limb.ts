@@ -154,13 +154,18 @@ export const SHORT_LEG: Profile = [
 export const CUFF: Profile = [
 	[.298, .0730], [.320, .0738], [.340, .0738], [.352, .0714],
 ];
-/** The hand: a palm that widens to the knuckles and fingers that taper off them, flat
- * front to back the whole way. A hand used to be a ball five centimetres across parked
- * at the IK target, which is neither the size nor the shape of one, and which is the
- * first thing the eye goes to on a carry or a block. */
-export const HAND: Profile = [
-	[.000, .0268, .76], [.140, .0314, .68], [.320, .0370, .60], [.500, .0394, .56],
-	[.680, .0386, .55], [.840, .0346, .55], [.940, .0288, .56], [1.000, .0208, .58],
+/** The palm, wrist to knuckles. A hand used to be a ball five centimetres across parked
+ * at the IK target, which is neither the size nor the shape of one and is the first
+ * thing the eye goes to on a carry or a block. */
+export const PALM: Profile = [
+	[.000, .0268, .76], [.220, .0316, .68], [.520, .0356, .60], [.790, .0384, .56], [1.000, .0396, .54],
+];
+/** Two fingers, off the knuckles. A hand closes at two joints, not one, and it closes in
+ * two halves: the little finger travels furthest and the index least, which is why a
+ * relaxed fist is a wedge rather than a cylinder. One tube for four fingers is a mitten,
+ * and at courtside range a mitten on a ball is the thing the eye goes to instead. */
+export const FINGERS: Profile = [
+	[.000, .0204, .62], [.260, .0200, .60], [.520, .0186, .58], [.800, .0160, .58], [1.000, .0106, .60],
 ];
 /** The thumb, on its own short curve off the side of the palm. */
 export const THUMB: Profile = [

@@ -5,7 +5,7 @@ import { SpineCurve, solvePose } from "./pose";
 import type { Pose, PoseInput } from "./pose";
 import { COLLAR, JERSEY, numberPanel, SHORTS } from "./trunk";
 import { Skin } from "./skin";
-import { ARM, CUFF, HAND, LEG, LimbCurve, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
+import { ARM, CUFF, FINGERS, LEG, LimbCurve, PALM, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
 import { HAIRCUTS, NECK, SKULL, SKULL_LINE } from "./head";
 import { SHOE, SHOE_LINE, SOLE, SOLE_ARC } from "./foot";
 
@@ -82,6 +82,8 @@ export class PlayerModel {
 	private arms = [new LimbCurve(), new LimbCurve()];
 	private palms = [new LimbCurve(), new LimbCurve()];
 	private thumbs = [new LimbCurve(), new LimbCurve()];
+	/** Two per hand: the index-and-middle pair and the ring-and-little pair. */
+	private fingers = [[new LimbCurve(), new LimbCurve()], [new LimbCurve(), new LimbCurve()]];
 	private trunkSkins: Skin[] = [];
 	private legSkins: Skin[][] = [];
 	private armSkins: Skin[][] = [];
@@ -169,8 +171,10 @@ export class PlayerModel {
 				new Skin({ profile: CUFF, radial: 20, flatten: .94, caps: false, drape: [.150, .352, .70] }, shorts, this.root),
 			]);
 			this.handSkins.push([
-				new Skin({ profile: HAND, radial: 14, caps: true }, skin, this.root),
-				new Skin({ profile: THUMB, radial: 10, caps: true }, skin, this.root),
+				new Skin({ profile: PALM, radial: 14, caps: true, bounds: .4 }, skin, this.root),
+				new Skin({ profile: FINGERS, radial: 10, caps: true, bounds: .4 }, skin, this.root),
+				new Skin({ profile: FINGERS, radial: 10, caps: true, bounds: .4 }, skin, this.root),
+				new Skin({ profile: THUMB, radial: 10, caps: true, bounds: .4 }, skin, this.root),
 			]);
 			// The shoe is rigid in its own frame, so its rings are solved once and never
 			// again -- but they are rings, not a capsule with a box under it: see `foot.ts`.
@@ -238,18 +242,28 @@ export class PlayerModel {
 		// not, and every carry and contest offset above was authored against the target.
 		wrist.addScaledVector(along, -.030);
 		const knuckles = wrist.clone().addScaledVector(along, .070);
-		// Fingers fold toward the palm, which is the side the elbow does not point at.
-		const fingers = along.clone().applyAxisAngle(across, -(.14 + curl * 1.62));
-		this.palms[i]!.set(wrist, knuckles, knuckles.clone().addScaledVector(fingers, .082), back, .460);
-		// The thumb leaves the radial edge of the palm and closes across it, a good deal
-		// less than the fingers do: a thumb folded like a finger is a mitten.
+		this.palms[i]!.set(wrist, wrist.clone().lerp(knuckles, .5), knuckles, back, .5);
+		// Fingers fold toward the palm, which is the side the elbow does not point at, and
+		// they fold at two joints. The pair on the little-finger side travels further than
+		// the pair on the index side, which is what makes a relaxed fist a wedge.
 		const radial = across.clone().multiplyScalar(i ? -1 : 1);
+		for (const [pair, offset, deep] of [[0, .0196, 1.00], [1, -.0196, 1.14]] as const) {
+			const root = knuckles.clone().addScaledVector(radial, offset);
+			const first = along.clone().applyAxisAngle(across, -(.10 + curl * 1.22 * deep));
+			const last = along.clone().applyAxisAngle(across, -(.10 + curl * 2.20 * deep));
+			const middle = root.clone().addScaledVector(first, .042).addScaledVector(radial, offset * .10);
+			this.fingers[i]![pair]!.set(root, middle, middle.clone().addScaledVector(last, .044), back, .488);
+		}
+		// The thumb leaves the radial edge of the palm and closes across it, a good deal
+		// less than the fingers do: a thumb folded like a finger is a mitten again.
 		const base = wrist.clone().addScaledVector(along, .032).addScaledVector(radial, .024);
-		const first = base.clone().addScaledVector(along, .030).addScaledVector(radial, .020).addScaledVector(back, -.008);
-		const tip = first.clone().addScaledVector(along.clone().addScaledVector(radial, -.30).addScaledVector(back, -.55 - curl * .70).normalize(), .046);
-		this.thumbs[i]!.set(base, first, tip, back, .46);
+		const knuckle = base.clone().addScaledVector(along, .030).addScaledVector(radial, .020).addScaledVector(back, -.008);
+		const tip = knuckle.clone().addScaledVector(along.clone().addScaledVector(radial, -.30).addScaledVector(back, -.55 - curl * .70).normalize(), .046);
+		this.thumbs[i]!.set(base, knuckle, tip, back, .46);
 		this.handSkins[i]![0]!.update(this.palms[i]!);
-		this.handSkins[i]![1]!.update(this.thumbs[i]!);
+		this.handSkins[i]![1]!.update(this.fingers[i]![0]!);
+		this.handSkins[i]![2]!.update(this.fingers[i]![1]!);
+		this.handSkins[i]![3]!.update(this.thumbs[i]!);
 	}
 	setWireframe(enabled: boolean) {
 		this.root.traverse(o => { if (o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial) o.material.wireframe = enabled; });
