@@ -865,7 +865,7 @@ export function solvePose(input: PoseInput): Pose {
 		// runner's forward hand rises to the chest and stays close; the reach behind the
 		// hip -- which was already right -- is what carries the drive.
 		const flex = (drive > 0 ? drive * mix(.30, mix(.55, .62, sprint), run) : drive * mix(.50, mix(.72, 1.00, sprint), run)) * swagger;
-		const bend = M.clamp((mix(.36, mix(.60, mix(1.02, 1.36, sprint), run), moving)
+		const bend = M.clamp((mix(.52, mix(.60, mix(1.02, 1.36, sprint), run), moving)
 			+ mix(.24, mix(.63, .58, sprint), run) * Math.max(0, driveLag)
 			- mix(.14, mix(.28, .45, sprint), run) * Math.max(0, -driveLag)) * elbowRoom, .10, 2.4);
 		// The forward swing comes across the body and the backswing opens away from it.
@@ -876,8 +876,10 @@ export function solvePose(input: PoseInput): Pose {
 		// same curve the rest of the swing is on rather than a second clock.
 		const cross = (Math.max(0, driveLag) * mix(.07, mix(.16, .21, sprint), run)
 			- Math.max(0, -driveLag) * mix(.02, .06, run)) * moving * mix(1, .10, guard);
-		// A standing athlete carries the elbows clear of the ribs and the hands ahead
-		// of the hip, or the forearms hang straight through the shorts.
+		// A standing athlete carries the elbows clear of the ribs and the hands ahead of
+		// the hip, or the forearms hang straight through the shorts. And a standing
+		// ATHLETE stands ready: thirty degrees of elbow and the hands a little in front,
+		// not the twenty degrees and hanging wrists of somebody queueing.
 		// A leap takes both arms up with it: an athlete who left the floor with their hands
 		// by their hips did not leave it on purpose. A block or a throw claims them below,
 		// and this is what the rest of a leap does with them.
@@ -899,7 +901,7 @@ export function solvePose(input: PoseInput): Pose {
 		// the whole leap was built on.
 		const leading = sign === carrySide(input.id);
 		const swing = armSwing(sign, chestQuat, shoulder,
-			mix(flex + mix(.07, 0, moving), .34, guard) + mix(0, leading ? 2.58 : 2.26, reachUp) + breath * .014,
+			mix(flex + mix(.12, 0, moving), .34, guard) + mix(0, leading ? 2.58 : 2.26, reachUp) + breath * .014,
 			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) - cross + mix(0, .15, reachUp) + breath * .010,
 			mix(.05, .24, run), mix(mix(bend, 1.30, guard), leading ? .30 : .46, reachUp));
 		let target = swing.hand, pole2 = swing.elbow.clone().sub(shoulder);

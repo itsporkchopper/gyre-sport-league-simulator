@@ -13,9 +13,9 @@
  *   node tests/pose.mjs                  the sheet
  *   node tests/pose.mjs steadyRun quarter 1.4 2.0 2.6    one clip, one camera, times
  *
- * `SPEED`, `SIDE` and `NUMBER` override the pace and the kit for a named shot; the
- * sheet's own speeds are per clip, because a walk clip photographed at a run's pace is
- * a run.
+ * `SPEED`, `SIDE` and `NUMBER` override the pace and the kit for a named shot. Without
+ * SPEED a named shot runs at the clip's own speed, because a walk clip photographed at
+ * a run's pace is a picture of neither.
  *
  * Run `npx vite build` first; this photographs `dist/`, not the sources.
  */
@@ -38,8 +38,11 @@ const SHEET = [
 ];
 
 const [clip, camera, ...times] = process.argv.slice(2);
+// A named shot takes the clip's own speed unless SPEED says otherwise; the lab picks
+// that up from the absent parameter. Defaulting it to a number here is how a walk clip
+// gets photographed at a run's pace, which is a picture of neither.
 const shots = clip
-	? times.map(t => [clip, camera ?? "quarter", Number(t), Number(process.env.SPEED ?? 4)])
+	? times.map(t => [clip, camera ?? "quarter", Number(t), process.env.SPEED])
 	: SHEET;
 const output = new URL("../artifacts/pose/", import.meta.url);
 // The whole sheet replaces the whole sheet; a named shot is a second look at one pose
@@ -63,8 +66,9 @@ try {
 	page.on("pageerror", e => errors.push(e.message));
 	page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 	for (const [name, view, time, speed] of shots) {
-		const query = new URLSearchParams({ clip: name, camera: view, time: String(time), speed: String(speed), paused: "1", contacts: "0", treadmill: "0",
+		const query = new URLSearchParams({ clip: name, camera: view, time: String(time), paused: "1", contacts: "0", treadmill: "0",
 			side: process.env.SIDE ?? "home", number: process.env.NUMBER ?? "7" });
+		if (speed !== undefined) query.set("speed", String(speed));
 		await page.goto(`http://127.0.0.1:4178/playerlab.html?${query}`);
 		// The lab paints once the first pose is solved; the readout is the signal.
 		await page.locator("#timecode").waitFor({ timeout: 60000 });
