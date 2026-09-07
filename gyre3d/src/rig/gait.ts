@@ -120,7 +120,11 @@ export function sampleFoot(phase: number, speed: number, posture: Posture = ALIG
  // either of them to running height is the clearest tell that a defender is playing
  // a run animation sideways.
  const clear = M.lerp(1, .34, posture.sideways) * M.lerp(1, .58, posture.backward);
- const lift = contact ? 0 : recovery * M.lerp(.115, M.lerp(.30,.39,sprint),run) * M.smoothstep(speed,0,1.2) * clear;
+ // A sprint's swing knee is a hundred and fifteen degrees at its peak, and the height
+ // the foot is carried at is what sets it. It went down when the swing ankle stopped
+ // being held in a point -- a neutral ankle sits lower, so the leg comes out straighter
+ // -- and three centimetres of clearance puts it back inside its band.
+ const lift = contact ? 0 : recovery * M.lerp(.115, M.lerp(.30,.42,sprint),run) * M.smoothstep(speed,0,1.2) * clear;
  // Positive pitch raises the toe. The render transform keeps the lowest sole corner on its target plane.
  // Only a stride lands on its heel. A slide lands on the outside of the foot and a
  // backpedal on the ball of it, so the heel strike is taken out of both and the
