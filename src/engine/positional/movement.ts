@@ -25,6 +25,7 @@ import type { Side } from "../events";
 import {
 	ACCEL_BASE,
 	ACCEL_GAIN,
+	LEAP_ROOT_SEC,
 	ANCHOR_LEAD_DEG,
 	ARRIVE_TOL,
 	CUT_EVAL_SEC,
@@ -50,6 +51,10 @@ import {
 import { interceptPoint, reachOf } from "../physics/reach";
 import { believedPosition, chooseCut, markerOf } from "./marks";
 import { dist, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
+
+/** What an athlete owing a landing can do with the floor. Not nothing -- a body still
+ * has its momentum -- but not drive off it either, which is the whole price of a leap. */
+const ROOTED_ACCEL = 0.25;
 
 // 0.65 m bodies plus interpolation clearance; at DT a sprinter covers 0.15 m per step, so contact resolves before bodies cross.
 const BODY_DIAMETER_M = 0.68;
@@ -465,12 +470,31 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 				p.target = band.phase === "handoff" ? p.pos : vecOf({ r: state.rs.ringRadiusM + 0.5, bearing: polarOf(p.pos).bearing });
 			}
 		}
+		// Airborne (6.5). A leap is a commitment: the athlete carries the velocity he
+		// left the floor with, steers nothing, and lands owing a beat. Everything below
+		// this -- the targets, the yielding, the acceleration -- is a body pushing on a
+		// floor it is not touching.
+		if (p.air) {
+			// A leap is carried on the running clock, which is the clock the athlete's own
+			// body is on. When it stops the athlete comes down: leaving him in the air for
+			// a stoppage would hold him there for as long as the stoppage lasted, and a
+			// restart that waits for a player who is never going to land never comes.
+			if (!runningClock || state.t >= p.air.fromT + p.air.durationSec) {
+				delete p.air;
+				// Coming down for a whistle is not a landing and is not charged for as one.
+				if (runningClock) p.rootedUntilT = state.t + LEAP_ROOT_SEC;
+				else delete p.rootedUntilT;
+			} else {
+				p.pos = clampPosition(state, p, { x: p.pos.x + p.vel.x * dt, y: p.pos.y + p.vel.y * dt }, p.mode === "carry");
+				continue;
+			}
+		}
 		const inRing = radiusOf(p.pos) <= state.rs.ringRadiusM;
 		let vmax = vmaxOf(p);
 		if (p.isWarden && inRing) vmax = Math.min(vmax, ringCap(p));
 		if (carrierId === p.id) vmax *= CARRY_SPEED_MULT;
 		if (p.mode === "ball") vmax *= Math.max(0.65, Math.min(1, 1 + WORKRATE_CHASE * z50(p.attrs.workRate, centerOf("workRate")) + GROUNDBALL_CHASE * z50(p.attrs.groundBall, centerOf("groundBall"))));
-		const amax = amaxOf(p);
+		const amax = amaxOf(p) * (runningClock && p.rootedUntilT !== undefined && state.t < p.rootedUntilT ? ROOTED_ACCEL : 1);
 		let desired: Vec2 = { x: 0, y: 0 };
 		if (p.target) {
 			const target = routeTarget(state, p, p.target);
@@ -591,6 +615,9 @@ export const integrateMovement = (state: MatchState, dt: number, options: { runn
 export const placeAt = (p: PlayerLive, r: number, bearing: number): void => {
 	p.pos = vecOf({ r, bearing: wrapDeg(bearing) });
 	p.vel = { x: 0, y: 0 };
+	// A restart puts every athlete on the floor: nobody is left mid-leap across a whistle.
+	delete p.air;
+	delete p.rootedUntilT;
 	p.target = null;
 	p.lastBearing = wrapDeg(bearing);
 };

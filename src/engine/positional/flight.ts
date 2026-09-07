@@ -26,8 +26,8 @@ import { contactAt, reachOf, type Reach } from "../physics/reach";
 import { reflect } from "../physics/surfaces";
 import { reachM } from "./actions/shot";
 import { constrainFlight, launchRebound, sampleTrajectory, trajectorySegment } from "./ballMotion";
-import { BLOCK_COR, BLOCK_TANGENT, BOUNCE_TANGENT, FINGER_R, FUMBLE_COR, GROUND_DECEL, HAND_SETTLE_SEC, HAND_SPEED, HAND_UP_M, MARKED_RANGE, PALM_R, PASS_BOUNCES, PLUG_P, REACQUIRE_HAND, TIP_DEFLECT_RAD, WARDEN_SET_RANGE } from "./constants";
-import { dist, onPitchPlayers, otherSide, player, radiusOf, type FlightContactKind, type FlightState, type MatchState, type PlayerLive, type ShotOutcomeKind, type Vec2 } from "./state";
+import { BLOCK_COR, BLOCK_TANGENT, BOUNCE_TANGENT, FINGER_R, FUMBLE_COR, GROUND_DECEL, HAND_SETTLE_SEC, HAND_SPEED, HAND_UP_M, LEAP_ARC_STEP, LEAP_GRAVITY, LEAP_HAND_PENALTY, LEAP_LOAD_SEC, LEAP_MIN_NOTICE, LEAP_REACH_BASE, LEAP_REACH_GAIN, MARKED_RANGE, PALM_R, PASS_BOUNCES, PLUG_P, REACQUIRE_HAND, TIP_DEFLECT_RAD, WARDEN_SET_RANGE } from "./constants";
+import { dist, leapHeightAt, onPitchPlayers, otherSide, player, radiusOf, type FlightContactKind, type FlightState, type MatchState, type PlayerLive, type ShotOutcomeKind, type Vec2 } from "./state";
 
 export type FlightOutcome =
 	/** A shot (or a blocked shot's rebound) through the Window. */
@@ -92,12 +92,78 @@ const roleOf = (f: FlightState, s: MatchState, p: PlayerLive): Candidate["role"]
 	return null;
 };
 
-const handReach = (p: PlayerLive, role: Candidate["role"]): Reach => {
-	if (role === "warden") {
-		const base = reachOf(p.attrs);
-		return { radiusM: reachM(p.attrs) * fatigueEffects(p.fatigue).reachMult, heightM: base.heightM };
+const handReach = (p: PlayerLive, role: Candidate["role"], t: number): Reach => {
+	const base = reachOf(p.attrs);
+	// Whatever the athlete's feet are doing, the hands go up with the body: a leap is
+	// worth exactly the height it has given him at the instant the ball is there.
+	const heightM = base.heightM + leapHeightAt(p, t);
+	if (role === "warden") return { radiusM: reachM(p.attrs) * fatigueEffects(p.fatigue).reachMult, heightM };
+	return { radiusM: base.radiusM, heightM };
+};
+
+/** How high this athlete's leap goes, m, and how long it lasts. One number under
+ * gravity: a peak and an airtime cannot be chosen independently. */
+export const leapArc = (attrs: PlayerLive["attrs"]): { peakM: number; durationSec: number } => {
+	const peakM = LEAP_REACH_BASE + LEAP_REACH_GAIN * (attrs.acceleration / 100);
+	return { peakM, durationSec: 2 * Math.sqrt((2 * peakM) / LEAP_GRAVITY) };
+};
+
+/**
+ * Who leaves the floor on this tick.
+ *
+ * A leap is decided off the read the athlete has already had to make, before the
+ * hands are wanted, and it is not taken back. The arc is walked step by step rather
+ * than asked about only at its top, because an athlete is above his standing reach
+ * for most of a leap and a ball crossing early in one is as gettable as a ball
+ * crossing at the peak. Two questions, in order: is the ball ever inside the hands
+ * the arc would give him, and was it inside the ones he has with his feet down at
+ * any point of it? Nobody leaps for a ball they could simply have taken, and nobody
+ * leaps for one a leap does not reach either -- which is what keeps this off every
+ * contest that was already being resolved correctly.
+ *
+ * Draws nothing. It reads the analytic trajectory, which is known at release, and
+ * the athlete's own velocity, which is what he will still be carrying in the air.
+ */
+export const commitLeaps = (s: MatchState, t: number): void => {
+	const f = s.ball;
+	if (f.kind !== "flight" || !f.trajectory || !f.hands) return;
+	// A leap is carried on the running clock, because that is the clock the athlete's
+	// own body is on. A flight resolved against elapsed seconds is a restart, where
+	// nobody is contesting anything and the two clocks do not agree.
+	if (f.timeBase) return;
+	const touched = new Set((f.contacts ?? []).map((c) => c.by));
+	for (const id of Object.keys(f.hands).sort()) {
+		if (touched.has(id)) continue;
+		const p = s.players.get(id);
+		if (!p || !p.onPitch || p.air || p.dismissed || p.transition || p.excludedUntilT !== null || p.mode === "gate" || p.mode === "off") continue;
+		if (p.rootedUntilT !== undefined && t < p.rootedUntilT) continue;
+		if (t < f.hands[id]! + LEAP_LOAD_SEC) continue;
+		const role = roleOf(f, s, p);
+		if (!role) continue;
+		const standing = handReach(p, role, t);
+		const arc = leapArc(p.attrs);
+		if (t + LEAP_MIN_NOTICE > f.arriveT + EPS) continue;
+		// Both questions are asked against where he will be, which in the air is where
+		// his own velocity puts him: he carries it and steers nothing.
+		const steps = Math.max(2, Math.round(arc.durationSec / LEAP_ARC_STEP));
+		let takeOff: boolean | null = null;
+		for (let i = 1; i < steps && takeOff === null; i++) {
+			const lo = t + (arc.durationSec * (i - 1)) / steps;
+			const hi = t + (arc.durationSec * i) / steps;
+			if (lo > f.arriveT + EPS) break;
+			const at = { x: p.pos.x + p.vel.x * (lo - t), y: p.pos.y + p.vel.y * (lo - t) };
+			const u = i / steps;
+			const raised = { radiusM: standing.radiusM, heightM: standing.heightM + 4 * arc.peakM * u * (1 - u) };
+			for (const seg of f.trajectory) {
+				const a = Math.max(lo, seg.startT);
+				const b = Math.min(hi, seg.endT);
+				if (b < a) continue;
+				if (contactAt(seg, a, b, at, standing) !== null) { takeOff = false; break; }
+				if (contactAt(seg, a, b, at, raised) !== null) { takeOff = true; break; }
+			}
+		}
+		if (takeOff) p.air = { fromT: t, from: { ...p.pos }, peakM: arc.peakM, durationSec: arc.durationSec };
 	}
-	return reachOf(p.attrs);
 };
 
 /** Hand candidates in the slice (t0, t1], earliest first, id order on a tie. */
@@ -111,7 +177,12 @@ const candidates = (s: MatchState, f: FlightState, t0: number, t1: number): Cand
 		if (!p || !p.onPitch || p.dismissed || p.transition || p.excludedUntilT !== null || p.mode === "gate" || p.mode === "off") continue;
 		const role = roleOf(f, s, p);
 		if (!role) continue;
-		const reach = handReach(p, role);
+		// `t0` is this flight's own clock, and the leap height is on the running one.
+		// They are the same clock for every flight that can have a leaper in it: an
+		// elapsed-clock flight is a restart, `commitLeaps` refuses to start a leap on
+		// one, and the integrator has already landed everybody by the time the clock
+		// stopped. Nobody is ever in the air with these two disagreeing.
+		const reach = handReach(p, role, t0);
 		// The hand starts HAND_UP_M out from the body and travels the rest at HAND_SPEED once the player has reacted; a set Warden's arm is already out.
 		const set = role === "warden" && dist(p.pos, player(s, f.by).pos) <= WARDEN_SET_RANGE;
 		const ready = reactAt + (set ? 0 : Math.max(0, reach.radiusM - HAND_UP_M) / HAND_SPEED);
@@ -146,7 +217,9 @@ const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, p
 		const spare = set ? Math.max(HAND_SETTLE_SEC, c.t - reactAt) : c.t - reactAt - travel;
 		// A Warden still reacquiring after a band switch does not know whose hands to read; the arm goes up as fast but lands worse (10.3).
 		const reacquiring = c.role === "warden" && s.t < c.p.reacquireUntilT;
-		const placement = rng.gauss(0, handPlacementSd(c.p.attrs, spare) * (reacquiring ? 1 + REACQUIRE_HAND : 1));
+		// A hand at the top of a leap has no planted foot under it to correct against.
+		const airborne = c.p.air ? 1 + LEAP_HAND_PENALTY : 1;
+		const placement = rng.gauss(0, handPlacementSd(c.p.attrs, spare) * (reacquiring ? 1 + REACQUIRE_HAND : 1) * airborne);
 		const off = Math.abs(placement);
 		if (off >= FINGER_R) {
 			record(f, c.p.id, c.t, "miss");
@@ -185,7 +258,10 @@ const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, p
 			const m = dist(d.pos, c.p.pos);
 			if (m < MARKED_RANGE && (!marker || m < marker.distM)) marker = { distM: m, shadowing: d.attrs.shadowing };
 		}
-		if (rng.chance(catchQuality(c.p.attrs, c.p.fatigue, rel, at.height, moving, marker))) {
+		// A ball taken off the floor is taken worse: there is no second hand to bring to
+		// it and no base to absorb it on. The leap bought the contact, not the catch.
+		const clean = catchQuality(c.p.attrs, c.p.fatigue, rel, at.height, moving, marker);
+		if (rng.chance(c.p.air ? clean / (clean + (1 - clean) * (1 + LEAP_HAND_PENALTY)) : clean)) {
 			record(f, c.p.id, c.t, "catch");
 			truncateAt(f, c.t);
 			return { outcome: { kind: "caught", by: c.p.id }, changed: true };
@@ -201,7 +277,7 @@ const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, p
 	// An interceptor's hand on a pass: the hand must land on the ball's line, then take it.
 	const reactAt = f.hands![c.p.id]!;
 	const spare = c.t - reactAt - Math.max(0, c.reach.radiusM - HAND_UP_M) / HAND_SPEED;
-	const placement = Math.abs(rng.gauss(0, laneHandSd(c.p.attrs, spare)));
+	const placement = Math.abs(rng.gauss(0, laneHandSd(c.p.attrs, spare) * (c.p.air ? 1 + LEAP_HAND_PENALTY : 1)));
 	if (placement >= FINGER_R) {
 		record(f, c.p.id, c.t, "miss");
 		return { outcome: null, changed: false };

@@ -36,6 +36,15 @@ export interface PlayerLive {
 	mode: PlayerMode;
 	/** Physical gate travel is independent of eligibility to play the ball. */
 	transition?: "entering" | "leaving";
+	/** A leap in progress (6.5): when the athlete left the floor, from where, how
+	 * high the arc goes and how long it lasts. Absent is an athlete on the floor,
+	 * which is every athlete on almost every tick, and every term keyed on it is an
+	 * exact no-op there. Peak and duration are one number under gravity; both are
+	 * carried so nothing has to re-derive the other. */
+	air?: { fromT: number; from: Vec2; peakM: number; durationSec: number };
+	/** An athlete who has just landed cannot drive off the floor again until this
+	 * instant. The price of a leap is the ground given up coming down from it. */
+	rootedUntilT?: number;
 	attrs: GyreAttributes;
 	fatigue: number;
 	orbitLoadRevs: number;
@@ -327,3 +336,18 @@ export const secondsLeftMatch = (state: MatchState): number => {
 
 export const isClutch = (state: MatchState, clutchSec: number, clutchMargin: number): boolean =>
 	state.sudden || (state.turn === state.rs.turns && state.clock <= clutchSec && Math.abs(state.score[0] - state.score[1]) <= clutchMargin);
+
+/**
+ * How far off the floor this athlete is at `t`, m. Zero for anyone on it.
+ *
+ * The arc is the real parabola for the height the leap was taken at, so the hands
+ * are at the top for an instant and the athlete is on the way down for half of it.
+ * A leap whose top could be held would be a lift, and would beat every ball in the
+ * air rather than the one it was timed at.
+ */
+export const leapHeightAt = (p: PlayerLive, t: number): number => {
+	const air = p.air;
+	if (!air) return 0;
+	const u = (t - air.fromT) / air.durationSec;
+	return u <= 0 || u >= 1 ? 0 : 4 * air.peakM * u * (1 - u);
+};

@@ -42,7 +42,7 @@ import { flatThrow, perturbLaunch, segmentFromVelocity, solveLaunch, solveWallAi
 import { firstSurfaceHit, reflect } from "../physics/surfaces";
 import { BALL_RADIUS, HAND_HEIGHT, canContactBall, constrainFlight, launchRebound, sampleBall, sampleTrajectory, trajectorySegment, windowPoint } from "./ballMotion";
 import { shotProbabilities, reachM } from "./actions/shot";
-import { passHands, shotHands, stepFlight, type FlightOutcome } from "./flight";
+import { commitLeaps, passHands, shotHands, stepFlight, type FlightOutcome } from "./flight";
 import {
 	ADVANTAGE_SEC,
 	BALL_GROUND_HZ,
@@ -884,6 +884,10 @@ export class MatchLoop {
 		if (s.ball.kind !== "flight") return;
 		const f = s.ball;
 		const ctx = { by: f.by, side: f.side, intended: f.intended, copingBearing: f.copingBearing, resolution: f.resolution };
+		// Who leaves the floor for this ball, before anyone's hands are asked about it.
+		// The decision is a half airtime early by construction, so it cannot be taken
+		// on the frame the ball arrives, and it draws nothing.
+		commitLeaps(s, t0);
 		const step = stepFlight(s, rng, t0, t1);
 		if (step.plugging) {
 			// The arm was inside the Throat: Plugging, major, always; the shot is dead (5.4, B.7).

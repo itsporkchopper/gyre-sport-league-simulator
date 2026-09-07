@@ -405,3 +405,47 @@ export const INTERCEPT_SKILL = 0.04;
 export const INTERCEPT_KNOCK = 0.5;
 /** Softness of the estimator's reach races, s: the physics is a step, the price is a logistic. */
 export const RACE_SOFT = 0.05;
+
+/**
+ * The leap (TDD 6.5).
+ *
+ * The engine had no vertical at all. A ball above BALL_CONTACT_HEIGHT passed
+ * over every athlete standing under it -- sixteen per cent of all flight time,
+ * about thirty-five balls a match with a player already in the right place --
+ * and section 6.5, a law entirely about jumping, had nothing to rule on.
+ *
+ * A leap here is one commitment and one price. The commitment is made a half
+ * airtime before the hands are wanted, off a read the athlete has already had
+ * to make, and it cannot be taken back: an athlete in the air steers nothing.
+ * The price is the beat owed on landing and a hand that places worse at full
+ * stretch than it does over a planted foot. Nobody leaps for a ball they could
+ * have taken standing, which is what keeps the layer off the ninety-eight per
+ * cent of contests that were already right.
+ */
+/** How far off the floor a leap takes the hands, m, at a zero and a full
+ * acceleration rating. A game leap is a timed one, not a maximal one: an
+ * athlete's standing vertical is higher than the top of this range. */
+export const LEAP_REACH_BASE = 0.26;
+export const LEAP_REACH_GAIN = 0.34;
+/** The crouch a leap is loaded out of, s. A hand does not go up through the
+ * ceiling on the same instant it decides to, and below this much warning the
+ * ball is simply over the athlete. */
+export const LEAP_LOAD_SEC = 0.1;
+/** The least warning a leap is worth taking on, s: a decision made later than
+ * this before the ball arrives is a leap that leaves the floor after the play. */
+export const LEAP_MIN_NOTICE = 0.07;
+/** How finely the arc is walked when deciding, s. The hands rise and fall through
+ * it, so the question "is the ball ever inside them" is asked step by step; one
+ * simulation tick is finer than any hand moves. */
+export const LEAP_ARC_STEP = 0.04;
+/** What a hand at the top of a leap costs, as a share added to its placement
+ * spread. Nobody catches as cleanly off the floor as over a planted foot. */
+export const LEAP_HAND_PENALTY = 0.35;
+/** The beat owed on landing, s, over which the athlete cannot drive off the
+ * floor again. The price of a leap is not the leap, it is the ground given up
+ * coming down from it. */
+export const LEAP_ROOT_SEC = 0.22;
+/** Gravity, m/s^2. The arc is the real parabola for the height: airtime and
+ * peak are one number, not two, and pretending otherwise would put an athlete
+ * at the top of a jump for as long as the model found convenient. */
+export const LEAP_GRAVITY = 9.81;
