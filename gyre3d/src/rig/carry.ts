@@ -16,8 +16,19 @@
 import { MathUtils as M, Vector3 as V } from "three";
 import { BALL_HAND_HEIGHT } from "../../../src/engine/positional/constants";
 import { phaseOffset } from "./gait";
+import { RIG } from "./dimensions";
 
 const HOLD = new V(0, BALL_HAND_HEIGHT, 0);
+/** The skull's own centre, and how far a drawn ball has to stay off it.
+ *
+ * A high catch arrives on the athlete's vertical axis above the head and the hold point
+ * is on that same axis below it, so the straight line between them runs through the
+ * skull: for a tenth of a second the ball was inside the head, and the neck spent that
+ * tenth trying to duck out from under a ball it could not get out from under, at a
+ * thousand degrees a second. A catch comes down in FRONT of the face, which is the one
+ * direction a pair of hands can bring it, and this is the only place that can say so --
+ * the ball mesh and the rig both read the offset, so correcting it here corrects both. */
+const SKULL = new V(0, RIG.standHip + RIG.torso + RIG.headOffset, 0), SKULL_ROOM = .30;
 /** Two hands at the chest, and one hand at the ribs once the athlete is running. */
 const CRADLE = { lateral: 0, rise: -.34, ahead: -.26 }, TUCKED = { lateral: .19, rise: -.50, ahead: -.12 };
 
@@ -46,5 +57,12 @@ export function carryFrame(id: string, ball: V, speed: number, gather = 1): Carr
 	const offset = new V(side * TUCKED.lateral * tuck,
 		M.lerp(CRADLE.rise, TUCKED.rise, tuck),
 		M.lerp(CRADLE.ahead, TUCKED.ahead, tuck)).multiplyScalar(settle);
+	const off = ball.clone().add(offset).sub(SKULL), room = off.length();
+	if (room < SKULL_ROOM) {
+		// Out of the skull along the line it is already off it, biased hard forward: a ball
+		// exactly on the axis has no such line, and forward is where the hands are.
+		const out = room > 1e-4 ? off.divideScalar(room) : new V(0, 0, -1);
+		offset.addScaledVector(out.setZ(out.z - .9).normalize(), SKULL_ROOM - room);
+	}
 	return { offset, settle, tuck: tuck * settle, side };
 }

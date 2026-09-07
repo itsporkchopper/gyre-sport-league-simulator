@@ -381,6 +381,34 @@ describe("nothing moves faster than a body can",()=>{
    }
   }
  });
+  // Points alone do not see a segment turning on the spot. A head is a sphere on the end
+ // of a neck: it can spin through a half-turn without its centre travelling far enough
+ // for any speed bound above to notice, and a high gather had one doing a thousand
+ // degrees a second -- nearly three revolutions -- while its centre moved two
+ // centimetres. Pelvic and thoracic axial rotation peak near 400 deg/s in a sprint and
+ // higher in a throw, where the thorax is the whip; a head turns to look at something at
+ // 500 to 700, and past that it is not looking, it is being spun.
+ const TURNS: [string, (p:ReturnType<typeof solvePose>)=>Quaternion, number][] = [
+  ["pelvis", p=>p.pelvisQuat, 450], ["chest", p=>p.chestQuat, 700], ["head", p=>p.headQuat, 650],
+ ];
+ const spin = (a:Quaternion,b:Quaternion) => 2*Math.acos(Math.min(1,Math.abs(a.dot(b))))*120*180/Math.PI;
+ it("turns no segment faster than the joint under it can",()=>{
+  const seen = (get:(t:number)=>ReturnType<typeof solvePose>, from:number, to:number, tag:(t:number)=>string) => {
+   let previous:ReturnType<typeof solvePose>|undefined;
+   for(let f=from;f<=to;f++){
+    const p=get(f/120);
+    if(previous)for(const [name,pick,limit] of TURNS)
+     expect(spin(pick(p),pick(previous)),`${tag(f/120)} ${name}`).toBeLessThan(limit);
+    previous=p;
+   }
+  };
+  for(const who of ['turn-audit','p-1','p-2','p-4']){
+   for(const clip of Object.keys(SCENARIOS))
+    seen(t=>solvePose(sampleScenario(clip,t,SPEED[clip]??4,who).input),60,8*120,t=>`${clip} ${who}@${t.toFixed(2)}`);
+   for(const clip of Object.keys(CLIPS)) if(!(clip in SCENARIOS))
+    seen(t=>solvePose(sampleClip(clip,t,CLIPS[clip]!.speed,who).input),0,2*120,t=>`${clip} ${who}@${t.toFixed(2)}`);
+  }
+ });
  it.each(Object.keys(SCENARIOS))("keeps every joint of %s inside a limb's own top speed",clip=>{
   const speed=SPEED[clip]??4;
   // From half a second in. The track seeds its step plans on the first frame it sees an
@@ -442,7 +470,7 @@ describe("the body does not pass through itself",()=>{
   if(t<0){t=0;s=clamp(-d/a);}else if(t>1){t=1;s=clamp((b-d)/a);}
   return a0.clone().addScaledVector(u,s).distanceTo(b0.clone().addScaledVector(v,t));
  };
- const audit=(p:ReturnType<typeof solvePose>,tag:string)=>{
+ const audit=(p:ReturnType<typeof solvePose>,tag:string,holding=true)=>{
   for(let i=0;i<2;i++) for(const u of [0,.25,.5,.75,1])
    expect(buried(p,p.elbows[i]!.clone().lerp(p.hands[i]!,u)),`${tag} forearm ${i} at ${u}`).toBeLessThan(0);
   // Two shoes are twelve centimetres wide. Feet both on the floor may not share ground,
@@ -467,6 +495,14 @@ describe("the body does not pass through itself",()=>{
   // centimetres of daylight through a pair of shins that were touching.
   expect(between(p.knees[0]!,p.ankles[0]!,p.knees[1]!,p.ankles[1]!),`${tag} shins`).toBeGreaterThan(.10);
   expect(between(p.hips[0]!,p.knees[0]!,p.hips[1]!,p.knees[1]!),`${tag} thighs`).toBeGreaterThan(.10);
+  // And the ball the athlete is holding is not inside their head. The engine's held-ball
+  // point is on the athlete's own vertical axis and a high catch arrives on that axis
+  // above the head, so the line from one to the other runs through the skull: the drawn
+  // ball spent a tenth of a second inside it while the neck tried to duck out from under
+  // a ball it could not get out from under. See `rig/carry.ts`.
+  // Only where the ball is still in the hands: through a release `carry` is where it
+  // was at the release frame, and the ball itself has left along its own trajectory.
+  if(p.carry && holding) expect(p.carry.distanceTo(p.head),`${tag} held ball to the head`).toBeGreaterThan(.20);
  };
  it.each(Object.keys(SCENARIOS))("keeps %s out of itself",clip=>{
   for(const who of ['solid','p-2','p-5'])
@@ -477,6 +513,7 @@ describe("the body does not pass through itself",()=>{
   "keeps the %s action out of itself",clip=>{
   for(const who of ['solid','p-2','p-5'])
    for(let f=0;f<=2*120;f+=2)
-    audit(solvePose(sampleClip(clip,f/120,CLIPS[clip]!.speed,who).input),`${clip} ${who}@${(f/120).toFixed(2)}`);
+    audit(solvePose(sampleClip(clip,f/120,CLIPS[clip]!.speed,who).input),`${clip} ${who}@${(f/120).toFixed(2)}`,
+     !["pass","shot","wallPass","releaseRecover"].includes(clip));
  });
 });

@@ -121,7 +121,12 @@ pelvis; `the body does not pass through itself` puts every point of both forearm
 against the trunk's own rings and the skull, both shoes against each other, and
 each leg against the other -- as the true distance between the two segments, not
 between points at the same height on each, which reported five centimetres of
-daylight through a pair of shins that were touching.
+daylight through a pair of shins that were touching -- and the ball the athlete
+is holding against their own skull. `turns no segment faster than the joint
+under it can` is the same question about rotation, which points cannot see: a
+head is a sphere on the end of a neck and can spin through a half-turn while its
+centre moves two centimetres, and a high gather had one doing a thousand degrees
+a second.
 
 ## Verification
 

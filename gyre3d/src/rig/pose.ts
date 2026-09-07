@@ -103,6 +103,8 @@ const HAND_CLEARANCE = .168;
  * degrees into a drive gets a head planted vertically above the ribs and seventeen
  * centimetres of neck stretched forward to reach it. */
 const NECK_FOLLOW = .35;
+/** How far a neck turns the head off the chest, in any direction. */
+const NECK_RANGE = .30;
 /** Lean angles are atan(a/g); this is the g. */
 const GRAVITY = 9.81;
 /** Pitch leans the segment forward, yaw carries the right side forward, roll lifts
@@ -359,6 +361,13 @@ export function solvePose(input: PoseInput): Pose {
 	// also the thing with the most ground to cover; they lead, and the trunk, the base
 	// and the hands follow on the curve that keeps the whole reach smooth.
 	const stooping = M.smoothstep(input.gather ?? 1, 0, .52);
+	// And the hands sooner than any of it. A catch is hands first: the engine's gather
+	// starts at the touch, so the ball is already ON the hands at nought, and the arms
+	// were arriving on the same slow curve as the trunk -- a metre of daylight between
+	// the hands and the ball through the first half of every gather, an athlete standing
+	// with its arms down while a ball flew into its chest. Absent, this is 1 and the
+	// carry is the carry it always was.
+	const catching = M.smoothstep(input.gather ?? 1, 0, .46);
 	// A contest is thrown up and then recovered from, and the engine gives the whole
 	// thing a quarter of a second. Held at full strength from the first frame, the arms
 	// went from a ready stance to fully overhead between two frames -- a hundred and
@@ -861,10 +870,21 @@ export function solvePose(input: PoseInput): Pose {
 		// Watch the ball, but within a neck's range: a deep fold puts the head past the
 		// ball, and an unclamped look-at would spin it round to stare backwards.
 		if (weight < 1e-6) continue;
+		// A target on the athlete's own vertical axis has no bearing. The arctangent of
+		// two numbers that are both nearly zero is not a direction, it is the noise
+		// between them, and a ball passing overhead into a high gather spun the head at a
+		// thousand degrees a second on its way through. Where there is no bearing to read
+		// the head keeps the chest's, and the tip takes it up to the ball, which is what
+		// looking straight up is.
 		const to = gaze.clone().sub(head).applyQuaternion(chestQuat.clone().invert());
-		const turn = M.clamp(Math.atan2(-to.x, -to.z), -.80, .80);
+		const turn = M.clamp(Math.atan2(-to.x, -to.z), -.80, .80) * M.smoothstep(Math.hypot(to.x, to.z), .05, .18);
 		const tip = M.clamp(Math.atan2(to.y, Math.hypot(to.x, to.z)), -.50, .45);
-		headQuat.slerp(chestQuat.clone().multiply(orient(-tip, turn, 0)), weight);
+		// And a ball already at the face is not tracked by the neck. Close in, a hand's
+		// width of ball travel is tens of degrees of elevation, and the head chased a high
+		// gather through its own face at a thousand degrees a second on the way past. The
+		// eyes do that part; a neck this close has nothing left to add.
+		headQuat.slerp(chestQuat.clone().multiply(orient(-tip, turn, 0)),
+			weight * M.smoothstep(to.length(), .20, .50));
 		seat();
 	}
 	if (reach && shielding > 1e-6) {
@@ -880,10 +900,28 @@ export function solvePose(input: PoseInput): Pose {
 			const crowding = HEAD_CLEARANCE - moved.distanceTo(reach);
 			if (crowding <= 0) break;
 			const from = moved.clone().sub(chest).normalize();
-			const away = moved.clone().sub(reach); away.y = Math.max(away.y, .05); away.normalize();
+			// A ball on the head's own vertical line offers no direction to move away along:
+			// the horizontal between them is two small numbers, and which side of the face
+			// the head chose came out of the noise between them. A high gather brings the
+			// ball down that line, and the head swung through a thousand degrees a second
+			// picking sides as it came. There is one direction always available and always
+			// right, and it is back: a head with a ball in its face pulls away from it
+			// rather than deciding which cheek to offer.
+			const away = moved.clone().sub(reach);
+			away.addScaledVector(axisOf(chestQuat, new V(0, 0, 1)),
+				(1 - M.smoothstep(Math.hypot(away.x, away.z), .05, .20)) * .34);
+			away.y = Math.max(away.y, .05); away.normalize();
 			clear.premultiply(new Q().setFromUnitVectors(from, from.clone().lerp(away, M.clamp(crowding * 4, 0, .55)).normalize()));
 			moved.copy(chest).addScaledVector(axisOf(chestQuat.clone().slerp(clear, NECK_FOLLOW), UP), RIG.headOffset);
 		}
+		// And a neck is not a gimbal. The engine parks a held ball on the athlete's own
+		// vertical axis at head height, which is inside the skull: the constraint above can
+		// never satisfy itself there, so it saturates, and the head answered by swinging
+		// through whatever angle four passes of a saturated correction asked for -- a
+		// thousand degrees a second on the way through a high gather. However crowded the
+		// head is, the most it can do is turn as far as a neck turns.
+		const spun = 2 * Math.acos(M.clamp(Math.abs(headQuat.dot(clear)), -1, 1));
+		if (spun > NECK_RANGE) clear.copy(headQuat.clone().slerp(clear, NECK_RANGE / spun));
 		headQuat.slerp(clear, shielding);
 		seat();
 	}
@@ -1116,7 +1154,7 @@ export function solvePose(input: PoseInput): Pose {
 			// athlete breaks into a run. Welding both hands to the possession point was
 			// what left a carrier sprinting with no arm swing whatsoever -- .001 m of
 			// hand travel over a full cycle at 7 m/s, against .908 m when running free.
-			const holding = (sign === carry.side ? 1 : 1 - carry.tuck) * settling;
+			const holding = (sign === carry.side ? 1 : 1 - carry.tuck) * catching;
 			// The carrying elbow tucks in to the ribs as the cradle becomes a tuck.
 			const cradle = axisOf(chestQuat, new V(sign * mix(.62, .34, carry.tuck), mix(-.72, -.92, carry.tuck), mix(.42, .26, carry.tuck)));
 			target = reachToward(shoulder, target, grip(reach, -.015), holding);
