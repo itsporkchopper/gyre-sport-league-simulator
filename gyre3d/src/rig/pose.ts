@@ -360,7 +360,19 @@ export function solvePose(input: PoseInput): Pose {
 	 * that is the whole difference between the two. So the arms are up while the leap is
 	 * happening either side of the floor -- rising through the drive, coming down through
 	 * the absorption -- and exactly down for anybody who is simply standing on it. */
-	const reachUp = M.smoothstep(lift + Math.abs(liftRate) * .030, 0, .46);
+	//
+	// The band is the arc rather than a quarter of it, and the rate's share of it is
+	// small. The engine gives a leap no crouch at all -- `leapHeightAt` is a bare
+	// parabola, so the hips are at three and a half metres a second on the frame the feet
+	// leave -- and the rate is exactly the term that is largest there. Weighted as it was,
+	// the arms went up a metre and a half in a hundred and thirty milliseconds: eighteen
+	// metres a second of hand, the fastest thing in the rig by a factor of two, and all of
+	// it inside the first fifth of a leap that lasts six-tenths of a second. Read off the
+	// height, with a smoothstep whose slope is zero exactly where the hips are quickest,
+	// the same raise is spread over the whole ascent, which is where an arm spends it.
+	// What is left of the rate is a little lead, and what keeps the arms up through an
+	// absorption instead of dropping them the moment the hips stop rising.
+	const reachUp = M.smoothstep(lift + Math.abs(liftRate) * .012, 0, .50);
 	// Lean. Ground reaction is the only thing that can change a body's momentum, so an
 	// athlete speeding up, stopping or turning has to carry their mass off the line of
 	// their feet by exactly the angle the acceleration asks for. A runner rounding a
