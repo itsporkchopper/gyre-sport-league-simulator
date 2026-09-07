@@ -43,5 +43,5 @@ export const COLLAR: Profile = [
  * itself, four millimetres proud of the jersey it is printed on, so it wraps the ribs
  * and bends with them. */
 export const numberPanel = (back: boolean): SkinOptions => back
-	? { profile: [[.250, .1926], [.295, .2014], [.340, .2091], [.385, .2157], [.430, .2210]], radial: 14, flatten: .66, from: -.62, to: .62 }
-	: { profile: [[.302, .2020], [.336, .2088], [.370, .2136], [.400, .2176]], radial: 12, flatten: .66, from: Math.PI - .44, to: Math.PI + .44 };
+	? { profile: [[.270, .1966], [.315, .2048], [.360, .2125], [.405, .2181], [.450, .2226]], radial: 14, flatten: .66, from: -.62, to: .62 }
+	: { profile: [[.330, .2074], [.366, .2124], [.404, .2168], [.436, .2200]], radial: 12, flatten: .66, from: Math.PI - .44, to: Math.PI + .44 };

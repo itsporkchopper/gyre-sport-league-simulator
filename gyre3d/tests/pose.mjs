@@ -13,6 +13,10 @@
  *   node tests/pose.mjs                  the sheet
  *   node tests/pose.mjs steadyRun quarter 1.4 2.0 2.6    one clip, one camera, times
  *
+ * `SPEED`, `SIDE` and `NUMBER` override the pace and the kit for a named shot; the
+ * sheet's own speeds are per clip, because a walk clip photographed at a run's pace is
+ * a run.
+ *
  * Run `npx vite build` first; this photographs `dist/`, not the sources.
  */
 import { chromium } from "playwright";
@@ -59,7 +63,8 @@ try {
 	page.on("pageerror", e => errors.push(e.message));
 	page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 	for (const [name, view, time, speed] of shots) {
-		const query = new URLSearchParams({ clip: name, camera: view, time: String(time), speed: String(speed), paused: "1", contacts: "0", treadmill: "0" });
+		const query = new URLSearchParams({ clip: name, camera: view, time: String(time), speed: String(speed), paused: "1", contacts: "0", treadmill: "0",
+			side: process.env.SIDE ?? "home", number: process.env.NUMBER ?? "7" });
 		await page.goto(`http://127.0.0.1:4178/playerlab.html?${query}`);
 		// The lab paints once the first pose is solved; the readout is the signal.
 		await page.locator("#timecode").waitFor({ timeout: 60000 });

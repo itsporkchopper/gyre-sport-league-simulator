@@ -48,20 +48,26 @@ const LEG_SPLIT = splitOf(RIG.thigh, RIG.shin), ARM_SPLIT = splitOf(RIG.upperArm
 /** A shirt number fills the panel it is printed on.
  *
  * The shared text texture draws into a canvas twice as wide as it is tall, so a single
- * digit occupied about a fifth of its width and the panel then stretched the empty rest
- * of it across the athlete's back: the number came out a third of the size a shirt
- * number is, and read at any distance as a smudge. This one is square and the glyph is
- * drawn to fill it. */
-function numberTexture(number: number) {
+ * digit occupied about a fifth of its width and the panel stretched the empty rest of it
+ * across the athlete's back: a third of the size a shirt number is, and a smudge at any
+ * distance. And a panel is not square either -- the back one is a third wider than it is
+ * tall -- so a square canvas stretched onto it came out with the digits a third too wide
+ * and the tracking to match. The glyph is measured and drawn pre-compressed by the
+ * panel's own aspect, so what lands on the shirt is the shape the typeface has.
+ */
+function numberTexture(number: number, aspect: number) {
 	const canvas = document.createElement("canvas");
 	canvas.width = canvas.height = 256;
 	const ctx = canvas.getContext("2d")!;
 	const text = String(number).padStart(2, "0");
+	const face = (size: number) => `600 ${size}px "Avenir Next", sans-serif`;
+	ctx.font = face(200);
+	// Fit the width once the panel has stretched it back out, and never past the height.
+	const size = Math.min(196, 200 * (.86 * 256 * aspect) / ctx.measureText(text).width);
+	ctx.font = face(size);
 	ctx.fillStyle = "#f7f1e6"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-	// Two digits run wider than they are tall and one does not, so the size is set by
-	// whichever way round the glyph actually runs rather than by one constant for both.
-	ctx.font = `600 ${text.length > 1 ? 150 : 232}px "Avenir Next", sans-serif`;
-	ctx.fillText(text, 128, 134);
+	ctx.translate(128, 134); ctx.scale(1 / aspect, 1);
+	ctx.fillText(text, 0, 0);
 	const texture = new T.CanvasTexture(canvas);
 	texture.colorSpace = T.SRGBColorSpace; texture.anisotropy = 4;
 	return texture;
@@ -102,13 +108,18 @@ export class PlayerModel {
 		this.root.add(this.head);
 		// The kit is rings of one curve rather than three solids hung off one origin: see
 		// `trunk.ts` for what the old waist did the moment the shoulders turned.
-		const print = new T.MeshBasicMaterial({ map: numberTexture(number), transparent: true });
+		// A number is a panel, and the two panels are different shapes.
+		const printed = (back: boolean) => {
+			const panel = numberPanel(back), rings = panel.profile;
+			const across = 2 * rings[0]![1] * Math.sin((panel.to! - panel.from!) / 2);
+			return new Skin(panel, new T.MeshBasicMaterial({
+				map: numberTexture(number, across / (rings.at(-1)![0] - rings[0]![0])), transparent: true }), this.root);
+		};
 		this.trunkSkins.push(new Skin({ profile: SHORTS, radial: 26, flatten: .66 }, shorts, this.root));
 		// The jersey hem is loose and the waistband under it is not.
 		this.trunkSkins.push(new Skin({ profile: JERSEY, radial: 30, flatten: .66, drape: [.235, .020, .34] }, jersey, this.root));
 		this.trunkSkins.push(new Skin({ profile: COLLAR, radial: 26 }, shorts, this.root));
-		this.trunkSkins.push(new Skin(numberPanel(true), print, this.root));
-		this.trunkSkins.push(new Skin(numberPanel(false), print, this.root));
+		this.trunkSkins.push(printed(true), printed(false));
 		// The neck spans collar to skull in world space: a stabilised head no longer
 		// carries its own neck away from the collar it is supposed to sit in.
 		this.neck = new Skin({ profile: NECK, radial: 16, caps: false }, skin, this.root);
