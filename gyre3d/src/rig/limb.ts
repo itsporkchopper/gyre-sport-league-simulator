@@ -108,7 +108,7 @@ export const splitOf = (upper: number, lower: number) => upper / (upper + lower)
  * than the bone. Both are deeper than they are wide, which is the difference between a
  * leg and a table leg. */
 export const LEG: Profile = [
-	[.000, .0985, .96], [.070, .0958, .96], [.160, .0910, .95], [.260, .0846, .94],
+	[.000, .0902, .96], [.070, .0932, .96], [.160, .0904, .95], [.260, .0846, .94],
 	[.350, .0782, .93], [.430, .0716, .95], [.478, .0672, .99], [.503, .0680, 1.02],
 	[.532, .0648, 1.02], [.572, .0672, 1.06], [.622, .0714, 1.10], [.672, .0688, 1.08],
 	[.730, .0596, 1.02], [.800, .0500, .98], [.870, .0424, .95], [.935, .0378, .92],
@@ -122,12 +122,14 @@ export const ARM: Profile = [
 	[.552, .0498, 1.04], [.610, .0492, 1.02], [.690, .0442, .96], [.780, .0378, .88],
 	[.870, .0322, .80], [.940, .0288, .74], [1.000, .0272, .70],
 ];
-/** The sleeve, and the deltoid it is stretched over. It starts above the shoulder joint
- * so the cap closes over the top of the arm rather than meeting the trunk at a ring. */
+/** The sleeve, and the deltoid it is stretched over. The cap closes over the top of the
+ * arm within three centimetres of the joint rather than rising clear of the jersey and
+ * stopping: a cap still wider than the yoke where it ends leaves a step there, and that
+ * step is what made the shoulders read as pads sewn into the shirt. */
 export const SLEEVE: Profile = [
-	[-.170, .0300], [-.135, .0560], [-.090, .0748], [-.040, .0846],
-	[.010, .0872], [.075, .0846], [.150, .0790], [.235, .0742],
-	[.300, .0714], [.335, .0722], [.352, .0700],
+	[-.104, .0070], [-.092, .0262], [-.076, .0412], [-.055, .0550],
+	[-.028, .0682], [.010, .0780], [.075, .0798], [.150, .0762],
+	[.235, .0716], [.300, .0688], [.336, .0698], [.352, .0674],
 ];
 /** The leg of a pair of shorts: a loose tube that leaves the thigh well before the knee
  * and flares as it goes, so the hem stands off the leg rather than gripping it. It runs

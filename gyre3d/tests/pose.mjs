@@ -53,7 +53,7 @@ const errors = [];
 try {
 	await until(async () => { if (server.exitCode !== null) throw new Error(log); try { return (await fetch("http://127.0.0.1:4178/")).ok; } catch { return false; } });
 	browser = await chromium.launch({ headless: true, args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
-	const page = await browser.newPage({ viewport: { width: 900, height: 900 }, deviceScaleFactor: 1 });
+	const page = await browser.newPage({ viewport: { width: 1180, height: 1060 }, deviceScaleFactor: 2 });
 	page.on("pageerror", e => errors.push(e.message));
 	page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 	for (const [name, view, time, speed] of shots) {

@@ -6,6 +6,7 @@ import type { Pose, PoseInput } from "./pose";
 import { JERSEY, numberPanel, SHORTS } from "./trunk";
 import { Skin } from "./skin";
 import { ARM, HAND, LEG, LimbCurve, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
+import { HAIR_BACK, HAIR_CAP, NECK, SKULL, SKULL_LINE } from "./head";
 
 /** Production geometry, shared verbatim by the broadcast and Player Lab.
  *
@@ -56,7 +57,8 @@ export class PlayerModel {
 	private legSkins: Skin[][] = [];
 	private armSkins: Skin[][] = [];
 	private head = new T.Group();
-	private neck: T.Mesh;
+	private neck: Skin;
+	private throat = new LimbCurve();
 	private shoes: T.Mesh[] = [];
 	private handSkins: Skin[][] = [];
 	private bands: Skin[] = [];
@@ -75,15 +77,37 @@ export class PlayerModel {
 		this.trunkSkins.push(new Skin({ profile: JERSEY, radial: 30, flatten: .66 }, jersey, this.root));
 		this.trunkSkins.push(new Skin(numberPanel(true), print, this.root));
 		this.trunkSkins.push(new Skin(numberPanel(false), print, this.root));
-		// The neck spans chest to head in world space: a stabilised head no longer
+		// The neck spans collar to skull in world space: a stabilised head no longer
 		// carries its own neck away from the collar it is supposed to sit in.
-		this.neck = mesh(new T.CylinderGeometry(.062, .082, 1, 16), skin, this.root);
-		mesh(new T.SphereGeometry(.133, 24, 20), skin, this.head).scale.set(.96, 1.08, .97);
-		mesh(new T.SphereGeometry(.136, 24, 12, 0, Math.PI * 2, 0, Math.PI * .43), hair, this.head).scale.set(.96, 1.08, .97);
-		mesh(new T.SphereGeometry(.025, 12, 10), skin, this.head, [0, -.007, -.125]).scale.set(.7, 1, 1.1);
+		this.neck = new Skin({ profile: NECK, radial: 16, caps: false }, skin, this.root);
+		// Crown, chin, jaw and occiput, on a centreline that is not straight: see `head.ts`.
+		for (const [profile, mat, options] of [
+			[SKULL, skin, { radial: 26 }],
+			[HAIR_CAP, hair, { radial: 26 }],
+			// The back two thirds only, because a hairline is high at the brow and low at
+			// the nape and one stack of level rings can only cut it flat.
+			[HAIR_BACK, hair, { radial: 18, from: -1.94, to: 1.94 }],
+		] as const) new Skin({ profile, caps: true, bounds: .4, ...options }, mat, this.head).update(SKULL_LINE);
+		// The face, on the skull the rings just built. A brow used to be a pale ball stood
+		// proud of the forehead, which catches the key light and reads as a bandage; what
+		// a brow does is shade the eye under it, so it is the socket that is modelled and
+		// the ridge is only the hair on it.
+		mesh(new T.SphereGeometry(.0227, 14, 12), skin, this.head, [0, -.0112, -.0951]).scale.set(.62, 1.15, .92);
+		const lip = mesh(new T.SphereGeometry(.0181, 14, 10), material(0x8d5f52), this.head, [0, -.0464, -.0812]);
+		lip.scale.set(.86, .21, .34);
+		const sclera = material(0xe9e2d6, { roughness: .42 }), iris = material(0x2a211c, { roughness: .30 });
 		for (const sign of [-1, 1]) {
-			mesh(new T.SphereGeometry(.026, 12, 10), skin, this.head, [sign * .124, -.008, 0]).scale.set(.55, 1, .8);
-			mesh(new T.SphereGeometry(.008, 10, 8), hair, this.head, [sign * .043, .024, -.121]);
+			// The ear sits on the widest part of the head, which is above and behind the eye,
+			// and stands off it: an ear flush with the skull is a mark drawn on one.
+			const ear = mesh(new T.SphereGeometry(.0272, 12, 10), skin, this.head, [sign * .0895, .0032, .0030]);
+			ear.scale.set(.38, 1.00, .56); ear.rotation.set(.10, 0, -sign * .17);
+			const eye = mesh(new T.SphereGeometry(.0100, 12, 10), sclera, this.head, [sign * .0291, .0100, -.0865]);
+			eye.scale.set(1.12, .74, .52);
+			mesh(new T.SphereGeometry(.0054, 10, 8), iris, this.head, [sign * .0296, .0094, -.0917]).scale.set(1, 1, .6);
+			const brow = mesh(new T.SphereGeometry(.0196, 10, 8), hair, this.head, [sign * .0310, .0262, -.0847]);
+			brow.scale.set(1.00, .22, .30); brow.rotation.z = -sign * .12;
+		}
+		for (const sign of [-1, 1]) {
 			// A limb runs into a hip or a hand at one end and a shoe at the other, so
 			// neither end wants a lid. A sleeve and the leg of a pair of shorts do: the
 			// cuff is the ring the arm comes out of.
@@ -113,11 +137,13 @@ export class PlayerModel {
 		this.spine.from(p);
 		for (const trunk of this.trunkSkins) trunk.update(this.spine);
 		this.head.position.copy(p.head); this.head.quaternion.copy(p.headQuat);
-		const collar = p.chest.clone().addScaledVector(up.clone().applyQuaternion(p.chestQuat), -.055);
-		const skull = p.head.clone().addScaledVector(up.clone().applyQuaternion(p.headQuat), -.075);
-		this.neck.position.copy(collar).lerp(skull, .5);
-		this.neck.quaternion.setFromUnitVectors(up, skull.clone().sub(collar).normalize());
-		this.neck.scale.y = Math.max(.02, collar.distanceTo(skull));
+		const collar = p.chest.clone().addScaledVector(up.clone().applyQuaternion(p.chestQuat), -.048);
+		const skull = p.head.clone().addScaledVector(up.clone().applyQuaternion(p.headQuat), -.060);
+		// A neck leans out of the collar and back in under the jaw rather than running
+		// straight between the two, so it is a two-bone curve like everything else.
+		this.throat.set(collar, collar.clone().lerp(skull, .5).addScaledVector(new T.Vector3(0, 0, 1).applyQuaternion(p.chestQuat), .006), skull,
+			new T.Vector3(0, 0, 1).applyQuaternion(p.chestQuat), .5);
+		this.neck.update(this.throat);
 		for (let i = 0; i < 2; i++) {
 			const sign = i ? 1 : -1;
 			// Which way the joint opens when the limb is straight and its own fold plane

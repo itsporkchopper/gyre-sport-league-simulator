@@ -1,7 +1,7 @@
 /** Shared anatomical lengths in metres; geometry and IK must use the same values. */
 export const RIG = {
 	thigh: .47, shin: .465, upperArm: .34, forearm: .38,
-	torso: .58, headOffset: .24, idleHip: 1.0, ankle: .065,
+	torso: .58, headOffset: .193, idleHip: 1.0, ankle: .065,
 	/** The shoe, as the pose solver and the mesh both have to see it. `soleDrop` is how
 	 * far the shoe's own origin sits above the sole it stands on, `soleHalf` is half the
 	 * sole's length -- the lever the foot pitches over, which is what lifts the origin
@@ -14,7 +14,7 @@ export const RIG = {
 	 * ankle height, and every term here is exact at pitch zero. */
 	soleDrop: .037, soleHalf: .12, ankleUp: .028, ankleBack: .035,
 	/** Half-widths of the joint roots, measured on the pelvis and chest frames. */
-	hipHalf: .105, shoulderHalf: .188, shoulderDrop: .085,
+	hipHalf: .105, shoulderHalf: .170, shoulderDrop: .085,
 	/** Ready-stance hip height and half-stance width.
 	 *
 	 * These two and the leg above are one measurement, not three: the knee angle the

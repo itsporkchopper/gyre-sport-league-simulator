@@ -14,9 +14,14 @@
  */
 import type { Profile, SkinOptions } from "./skin";
 
+/** The jersey, hem to collar. The shoulder is a yoke rather than a shelf: wide across
+ * and shallow front to back, which is the shape a shoulder actually is and which lets
+ * the deltoid sit on the end of it instead of hanging off a cliff. */
 export const JERSEY: Profile = [
-	[.020, .2050], [.062, .1930], [.130, .1790], [.210, .1806], [.288, .1962], [.358, .2082],
-	[.418, .2158], [.462, .2152], [.502, .2062], [.532, .1862], [.556, .1400], [.578, .0820],
+	[.020, .2050, .660], [.062, .1930, .660], [.130, .1790, .660], [.210, .1806, .662],
+	[.288, .1962, .664], [.358, .2082, .662], [.418, .2160, .650], [.462, .2196, .622],
+	[.500, .2148, .588], [.529, .2000, .552], [.552, .1800, .520], [.570, .1450, .532],
+	[.584, .0900, .600],
 ];
 /** Wide and flat through the hip, and stopping just below the seat: the legs of a pair
  * of shorts hang on the thighs, and this is only the part that goes round both of them.
@@ -24,8 +29,8 @@ export const JERSEY: Profile = [
  * pelvis -- it is the pelvis with a thigh either side of it, and the old profile was
  * three centimetres narrower than that, so the top of each thigh came through the kit. */
 export const SHORTS: Profile = [
-	[-.148, .2152, .600], [-.120, .2158, .620], [-.062, .2140, .648],
-	[-.014, .2078, .664], [.028, .1810, .664], [.062, .1690, .660], [.084, .1620, .656],
+	[-.148, .2152, .600], [-.120, .2158, .620], [-.062, .2148, .648],
+	[-.014, .2094, .664], [.022, .1830, .666], [.046, .1660, .660], [.058, .1556, .654],
 ];
 /** The panel a number is printed on, front and back. A flat plane floating a centimetre
  * off a curved chest is the oldest tell in the book; the print is a strip of the trunk
