@@ -246,13 +246,32 @@ move by a hundredth of a degree from one end of a steady run to the other, where
 running trunk flexes three or four degrees as it takes the weight and gives it back
 through the drive.
 
-**Not addressed.** The relief for an over-extended leg is paid by the hips while a foot
-is planted (bounded by `HIP_GIVE`) and by the foot once it is not (bounded by
-`SWING_RISE`), and the two are not the same size, so the frame a contact flag clears
-still hands the foot about sixty millimetres of rise and the hips about twenty-five of
-release. It is now the largest single artefact left, and it is at every toe-off in every
-clip. Three stateless attempts at handing the relief over gradually all failed the same
-way: a foot that has just left the floor falls behind the body faster than any weight
-keyed on its height can fade, so the hips end up pinned at their limit and released
-later and harder. The honest fix is probably to make the two limits the same size rather
-than to blend between them.
+**Not addressed, and now understood.** The relief for an over-extended leg is paid by
+the hips while a foot is planted (bounded by `HIP_GIVE`) and by the foot once it is not
+(bounded by `SWING_RISE`), and the two are not the same size, so the frame a contact flag
+clears still hands the foot about thirty millimetres of rise. It is the largest single
+artefact left and it is at every toe-off in every clip. Four attempts:
+
+1. Weight the hips' claim by how much floor the foot still has. Worse: a foot that has
+   just left the floor falls behind the body faster than the weight fades, so the hips
+   are pinned at their limit and released later and harder (7.4 m/s of pelvis).
+2. As above but capping before weighting, and only for a foot behind the hips. Same.
+3. Ramp the foot's rise in with the lift. Worse: the rise is a large number and the ramp
+   a small one, and the product is worse than either (50 mm of pelvis in a frame).
+4. Ramp the LIMIT rather than the correction -- loose at the floor, so the leg the hips
+   left is already inside it and the boundary frame costs exactly nothing, tightening to
+   the swing limit as the foot clears. This is the right shape and it fails for a
+   different reason: a loose limit early in swing lets the leg approach full extension,
+   which is precisely where the knee sits five centimetres off the hip-ankle line and
+   amplifies any change in leg length by three. Every knee in the rig went from 441-978
+   to 1100-1300 m/s^2.
+
+Which leaves the trade explicit. A swing leg must be kept off full extension at all
+times, so its limit cannot be loosened at the boundary; and the geometry genuinely puts a
+PLANTED leg near full extension at toe-off -- holding it to the swing limit instead would
+need the duty cycle at four metres a second cut from .34 to .227, which is a different
+gait, not a smoother one. So either the foot steps thirty millimetres on one frame or
+every knee wobbles for the whole stride. Thirty millimetres of foot is the better trade,
+and it is what the rig does. Undoing it properly needs state -- the relief the hips were
+giving at the instant of release, carried forward and faded -- which `solvePose` does not
+have and should not grow for this.
