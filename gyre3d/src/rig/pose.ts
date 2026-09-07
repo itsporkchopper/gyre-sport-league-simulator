@@ -196,6 +196,21 @@ export function solvePose(input: PoseInput): Pose {
 	/** How much of the body has left the floor. Zero on the ground, so a grounded
 	 * athlete is posed exactly as they were before a leap was expressible at all. */
 	const aloft = M.smoothstep(lift, TAKEOFF_LIFT, TAKEOFF_LIFT + .11);
+	/** How far the arms have gone up with the leap, which is not the same schedule the
+	 * feet and the hips are on and must not be. `aloft` is eleven centimetres of hip
+	 * height wide, and a body arrives at the floor doing three and a half metres a
+	 * second, so it crosses that band in four frames -- and the arms, which have a metre
+	 * and a third to travel between up and down, were being asked to cover it in those
+	 * four. Seventy metres a second of hand is not a landing, it is a cut.
+	 *
+	 * The band is widened by how fast the hips are moving rather than by shifting it,
+	 * because a hip height of zero has to stay the neutral it is everywhere else in this
+	 * solver: an athlete standing on the floor has no lift AND no rate, while one on the
+	 * way down through the same height is doing three and a half metres a second, and
+	 * that is the whole difference between the two. So the arms are up while the leap is
+	 * happening either side of the floor -- rising through the drive, coming down through
+	 * the absorption -- and exactly down for anybody who is simply standing on it. */
+	const reachUp = M.smoothstep(lift + Math.abs(liftRate) * .030, 0, .46);
 	// Lean. Ground reaction is the only thing that can change a body's momentum, so an
 	// athlete speeding up, stopping or turning has to carry their mass off the line of
 	// their feet by exactly the angle the acceleration asks for. A runner rounding a
@@ -784,9 +799,9 @@ export function solvePose(input: PoseInput): Pose {
 		// the whole leap was built on.
 		const leading = sign === carrySide(input.id);
 		const swing = armSwing(sign, chestQuat, shoulder,
-			mix(flex + mix(.07, 0, moving), .34, guard) + mix(0, leading ? 2.58 : 2.26, aloft) + breath * .014,
-			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) - cross + mix(0, .15, aloft) + breath * .010,
-			mix(.05, .24, run), mix(mix(bend, 1.30, guard), leading ? .30 : .46, aloft));
+			mix(flex + mix(.07, 0, moving), .34, guard) + mix(0, leading ? 2.58 : 2.26, reachUp) + breath * .014,
+			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) - cross + mix(0, .15, reachUp) + breath * .010,
+			mix(.05, .24, run), mix(mix(bend, 1.30, guard), leading ? .30 : .46, reachUp));
 		let target = swing.hand, pole2 = swing.elbow.clone().sub(shoulder);
 		// A runner's hands are not open and not clenched: they close a little as the pace
 		// rises and the arms start to drive, and a guard's stay readier than either.

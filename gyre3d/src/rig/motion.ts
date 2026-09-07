@@ -46,6 +46,11 @@ const ACCEL_LIMIT=26;
 /** Lift is differentiated over a snapshot interval, so it carries the same noise the
  * accelerometer does and is settled the same way. */
 const LIFT_TAU=.07;
+/** No athlete's hips move vertically faster than this. A single sample above it is a
+ * step in the height rather than a body, and the filter below would spend a tenth of a
+ * second carrying it -- which is long enough to throw an arm, because the pose keys the
+ * leap's arms on this rate as well as on the height. */
+const LIFT_LIMIT=6;
 const up=new V(0,1,0);
 const delta=(a:number,b:number)=>((b-a+540)%360)-180;
 const cloneFoot=(f:TrackedFoot):TrackedFoot=>({...f,point:[...f.point]});
@@ -76,7 +81,7 @@ export class MotionTrack {
    if(instant.length()>ACCEL_LIMIT)instant.setLength(ACCEL_LIMIT);
    const accel=continuous ? new V(...old!.frame.accel):new V();
    const oldLift=continuous ? old.frame.lift:0, newLift=p.lift??0;
-   const liftInstant=continuous && dt>0 ? (newLift-oldLift)/dt:0;
+   const liftInstant=M.clamp(continuous && dt>0 ? (newLift-oldLift)/dt:0,-LIFT_LIMIT,LIFT_LIMIT);
    let liftRate=continuous ? old.frame.liftRate:0;
    const plans:StepPlan[]=continuous ? old.plans:[];
    for(let j=1;j<=count;j++){
@@ -210,14 +215,22 @@ export class MotionTrack {
       point.y=sampleFoot(cyclePhase,plan.pace,posture).lift;
       const movement=point.clone().sub(new V(...foot.point)),limit=subDt*Math.max(8,plan.pace*2.5+4);
       if(subDt && movement.length()>limit) point.copy(new V(...foot.point).add(movement.setLength(limit)));
-      const swung=sampleFoot(cyclePhase,plan.pace,posture);
-      foot.point=point.toArray();foot.pitch=swung.pitch;foot.roll=edge(i)*swung.roll+slideRoll;
+      // The arc is the one the step was launched with -- a speed change may not turn an
+      // airborne foot into a planted one -- but how the foot is HELD is a fact about the
+      // athlete now, so the pitch and the roll are sampled at the current pace. A foot
+      // planted at a standstill kept the pace it was planted at, so it lay flat through
+      // its whole stance and then took a fifty-degree push-off on the frame it lifted:
+      // ten centimetres of ankle in one frame, and a knee that snapped through the
+      // hip-to-ankle line with it, on the first stride out of every start.
+      foot.point=point.toArray();
+      const held=sampleFoot(cyclePhase,pace,posture);
+      foot.pitch=held.pitch;foot.roll=edge(i)*held.roll+slideRoll;
       foot.yaw=plan.yawFrom+delta(plan.yawFrom,facing)*blend;
       if(u===1 && point.distanceTo(target)<.00001){foot.contact=true;foot.point[1]=0;plan.next=t+(plan.stride/Math.max(.15,plan.pace))*plan.duty;}
      }else{
       const stance=M.clamp(1-(plan.next-t)/Math.max(.001,(plan.stride/Math.max(.15,plan.pace))*plan.duty),0,1);
-      const planted=sampleFoot(stance*plan.duty,plan.pace,posture);
-      foot.pitch=pace<.12 ? 0:planted.pitch;foot.roll=pace<.12 ? 0:edge(i)*planted.roll+slideRoll;
+      const planted=sampleFoot(stance*plan.duty,pace,posture);
+      foot.pitch=planted.pitch;foot.roll=edge(i)*planted.roll+slideRoll;
      }
     }
     samples.push({time:t,distance:(old?.frame.distance??0)+(continuous?travel*a:0),cycle,facing,speed:pace,feet:plans.map(p=>cloneFoot(p.foot)),

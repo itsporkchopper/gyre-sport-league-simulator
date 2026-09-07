@@ -70,7 +70,7 @@ describe("locomotion contracts",()=>{
  });
 });
 
-import { sampleScenario } from "../src/playerlab/scenarios";
+import { sampleScenario, SCENARIOS } from "../src/playerlab/scenarios";
 import { Vector3 } from "three";
 describe("recorded locomotion scenarios",()=>{
  it.each([1.4,4,6,8])("preserves the authored support rhythm in production at %s m/s",speed=>{
@@ -319,6 +319,49 @@ describe("leaving the floor",()=>{
   for(let i=0;i<2;i++){
    expect(top.pose.hands[i]!.y,"hands up").toBeGreaterThan(stood.hands[i]!.y+.30);
    expect(top.pose.feet[i]!.y,"feet folded under the hips").toBeGreaterThan(top.sampled.input.lift!);
+  }
+ });
+});
+
+describe("nothing moves faster than a body can",()=>{
+ // Every other test here asks whether a pose is right. This one asks whether the poses
+ // are a motion: a joint that covers a quarter of a metre between two frames is a cut,
+ // and the pictures are the only other thing that can see one. Measured against the
+ // athlete's own pelvis, because the body's travel is not a pop -- a sprinter's hand
+ // really does do seventeen metres a second past a fixed camera -- and every bound here
+ // is what a limb of that mass actually reaches, with a fifth left over.
+ //
+ // Three were found this way and none of them by anything else. A leap keyed its arms on
+ // the same eleven-centimetre band of hip height the feet are on, and a body arrives at
+ // the floor doing three and a half metres a second, so a metre and a third of arm was
+ // asked for in four frames: seventy metres a second. A slide clip reversed its velocity
+ // between two frames, which no athlete does. And a foot planted at a standstill kept
+ // the pace it was planted at, so it lay flat through its whole stance and then took a
+ // fifty-degree push-off on the frame it lifted, snapping the knee through the
+ // hip-to-ankle line with it on the first stride out of every start.
+ const LIMITS: [string, (p:ReturnType<typeof solvePose>)=>Vector3[], number][] = [
+  ["trunk", p=>[p.chest,p.head], 9],
+  ["elbow", p=>p.elbows, 13],
+  ["knee", p=>p.knees, 19],
+  ["ankle", p=>p.ankles, 20],
+  ["hand", p=>p.hands, 23],
+ ];
+ const SPEED: Record<string,number> = { steadyWalk:1.4, steadyJog:2.8, steadySprint:7, strafeLeft:1.3,
+  strafeRight:1.3, slideCut:1.4, backpedal:2.2, openUp:2.6, standingLeap:0 };
+ it.each(Object.keys(SCENARIOS))("keeps every joint of %s inside a limb's own top speed",clip=>{
+  const speed=SPEED[clip]??4;
+  // From half a second in. The track seeds its step plans on the first frame it sees an
+  // athlete, and settling into the cycle from that seed takes a frame or two; in the
+  // broadcast that is a body appearing on camera, not a body moving.
+  let previous:Vector3[][]|undefined;
+  for(let f=60;f<=8*120;f++){
+   const p=solvePose(sampleScenario(clip,f/120,speed,'pace-audit').input);
+   const now=LIMITS.map(([,pick])=>pick(p).map(j=>j.clone().sub(p.pelvis)));
+   if(previous)LIMITS.forEach(([name,,limit],k)=>{
+    for(let i=0;i<now[k]!.length;i++)
+     expect(now[k]![i]!.distanceTo(previous![k]![i]!)*120,`${clip} ${name} ${i} at ${(f/120).toFixed(2)}s`).toBeLessThan(limit);
+   });
+   previous=now;
   }
  });
 });

@@ -22,7 +22,11 @@ const GRAVITY=9.81;
 const leapLift=(t:number,at:number,height:number)=>{
  const v0=Math.sqrt(2*GRAVITY*height), air=2*v0/GRAVITY;
  if(t<at-.30||t>at+air+.34)return 0;
- if(t<at)return -.20*Math.sin(Math.PI*M.clamp((t-(at-.30))/.30,0,1)**.7);
+ // The exponent used to sit inside the sine and below one, which makes the curve
+ // leave the floor with an unbounded slope: the hips have a finite height at every
+ // instant, and an infinite vertical speed at one of them. Outside it and above one,
+ // the crouch starts and ends at rest, which is what a crouch does.
+ if(t<at)return -.20*Math.sin(Math.PI*M.clamp((t-(at-.30))/.30,0,1))**1.55;
  if(t<=at+air){const e=t-at;return v0*e-GRAVITY*e*e/2;}
  return -.18*Math.sin(Math.PI*M.clamp((t-(at+air))/.34,0,1))**1.2;
 };
@@ -42,7 +46,7 @@ function movement(clip:string,t:number,speed:number){
  if(clip==='strafeRight')travel.set(1,0,0);
  // A slide that reverses. The whole value of not turning to run is being able to do
  // this, so it is the clip that says whether a slide was built or a run was rotated.
- if(clip==='slideCut')travel.set(t<4 ? 1:-1,0,0);
+ if(clip==='slideCut')travel.set(-Math.tanh((t-4)/.10),0,0);
  if(clip==='backpedal')travel.set(0,0,1);
  // A defender beaten sideways stops sliding and opens the hips. The gait has to cross
  // from one to the other without a pose switch, so the clip crosses slowly.
