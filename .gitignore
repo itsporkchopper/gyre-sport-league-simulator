@@ -15,3 +15,6 @@ scratch_*.mjs
 /probe_*.ts
 /_probe_*.ts
 /test_*.ts
+
+# Blender writes a .blend1 backup beside every save; the .blend is the source.
+*.blend1
