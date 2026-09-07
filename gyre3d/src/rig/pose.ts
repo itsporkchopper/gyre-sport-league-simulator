@@ -328,6 +328,13 @@ export function solvePose(input: PoseInput): Pose {
 	// thirty metres a second of hand. Reaching for a ball is a movement, and this is it.
 	// A ball simply held has no gather and passes 1, so a carry is what it always was.
 	const settling = M.smoothstep(input.gather ?? 1, 0, .88);
+	// The hips get there sooner than the rest of it. The engine lifts the ball off the
+	// floor over the same quarter second the athlete is bending for it, so a fold on the
+	// slow curve meets a ball that has already come up to the waist -- an athlete barely
+	// bending for a ball at their feet. The hips are the heaviest thing here and they are
+	// also the thing with the most ground to cover; they lead, and the trunk, the base
+	// and the hands follow on the curve that keeps the whole reach smooth.
+	const stooping = M.smoothstep(input.gather ?? 1, 0, .52);
 	// A contest is thrown up and then recovered from, and the engine gives the whole
 	// thing a quarter of a second. Held at full strength from the first frame, the arms
 	// went from a ready stance to fully overhead between two frames -- a hundred and
@@ -644,7 +651,7 @@ export function solvePose(input: PoseInput): Pose {
 		// The crouch is on the gather too. Everything else the reach does was already
 		// ramped in with it, and this was not, so the first frame of a floor gather
 		// dropped the hips forty-four centimetres on its own.
-		pelvis.y = mix(pelvis.y, mix(.545, .475, far) + lift, crouch * settling);
+		pelvis.y = mix(pelvis.y, mix(.545, .475, far) + lift, crouch * stooping);
 		const L = RIG.torso - RIG.shoulderDrop;
 		let hinge = crouch * mix(.50, 1.00, far) - high * .20;
 		let along = crouch * far * .12, want = 0;
