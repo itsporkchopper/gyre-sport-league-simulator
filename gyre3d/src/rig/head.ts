@@ -104,10 +104,15 @@ export const NECK: Profile = [
 /** A beard, on the same rings as the skull and two and a half millimetres proud of it.
  * The jaw and the chin only. A ring is level, so a beard built out of rings has a flat
  * cheek line however far up it is taken -- and a flat line across the cheekbones is a
- * balaclava. Kept to the jaw, where the line really is roughly level, and stopping
+ * balaclava. It thins as it goes: two and a half millimetres proud at the chin, where a
+ * beard really is thick, and four tenths of one at the top, so the last ring converges on
+ * the face rather than standing off it. A ring at a fixed offset ends in a ledge with a
+ * shadow under it, and a ledge across both cheeks is the balaclava again whatever height
+ * it is cut at. Kept to the jaw, where the line really is roughly level, and stopping
  * short of the ears, where the hair's own fall comes down to meet it. */
 export const BEARD: Profile = [
 	[-.1130, .0207, .96], [-.1040, .0315, .93], [-.0900, .0458, .97],
-	[-.0730, .0600, 1.02], [-.0560, .0709, 1.05], [-.0450, .0769, 1.06],
+	[-.0730, .0600, 1.02], [-.0560, .0700, 1.05], [-.0470, .0741, 1.06],
+	[-.0400, .0772, 1.07],
 ];
 export const BEARD_ARC = { from: Math.PI - 1.15, to: Math.PI + 1.15 };

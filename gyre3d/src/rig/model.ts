@@ -122,6 +122,10 @@ export class PlayerModel {
 		const skin = material(tone, { roughness: .63 });
 		const sole = material(0xb7bcb9, { roughness: .86 }), shoe = material(0xf1f0e8, { roughness: .52 });
 		const hair = material(hairTone, { roughness: .74 });
+		// A beard is not the hair on the head: it grows in lighter and warmer, and on a
+		// pale athlete with near-black hair the same tone reads as a mask rather than as
+		// a beard. Lifted a fifth of the way to the skin it is growing out of.
+		const beard = material(new T.Color(hairTone).lerp(new T.Color(tone), .22).getHex(), { roughness: .78 });
 		const armband = material(0xffdc85, { roughness: .70 });
 		// How heavily this athlete is built. Only the flesh and the kit on it: the bones
 		// are one set of lengths for everybody, because the gait is derived from them.
@@ -168,7 +172,7 @@ export class PlayerModel {
 		// A third of a squad has a beard, and a face that is the same face fourteen times
 		// with the hair changed is still one athlete instanced fourteen times.
 		if ((number * 4 + (side === "home" ? 0 : 2)) % 3 === 0)
-			new Skin({ profile: BEARD, radial: 18, bounds: .4, ...BEARD_ARC }, hair, this.head).update(SKULL_LINE);
+			new Skin({ profile: BEARD, radial: 22, bounds: .4, ...BEARD_ARC }, beard, this.head).update(SKULL_LINE);
 		// The face, on the skull the rings just built. A brow used to be a pale ball stood
 		// proud of the forehead, which catches the key light and reads as a bandage; what
 		// a brow does is shade the eye under it, so it is the socket that is modelled and
@@ -176,25 +180,30 @@ export class PlayerModel {
 		// And no two faces are quite the same one. Nose, mouth, brow and the set of the
 		// eyes all take a few per cent of their own off the athlete's number, which at
 		// courtside range is the difference between a squad and a production run.
-		const trait = (stride: number, spread: number) => 1 + ((number * stride + 3) % 9 / 8 - .5) * spread;
-		const nose = mesh(new T.SphereGeometry(.0227, 14, 12), skin, this.head, [0, -.0112, -.0951 * trait(7, .10)]);
-		nose.scale.set(.62 * trait(11, .26), 1.15 * trait(5, .22), .92 * trait(13, .30));
+		// Thirteen, and a stride per feature. Nine steps of nine only give nine distinct
+		// faces when the stride is coprime with the nine -- `trait(3)` walked three of them
+		// and stopped -- and two strides that agree modulo it are one feature wearing two
+		// names: the brow rose exactly when the nose did, on every athlete, because 29 and
+		// 11 are the same number here. Ten strides, all distinct and none of them zero.
+		const trait = (stride: number, spread: number) => 1 + ((number * stride + 3) % 13 / 12 - .5) * spread;
+		const nose = mesh(new T.SphereGeometry(.0227, 14, 12), skin, this.head, [0, -.0112, -.0951 * trait(2, .10)]);
+		nose.scale.set(.62 * trait(3, .26), 1.15 * trait(4, .22), .92 * trait(5, .30));
 		const lip = mesh(new T.SphereGeometry(.0181, 14, 10), material(0x8d5f52), this.head, [0, -.0464, -.0812]);
-		lip.scale.set(.86 * trait(3, .22), .21, .34);
+		lip.scale.set(.86 * trait(6, .22), .21, .34);
 		const sclera = material(0xe9e2d6, { roughness: .42 }), iris = material(0x2a211c, { roughness: .30 });
 		for (const sign of [-1, 1]) {
 			// The ear sits on the widest part of the head, which is above and behind the eye,
 			// and stands off it: an ear flush with the skull is a mark drawn on one.
 			const ear = mesh(new T.SphereGeometry(.0272, 12, 10), skin, this.head, [sign * .0895, .0032, .0030]);
 			ear.scale.set(.38, 1.00, .56); ear.rotation.set(.10, 0, -sign * .17);
-			const set = trait(17, .14);
+			const set = trait(7, .14);
 			const eye = mesh(new T.SphereGeometry(.0100, 12, 10), sclera, this.head, [sign * .0291 * set, .0100, -.0865]);
 			eye.scale.set(1.12, .74, .52);
 			const pupil = mesh(new T.SphereGeometry(.0054, 10, 8), iris, this.head, [sign * .0296 * set, .0094, -.0917]);
 			pupil.scale.set(1, 1, .6);
 			this.eyes.push(eye, pupil);
-			const brow = mesh(new T.SphereGeometry(.0196, 10, 8), hair, this.head, [sign * .0310 * set, .0262 * trait(23, .30), -.0847]);
-			brow.scale.set(1.00 * trait(29, .20), .22, .30); brow.rotation.z = -sign * .12 * trait(31, .70);
+			const brow = mesh(new T.SphereGeometry(.0196, 10, 8), hair, this.head, [sign * .0310 * set, .0262 * trait(8, .30), -.0847]);
+			brow.scale.set(1.00 * trait(9, .20), .22, .30); brow.rotation.z = -sign * .12 * trait(10, .70);
 		}
 		for (const sign of [-1, 1]) {
 			// A limb runs into a hip or a hand at one end and a shoe at the other, so
