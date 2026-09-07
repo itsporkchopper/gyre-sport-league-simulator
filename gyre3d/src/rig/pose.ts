@@ -136,12 +136,20 @@ const SWING_RISE = .12;
  * Spread over this much of the leg, the same correction is a knee that starts folding
  * before it has to -- which is what a leg does -- and no frame of it is a step. */
 const SWING_BAND = .07;
-/** How high the lower foot is when the hips have bought the whole of the flight arc.
- * The lower foot's height is the flight's own clock -- exactly zero at both footfalls,
- * largest between them -- and this is where it has finished paying out. Near the
- * measured peak of that clearance at a run, so the arc is a hump rather than a plateau
- * with a ramp at each end, and the hips never have to cover it faster than a body can.*/
-const FLIGHT_CLEAR = .07;
+/** What share of the lower foot's clearance the hips ride, and the most they may ever
+ * take from it. A body in flight is ballistic and its hips are the only part of it not
+ * doing anything else, so the arc is theirs; a gain rather than a clock is what keeps
+ * the arc the shape the feet already are. */
+const FLIGHT_GAIN = .88, FLIGHT_RISE = .110;
+/** How much clearance hands the sitting back. The lower foot's own clearance never gets
+ * far: at the top of a flight one foot is barely off the floor and the other is barely
+ * back down to it, so the smaller of the two peaks around four centimetres. Faded over
+ * a window written for a foot's whole arc, the sit was still costing the flight two
+ * centimetres of its arc at the very top of it. */
+const SIT_CLEAR = .038;
+/** Over how much daylight the lesser of the two feet' heights is rounded where they
+ * cross. See `softMin`; in mid-flight the two feet cross by construction. */
+const FLIGHT_BAND = .032;
 /** How far the hips sit into the end of their own push. A leg half a metre behind the
  * body and up on its toe is the least reachable a planted foot ever is, and it is also
  * the one phase both hip curves call zero. */
@@ -162,6 +170,12 @@ const HIP_GIVE = .03;
  * limit engages costs no acceleration at all -- which an `exp` or a `smoothstep` blend
  * would, and a `Math.min` costs the whole of. A body does not have a hard stop in it
  * anywhere; every joint runs out of room gradually, and this is what that is. */
+/** The lesser of two quantities, without the corner where they cross. Exactly the
+ * smaller of the two once they are `band` apart, and a rounded blend inside that. */
+const softMin = (a: number, b: number, band: number) => {
+	const h = M.clamp(.5 + .5 * (b - a) / band, 0, 1);
+	return mix(b, a, h) - band * h * (1 - h);
+};
 const softCap = (x: number, cap: number, band: number) => {
 	const knee = cap - band;
 	if (x <= knee) return x;
@@ -624,8 +638,23 @@ export function solvePose(input: PoseInput): Pose {
 	// second, which is not a gait, it is a hop.
 	// A gait with no flight phase gets no arc; without that gate a walk, whose swing foot
 	// is off the floor for most of the cycle, would buy the rise on its way through.
-	const clearance = Math.min(feet[0]!.y, feet[1]!.y);
-	const flight = smooth(M.clamp(clearance / FLIGHT_CLEAR, 0, 1)) * M.smoothstep(airtime, 0, .05);
+	// Softly. `Math.min` of two curves has a corner where they cross, and in mid-flight
+	// the two feet cross by construction -- one rising, one reaching down for the floor.
+	// Taken sharply, the hips rose thirty-three millimetres and came back seventeen over
+	// three frames at the top of every stride, which is a bump, and the knee below reads
+	// a millimetre of hip as three of its own. Rounded over a band, the same clock has the
+	// same value everywhere the feet are not level and no corner where they are.
+	const clearance = softMin(feet[0]!.y, feet[1]!.y, FLIGHT_BAND);
+	// ...and the arc is proportional to it rather than a ramp between two plateaus. Put
+	// through a clamp, the clock spent most of every flight pinned at one end or the
+	// other and covered the whole of the distance between them in four frames: thirty-
+	// seven millimetres of pelvis in a single frame, four and a half metres a second, at
+	// every stride. The clearance is already the right SHAPE -- zero at both footfalls,
+	// largest between them, and leaving the floor with zero slope and zero curvature
+	// because the swing arch does -- so the hips can simply ride a share of it, and the
+	// only thing left to write down is how much and how high it may ever get.
+	const flight = softCap(FLIGHT_GAIN * clearance, FLIGHT_RISE, FLIGHT_RISE * .45)
+		* M.smoothstep(airtime, 0, .05);
 	// A walk vaults over a straight support leg and is tallest at mid-stance; a run
 	// compresses onto a bent one and is shortest there, and its absorption is faster
 	// than the extension that follows, so the low point sits before the middle.
@@ -659,8 +688,8 @@ export function solvePose(input: PoseInput): Pose {
 	// contact flag is a step. The hips sit into the end of their own push and come back up
 	// with the flight, and `drop` goes back to being the safety net it is written as.
 	const sunk = M.clamp((ahead - Math.min(feet[0]!.dot(direction), feet[1]!.dot(direction))) / Math.max(.05, span), 0, 1);
-	const runningHeight = RIG.standHip - .040 - mix(.038, .052, sprint) * Math.sin(Math.PI * stance ** .86)
-		- HIP_EXTEND * smooth(M.smoothstep(sunk, .70, 1)) * (1 - flight) + .050 * flight;
+	const runningHeight = RIG.standHip - .040 - mix(.046, .060, sprint) * Math.sin(Math.PI * stance ** .86)
+		- HIP_EXTEND * smooth(M.smoothstep(sunk, .70, 1)) * (1 - M.smoothstep(clearance, 0, SIT_CLEAR)) + flight;
 	// A slide and a backpedal are both played out of a sunk stance, and the ability to
 	// go back the other way on the next step is what the sinking buys. An athlete stood
 	// up in either of them is not defending, they are walking sideways. The base of a
