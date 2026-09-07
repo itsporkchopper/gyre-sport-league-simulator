@@ -1,6 +1,6 @@
 /** Shared anatomical lengths in metres; geometry and IK must use the same values. */
 export const RIG = {
-	thigh: .47, shin: .465, upperArm: .34, forearm: .38,
+	thigh: .47, shin: .465, upperArm: .34, forearm: .285,
 	torso: .58, headOffset: .193, idleHip: 1.0, ankle: .065,
 	/** The shoe, as the pose solver and the mesh both have to see it. `soleDrop` is how
 	 * far the shoe's own origin sits above the sole it stands on, `soleHalf` is half the

@@ -115,6 +115,11 @@ const axisOf = (q: Q, local: V) => local.clone().applyQuaternion(q);
 /** How far the hip may be from the ankle. The two thousandths keep the solve off the
  * singular fully-extended pose, where the knee's bend plane is undefined. */
 const LEG_REACH = RIG.thigh + RIG.shin - .002;
+/** How far a shoulder is asked to stand off a ball it is reaching for: an arm's length
+ * with the elbow still carrying a bend, which is what a reach looks like. Derived from
+ * the arm rather than written down, because a ceiling longer than the arm leaves the
+ * trunk stopping before the hand can get there. */
+const REACHABLE = (RIG.upperArm + RIG.forearm) * .88;
 /** What a leg in the air is allowed to spend. A swing leg is never locked -- a runner
  * reaching for the floor still has a bend in the knee at the moment of contact -- so a
  * foot that has to be lifted to be reachable is lifted to where the knee keeps it. */
@@ -670,10 +675,21 @@ export function solvePose(input: PoseInput): Pose {
 			// solver had to move a trunk that was already where it wanted to be -- and
 			// the branch it took to do that laid the trunk back. The ceiling is what
 			// protects the arms; the floor only has to keep the ball out of the chest.
-			if (!pass) want = Math.max(Math.min(Math.hypot(bu - Math.sin(hinge) * L, bv - Math.cos(hinge) * L), .66),
+			// It has to BE an arm's length: a ceiling written down as a number outlives
+			// the arm it was measured against, and a trunk that stops folding a hand's
+			// width short of the ball hands the ball to an arm that cannot reach it.
+			if (!pass) want = Math.max(Math.min(Math.hypot(bu - Math.sin(hinge) * L, bv - Math.cos(hinge) * L), REACHABLE),
 				.18 + inFace * .10);
 			const k = (L * L + span * span - want * want) / (2 * L);
-			hinge = M.clamp(Math.atan2(bu, bv) - Math.acos(M.clamp(span > 1e-6 ? k / span : 1, -1, 1)), -.52, 1.30);
+			// The fold that stands the chest `want` away from the ball. A ball below the
+			// pelvis puts that angle near straight down, and atan2 wraps there: an athlete
+			// whose hips slide over a ball on the floor had the solve cross from +pi to -pi
+			// between two frames, and the clamp turned that into the trunk snapping from
+			// its backstop to its front one in a single frame. The branch is picked by
+			// which turn is nearest the fold already asked for, so the wrap costs nothing.
+			let fold = Math.atan2(bu, bv) - Math.acos(M.clamp(span > 1e-6 ? k / span : 1, -1, 1));
+			fold += Math.PI * 2 * Math.round((hinge - fold) / (Math.PI * 2));
+			hinge = M.clamp(fold, -.52, 1.30);
 			along = M.clamp(along + M.clamp(Math.hypot(bu - Math.sin(hinge) * L, bv - Math.cos(hinge) * L) - want, -.30, .30) * .85, -.34, .62);
 		}
 		pelvis.addScaledVector(toward, along * settling);
