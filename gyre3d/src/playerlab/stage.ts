@@ -63,6 +63,8 @@ export class LabStage {
   this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(host);
   this.setCamera("quarter");
  }
+ /** How far the stage has already ridden up with the athlete's hips. */
+ private followed = 0;
  setMotion(position:T.Vector3|undefined,heading=0){this.motionPosition=position;this.subject.rotation.y=-heading*Math.PI/180;}
  setPlayer(side: "home" | "away", number: number) { this.model.dispose(); this.model = new PlayerModel(side, number); this.subject.add(this.model.root); }
  setCamera(shot: CameraName) {
@@ -72,6 +74,7 @@ export class LabStage {
   const positions: Record<CameraName, [number, number, number]> = { quarter: [2.9, 2.15, -4.8], front: [0, 1, -6], side: [6, .86, 0], rear: [0, 1, 6], feet: [4, .65, -.6], top: [0, 7, .001] };
   this.camera.position.set(...positions[shot]); this.camera.lookAt(target);
   this.ortho.zoom = 1;
+  this.followed = 0;
   this.controls.object = this.camera; this.controls.target.copy(target); this.controls.update(); this.resize();
  }
  private resize() {
@@ -83,6 +86,16 @@ export class LabStage {
  }
  update(input: PoseInput, ball: T.Vector3 | undefined, options: { skeleton: boolean; contacts: boolean; wireframe: boolean; treadmill: boolean; warden: boolean; trails: boolean }, history: Pose[]): Pose {
   const pose = this.model.update(input, options.warden); this.model.setWireframe(options.wireframe);
+  // A leap takes the athlete half a metre out of a frame built around a standing one.
+  // The stage rides with the hips: the orbit target and the camera move together, so
+  // the angle and the distance the operator chose are untouched and only the height
+  // follows the body.
+  const follow = Math.max(0, input.lift ?? 0);
+  if (Math.abs(follow - this.followed) > 1e-6) {
+   this.camera.position.y += follow - this.followed;
+   this.controls.target.y += follow - this.followed;
+   this.followed = follow;
+  }
   // Shifted into the hands that hold it, never left at the engine's possession point
   // -- and shifted, not replaced, so a thrown ball still flies. See `rig/carry.ts`.
   this.ball.visible = !!ball; if (ball) { this.ball.position.copy(ball); if (pose.ballShift) this.ball.position.add(pose.ballShift); }

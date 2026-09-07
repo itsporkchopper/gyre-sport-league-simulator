@@ -22,9 +22,24 @@ const actions: Record<PlayerAction, Clip> = {
  procedure: { label: "Gate / procedure", action: "procedure", speed: 1.2, duration: 4, description: "Walking during a gate transition or stopped-clock procedure." },
  off: { label: "Off court", action: "off", speed: 0, duration: 4, description: "Off-court neutral pose, shown here for inspection. Hidden in the broadcast when not visible." },
 };
+/** A slide is not a run: past about a metre and a half a second an athlete stops
+ * sliding and turns to run, so the slide clips are shown at speeds a slide has. */
+const SCENARIO_SPEED: Record<string, number> = {
+ steadyWalk: 1.4, steadyJog: 2.8, steadySprint: 7,
+ strafeLeft: 1.3, strafeRight: 1.3, slideCut: 1.4, backpedal: 2.2, openUp: 2.6, standingLeap: 0,
+};
+const SCENARIO_NOTE: Record<string, string> = {
+ strafeLeft: "A defensive slide with the chest square to what it is guarding. The feet lie on the line of travel and never cross it, the base widens with the push and closes with the recovery, and the arms hold rather than pump.",
+ strafeRight: "The same slide the other way. Sweep the speed: the base widens with the step and the cadence rises, and past a slide's own top speed the gait says so.",
+ slideCut: "A slide that reverses. Being able to go back the other way on the next step is the whole reason not to turn and run, so this is the clip that says whether a slide was built or a run was rotated.",
+ backpedal: "Giving ground with the eyes up. Short steps off the ball of the foot, no heel strike, hips low and the trunk carrying its own deceleration.",
+ openUp: "A slide that loses the race and opens the hips into a run. The two gaits have to cross without a pose switch; watch the base, the cadence and the arm swing hand over together.",
+ leap: "A leap out of a running stride. The hips take the real parabola for the height, the feet leave from wherever the stride had them and gather under the body, and the landing is a footfall the step planner carries on from.",
+ standingLeap: "A standing leap: the crouch that loads it, the ballistic arc, and the absorption that lands it. Every frame of the hips is the arc, not a gait curve.",
+};
 export const CLIPS: Record<string, Clip> = {
  ...actions,
- ...Object.fromEntries(Object.entries(SCENARIOS).map(([id,label])=>[id,{label,action:"run" as const,speed:id==="steadyWalk" ? 1.4:id==="steadyJog" ? 2.8:id==="steadySprint" ? 7:4,duration:8,description:"Recorded footstep planning through a changing path. Uses the same locomotion history as a match; speed changes finish each airborne step."}])),
+ ...Object.fromEntries(Object.entries(SCENARIOS).map(([id,label])=>[id,{label,action:"run" as const,speed:SCENARIO_SPEED[id]??4,duration:8,description:SCENARIO_NOTE[id]??"Recorded footstep planning through a changing path. Uses the same locomotion history as a match; speed changes finish each airborne step."}])),
  walk: { ...actions.run, label: "Walk cycle", speed: 1.4 },
  sprint: { ...actions.run, label: "Sprint cycle", speed: 7 },
  lowGather: { ...actions.hold, label: "Low gather", duration: 1, description: "Ground pickup from 9 cm, rising to the normal hold. Pause at the start to inspect the crouch." },
