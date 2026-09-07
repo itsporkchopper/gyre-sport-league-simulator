@@ -2,9 +2,10 @@
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import * as G from "../../src/geometry/constants";
+import { brushedMetal, concreteRoughness, courtBump, courtRoughness, glowSprite, ribbonStrip } from "./render/textures";
 
 export const palette = { home: 0xef876f, away: 0x83c9e0, chalk: 0xe9eee9, brass: 0xdfbd75 };
-export const material = (color: T.ColorRepresentation, extra: T.MeshStandardMaterialParameters = {}) => new T.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
+export const material = (color: T.ColorRepresentation, extra: T.MeshStandardMaterialParameters = {}) => new T.MeshStandardMaterial({ color, roughness: 0.8, envMapIntensity: 0.7, ...extra });
 export function mesh(geometry: T.BufferGeometry, mat: T.Material, parent: T.Object3D, pos: [number, number, number] = [0, 0, 0]) {
 	const node = new T.Mesh(geometry, mat); node.position.set(...pos); node.castShadow = true; node.receiveShadow = true; parent.add(node); return node;
 }
@@ -22,12 +23,36 @@ export function label(text: string, color = "#e9eee9", width = 2) {
 	const sprite = new T.Sprite(new T.SpriteMaterial({ map: textTexture(text, color), depthTest: false }));
 	sprite.scale.set(width, width / 2, 1); return sprite;
 }
-export function createArena(scene: T.Scene) {
+/**
+ * How much venue to build. `lean` is not a lower-quality version of the same
+ * arena -- it is a smaller one: no upper tier, no roof, no fascia board. It
+ * exists because the same capability probe that picks the render tier also
+ * decides this, and a machine rasterising in software pays for every square
+ * metre of bowl in fill rate, whether or not any post-processing is running.
+ */
+export type ArenaDetail = "full" | "lean";
+
+export function createArena(scene: T.Scene, detail: ArenaDetail = "full") {
+	const full = detail === "full";
 	const arena = new T.Group(); scene.add(arena);
-	const chalk = material(palette.chalk), dark = material(0x162f38), brass = material(palette.brass, { metalness: 0.45, roughness: 0.4 });
+	// Matte, and deliberately a shade under paper white: a lit white line seen
+	// square-on from the skycam was clearing the bloom threshold and reading as
+	// neon tube rather than as chalk.
+	const chalk = material(0xdfe6de, { roughness: 0.86 });
+	const dark = material(0x162f38, { roughnessMap: concreteRoughness(), roughness: 0.9 });
+	// Brushed rather than polished: the Keep is worked metal, and an anisotropic
+	// sweep is what makes its rotation legible when the shell has no other marks.
+	// Not a mirror finish: a fully metallic surface takes all of its colour from
+	// the environment, and this venue's environment is dark, so a metalness near
+	// one turned the Keep into a grey drum. Two thirds metal keeps the alloy warm.
+	const brass = material(palette.brass, { metalness: 0.66, roughness: 0.36, roughnessMap: brushedMetal(), envMapIntensity: 2.1 });
 	mesh(new T.CylinderGeometry(26.5, 27, 0.8, 160), dark, arena, [0, -0.48, 0]);
-	mesh(new T.CylinderGeometry(G.PITCH_RADIUS_M, G.PITCH_RADIUS_M, 0.12, 160), material(0x29515a), arena, [0, -0.065, 0]);
-	for (let r = 3; r < 18; r += 3) floorRing(arena, r, r + 1.5, material(0x2b545c));
+	// A sealed sports floor is neither matte nor a mirror: a low base roughness
+	// broken up by the baked grain gives it the broad, travelling sheen.
+	mesh(new T.CylinderGeometry(G.PITCH_RADIUS_M, G.PITCH_RADIUS_M, 0.12, 160), material(0x29515a, {
+		roughness: 0.5, roughnessMap: courtRoughness(), bumpMap: courtBump(), bumpScale: 0.06, envMapIntensity: 0.9,
+	}), arena, [0, -0.065, 0]);
+	for (let r = 3; r < 18; r += 3) floorRing(arena, r, r + 1.5, material(0x2b545c, { roughness: 0.52, roughnessMap: courtRoughness(), envMapIntensity: 0.9 }));
 	floorRing(arena, 0, G.COLLAR_RADIUS_M, material(0x864d47), 0.024);
 	// Crosshatching is confined to the forbidden Collar, not the playable Ring.
 	for (let x = -1.2; x <= 1.2; x += 0.3) {
@@ -49,19 +74,35 @@ export function createArena(scene: T.Scene) {
 		const sign = mesh(new T.PlaneGeometry(1.4, 0.7), new T.MeshBasicMaterial({ map: textTexture(String(i), "#cad9d7", 180), transparent: true }), arena, [Math.sin(angle) * 17.5, 0.045, -Math.cos(angle) * 17.5]);
 		sign.rotation.set(-Math.PI / 2, 0, -angle);
 	}
-	// Stadium seating is instanced: thousands of seats share one draw call.
-	for (let row = 0; row < 5; row++) {
-		const r = 20 + row * 1.15;
-		floorRing(arena, r - 0.7, r + 0.45, material(row % 2 ? 0x314650 : 0x3b5058), 0.2 + row * 0.65);
+	// Two tiers, not one. A single five-row ring left the top two thirds of every
+	// wide shot as empty background; a venue that continues upward past the frame
+	// edge is most of the difference between a model and a televised arena. The
+	// upper tier steps back over a concourse gap and rakes harder, as real bowls do.
+	const TIERS = [
+		{ rows: 7, radius: 20, step: 1.15, rise: 0.65, base: 0.2 },
+		...(full ? [{ rows: 9, radius: 29.4, step: 1.35, rise: 0.92, base: 8.4 }] : []),
+	];
+	const riser = (odd: boolean) => material(odd ? 0x2b3f49 : 0x354a53, { roughnessMap: concreteRoughness(), roughness: 0.94 });
+	for (const tier of TIERS) for (let row = 0; row < tier.rows; row++) {
+		const r = tier.radius + row * tier.step;
+		floorRing(arena, r - tier.step + 0.45, r + 0.45, riser(row % 2 === 1), tier.base + row * tier.rise);
 	}
-	const seats = new T.InstancedMesh(new T.BoxGeometry(0.48, 0.35, 0.5), material(0x809297), 1000);
+	// Stadium seating is instanced: thousands of seats share one draw call.
+	const seatCapacity = TIERS.reduce((total, tier) => total + tier.rows * 240, 0);
+	const seats = new T.InstancedMesh(new T.BoxGeometry(0.48, 0.35, 0.5), material(0x809297, { roughness: 0.85 }), seatCapacity);
 	const dummy = new T.Object3D(); let seat = 0;
-	for (let row = 0; row < 5; row++) for (let i = 0; i < 200; i++) {
-		const angle = i * Math.PI / 100;
-		if (i % 25 < 3) continue;
-		dummy.position.set(Math.sin(angle) * (20 + row * 1.15), 0.5 + row * 0.65, Math.cos(angle) * (20 + row * 1.15));
-		dummy.rotation.y = angle; dummy.updateMatrix(); seats.setMatrixAt(seat, dummy.matrix);
-		seats.setColorAt(seat, new T.Color([0x6c8187, 0x9b9d8c, 0x536d76, 0xc3a77b][(i * 7 + row) % 4]!)); seat++;
+	for (const tier of TIERS) for (let row = 0; row < tier.rows; row++) {
+		// Denser seats on the wider ring, so both tiers read at the same pitch.
+		const count = tier.radius > 25 ? 240 : 200;
+		for (let i = 0; i < count; i++) {
+			const angle = i * Math.PI * 2 / count;
+			// Vomitories: four gaps per ring where the stairs come up.
+			if (i % (count / 4) < 3) continue;
+			const r = tier.radius + row * tier.step;
+			dummy.position.set(Math.sin(angle) * r, tier.base + 0.3 + row * tier.rise, Math.cos(angle) * r);
+			dummy.rotation.y = angle; dummy.updateMatrix(); seats.setMatrixAt(seat, dummy.matrix);
+			seats.setColorAt(seat, new T.Color([0x6c8187, 0x9b9d8c, 0x536d76, 0xc3a77b][(i * 7 + row) % 4]!)); seat++;
+		}
 	}
 	seats.count = seat; arena.add(seats);
 	const backs = new T.InstancedMesh(new T.BoxGeometry(0.48, 0.46, 0.1), material(0x6c8187), seat);
@@ -86,16 +127,90 @@ export function createArena(scene: T.Scene) {
 		const sign = mesh(new T.PlaneGeometry(8, 1.5), new T.MeshBasicMaterial({ map: textTexture("THE FOUNDRY", "#91afaf", 54), transparent: true, depthWrite: false }), arena, [0, 0.047, z]);
 		sign.rotation.set(-Math.PI / 2, 0, z > 0 ? 0 : Math.PI);
 	}
-	for (let i = 0; i < 16; i++) {
-		const angle = i * Math.PI / 8;
-		const board = new T.Group(); board.position.set(Math.sin(angle) * 19.0, 1.0, Math.cos(angle) * 19.0); board.rotation.y = angle; arena.add(board);
-		mesh(new T.BoxGeometry(5.8, 0.7, 0.15), material(0x102d3a), board);
-		mesh(new T.PlaneGeometry(5.2, 0.65), new T.MeshBasicMaterial({ map: textTexture(i % 2 ? "THE CIRCULAR GAME" : "GYRE SPORT", i % 2 ? "#abc5ca" : "#e6d5a3", 52), transparent: true, side: T.DoubleSide }), board, [0, 0, -0.081]).rotation.y = Math.PI;
+	// Sixteen separate flat placards became one continuous LED ribbon around the
+	// coping. It is a single emissive cylinder scrolled by texture offset, so the
+	// animation costs nothing per frame, and the bloom pass turns the emission
+	// into the spill that a lit board actually throws onto the floor beside it.
+	function ledBoard(messages: readonly string[], radius: number, height: number, y: number, intensity: number) {
+		const texture = ribbonStrip(messages).clone();
+		texture.needsUpdate = true;
+		// A cylinder drawn back-side shows its inner face, and the inner face runs
+		// the UVs the other way, so unmirrored art comes out reading backwards.
+		// A negative horizontal repeat flips it without a second copy of the canvas.
+		// The count itself keeps the letters undistorted: the strip is sixteen to
+		// one, so one wrap must span sixteen board heights of circumference.
+		const repeat = Math.max(1, Math.round(2 * Math.PI * radius / (height * 16)));
+		texture.repeat.set(-repeat, 1);
+		const board = mesh(new T.CylinderGeometry(radius, radius, height, 160, 1, true), new T.MeshStandardMaterial({
+			map: texture, emissiveMap: texture, emissive: 0xffffff, emissiveIntensity: intensity,
+			roughness: 0.42, metalness: 0, side: T.BackSide, toneMapped: true,
+		}), arena, [0, y, 0]);
+		board.castShadow = false;
+		return texture;
 	}
-	for (const x of [-27, 27]) for (const z of [-22]) {
-		mesh(new T.CylinderGeometry(0.12, 0.22, 13, 8), dark, arena, [x, 6.5, z]);
-		const lights = mesh(new T.BoxGeometry(3, 0.6, 0.5), material(0xffffe8, { emissive: 0xffffdc, emissiveIntensity: 2 }), arena, [x, 13, z]);
-		lights.rotation.y = x > 0 ? -0.8 : 0.8;
+	const ribbonTexture = ledBoard(["GYRE SPORT", "THE CIRCULAR GAME", "THE FOUNDRY", "SEVEN A SIDE", "GYRE SPORT", "ONE KEEP  ONE TURN"], 19.02, 0.72, 1.02, 1.45);
+	mesh(new T.CylinderGeometry(19.3, 19.3, 0.94, 96, 1, true), material(0x0d222c, { side: T.DoubleSide, roughness: 0.95 }), arena, [0, 1.0, 0]).castShadow = false;
+	// Four pylons, one per corner, so the key and its shadow have a source in
+	// frame from every angle the director can cut to.
+	const lampGlow = new T.SpriteMaterial({ map: glowSprite(), color: 0xfff3d2, transparent: true, opacity: 0.34, blending: T.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false });
+	// Individual lamp cells, not one bright slab: bloom needs points to bloom from.
+	// They are merged per bank all the same, so eight cells cost one draw, not eight.
+	const cellGeometry = mergeGeometries(Array.from({ length: 8 }, (_, cell) => {
+		const box = new T.BoxGeometry(0.9, 0.55, 0.12);
+		box.translate((cell % 4 - 1.5) * 1.08, cell < 4 ? 0.34 : -0.34, 0);
+		return box;
+	}))!;
+	const lampMaterial = material(0xfffdf0, { emissive: 0xffeec6, emissiveIntensity: 3.4, roughness: 0.3 });
+	const housingMaterial = material(0x11242e, { roughness: 0.9 });
+	for (const [x, z] of [[-27, -24], [27, -24], [-27, 24], [27, 24]] as const) {
+		mesh(new T.CylinderGeometry(0.13, 0.26, 14, 10), dark, arena, [x, 7, z]);
+		const bank = new T.Group();
+		bank.position.set(x, 13.4, z); bank.lookAt(0, 3, 0); arena.add(bank);
+		mesh(new T.BoxGeometry(4.6, 1.5, 0.35), housingMaterial, bank, [0, 0, 0.28]);
+		mesh(cellGeometry, lampMaterial, bank).castShadow = false;
+		const halo = new T.Sprite(lampGlow); halo.scale.setScalar(7.5); halo.position.copy(bank.position); arena.add(halo);
+	}
+	// Much dimmer and denser than the courtside ribbon. It rings the top of every
+	// wide shot, so at the courtside board's brightness and letter size it pulled
+	// the eye straight off the court and sat on the scorebug; it belongs in the
+	// background of the frame, telling you the venue is lit, not reading as a headline.
+	const fasciaTexture = full ? ledBoard(["THE FOUNDRY", "GYRE SPORT", "HARBOUR  v  NORTHGATE", "GYRE SPORT"], 28.1, 1.0, 6.6, 0.3) : null;
+	// The facade, the fascia board and the roof are the upper venue: everything a
+	// wide shot needs and a lean build cannot afford, gated together so the lean
+	// arena is one coherent smaller bowl rather than a full one with holes in it.
+	if (full) {
+		// The facade closes the concourse gap between the two tiers. Without it the
+		// bowl reads as two rings of seats floating one above the other. A first
+		// pass punched lit slot windows into it, which at this distance read as
+		// blank placards; the upper fascia board that real bowls carry there is both
+		// truer and the thing a courtside frame most wants behind the players.
+		mesh(new T.CylinderGeometry(28.2, 28.2, 4.5, 96, 1, true), material(0x16272e, { side: T.DoubleSide, roughness: 0.92 }), arena, [0, 6.2, 0]).castShadow = false;
+		// A canopy over the upper tier. Without it a camera that tilts up leaves the
+		// venue entirely and the shot ends in flat sky; the truss gives the frame a lid.
+		// Its inner edge must stay outside the widest camera mount and below that
+		// mount's sightline, or the roof sits between the main camera and the court --
+		// which is exactly what a first pass at 33.5 m did.
+		// The underside is not black: it catches the venue's own light from below,
+		// and a faint emissive says so without another shadow-casting lamp.
+		mesh(new T.CylinderGeometry(54, 41, 5.2, 96, 1, true), material(0x22383f, { side: T.DoubleSide, roughness: 0.95, emissive: 0x16303a, emissiveIntensity: 0.55 }), arena, [0, 21.6, 0]).castShadow = false;
+		// The whole truss -- two hoops and twenty-four radial struts -- is one mesh.
+		// It never moves and shares one material, so twenty-six draws would be waste.
+		const steel = material(0x1b2f39, { metalness: 0.5, roughness: 0.55 });
+		const trussParts: T.BufferGeometry[] = [];
+		const place = new T.Object3D();
+		for (const [radius, y] of [[41, 19.1], [54, 24.1]] as const) {
+			const hoop = new T.TorusGeometry(radius, 0.26, 6, 96);
+			hoop.rotateX(Math.PI / 2); hoop.translate(0, y, 0); trussParts.push(hoop);
+		}
+		for (let i = 0; i < 24; i++) {
+			const angle = i * Math.PI / 12;
+			place.position.set(Math.sin(angle) * 47.5, 21.6, Math.cos(angle) * 47.5);
+			place.rotation.set(-0.367, angle, 0); place.updateMatrix();
+			trussParts.push(new T.BoxGeometry(0.34, 0.34, 14).applyMatrix4(place.matrix));
+		}
+		const truss = mergeGeometries(trussParts);
+		for (const part of trussParts) part.dispose();
+		if (truss) mesh(truss, steel, arena).castShadow = false;
 	}
 	const keep = new T.Group(); arena.add(keep);
 	mesh(new T.CylinderGeometry(0.91, 0.95, 0.12, 64), dark, keep, [0, 0.06, 0]);
@@ -131,5 +246,18 @@ export function createArena(scene: T.Scene) {
 		mesh(shell, brass, keep);
 	}
 	for (const geometry of geometries) geometry.dispose();
-	return { keep, guide, cone, haloLit };
+	return {
+		keep, guide, cone, haloLit,
+		/** Presentation-only motion. Reads no engine state and writes none back. */
+		update(elapsedSec: number) {
+			// One full pass of the strip every eighty seconds: readable, never a
+			// distraction, and slow enough that a paused frame looks composed.
+			// The Halo's lit sector is not decoration -- it reads against the Window --
+			// so nothing here touches it. Only the boards move.
+			ribbonTexture.offset.x = (elapsedSec / 80) % 1;
+			// The fascia runs the other way: two boards scrolling in step would read
+			// as one long strip wrapped twice rather than as two separate rings.
+			if (fasciaTexture) fasciaTexture.offset.x = 1 - (elapsedSec / 125) % 1;
+		},
+	};
 }
