@@ -1,6 +1,8 @@
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { PlayerModel } from "../rig/model";
+import { kitFor } from "../kit";
+import type { Kit } from "../kit";
 import type { Pose, PoseInput } from "../rig/pose";
 import { material, mesh } from "../arena";
 
@@ -9,7 +11,7 @@ export type CameraName = keyof typeof CAMERAS;
 export class LabStage {
  readonly renderer: T.WebGLRenderer;
  readonly scene = new T.Scene();
- model = new PlayerModel("home", 7);
+ model = new PlayerModel(kitFor({ name: "Harbour Gyre" }, "home"), 7);
  private perspective = new T.PerspectiveCamera(34, 1, .01, 100);
  private ortho = new T.OrthographicCamera(-2, 2, 2, -2, .01, 100);
  private camera: T.Camera = this.perspective;
@@ -70,7 +72,7 @@ export class LabStage {
  /** How far the stage has already ridden up with the athlete's hips. */
  private followed = 0;
  setMotion(position:T.Vector3|undefined,heading=0){this.motionPosition=position;this.subject.rotation.y=-heading*Math.PI/180;}
- setPlayer(side: "home" | "away", number: number) { this.model.dispose(); this.model = new PlayerModel(side, number); this.subject.add(this.model.root); }
+ setPlayer(kit: Kit, number: number) { this.model.dispose(); this.model = new PlayerModel(kit, number); this.subject.add(this.model.root); }
  setCamera(shot: CameraName) {
   this.shot = shot;
   this.camera = ["side", "feet", "top", "front", "rear"].includes(shot) ? this.ortho : this.perspective;

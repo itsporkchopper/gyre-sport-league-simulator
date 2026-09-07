@@ -2,6 +2,7 @@ import "./style.css";
 import { CLIPS, sampleClip, clipDuration, loops, keyframes } from "./clips";
 import { LabStage, CAMERAS } from "./stage";
 import type { CameraName } from "./stage";
+import { kitFor } from "../kit";
 import { gaitProfile } from "../rig/gait";
 import { solvePose } from "../rig/pose";
 import { Vector3 } from "three";
@@ -25,6 +26,11 @@ const state = {
  trails: params.get("trails") === "1", warden: params.get("warden") === "1",
 };
 if (!(state.camera in CAMERAS)) state.camera = "quarter";
+// The two clubs the standalone broadcast fields. The lab dresses its specimen in
+// their real kits rather than in a pair of colors of its own, so a shirt inspected
+// here is the shirt that goes on the floor.
+const LAB_CLUBS = { home: { id: "harbour", name: "Harbour Gyre" }, away: { id: "northgate", name: "Northgate Keep" } } as const;
+const kitOf = () => kitFor(LAB_CLUBS[state.side], state.side);
 state.speed = finite("speed", CLIPS[state.clip]!.speed, 0, 8);
 state.time = finite("time", 0, 0, clipDuration(state.clip,state.speed));
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -72,7 +78,7 @@ function syncControls() {
  el<HTMLSelectElement>("team").value = state.side; el<HTMLSelectElement>("number").value = String(state.number);
  for (const id of ["skeleton", "contacts", "wireframe", "treadmill", "trails", "warden"] as const) el<HTMLInputElement>(id).checked = state[id];
  document.querySelectorAll<HTMLButtonElement>("[data-camera]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.camera === state.camera)));
- text("camera-label", CAMERAS[state.camera]); text("specimen", `${state.side === "home" ? "Harbour Gyre" : "Northgate Keep"} / No. ${String(state.number).padStart(2, "0")}`);
+ text("camera-label", CAMERAS[state.camera]); text("specimen", `${LAB_CLUBS[state.side].name} / No. ${String(state.number).padStart(2, "0")}`);
 }
 function render() {
  currentInput = sampleClip(state.clip, state.time, state.speed, playerId());
@@ -124,7 +130,7 @@ export function auditClips() {
  return { samples, clips: Object.keys(CLIPS).length, maxHandError, minClearance, maxFootCorrection, failures };
 }
 try {
- stage = new LabStage(el("stage")); stage.setPlayer(state.side, state.number); stage.setCamera(state.camera); syncControls();
+ stage = new LabStage(el("stage")); stage.setPlayer(kitOf(), state.number); stage.setCamera(state.camera); syncControls();
  el("clip").onchange = () => { state.clip = el<HTMLSelectElement>("clip").value; state.time = 0; state.speed = CLIPS[state.clip]!.speed; syncControls(); remember(); };
  el("movement").oninput = () => { state.speed = Number(el<HTMLInputElement>("movement").value); state.time=Math.min(state.time,clipDuration(state.clip,state.speed)); syncControls(); remember(); };
  el("timeline").oninput = () => { state.time = Number(el<HTMLInputElement>("timeline").value); state.paused = true; remember(); };
@@ -132,7 +138,7 @@ try {
  el("back").onclick = () => step(-1); el("next").onclick = () => step(1);
  el("rate").onchange = () => { state.rate = Number(el<HTMLSelectElement>("rate").value); remember(); };
  for (const id of ["skeleton", "contacts", "wireframe", "treadmill", "trails", "warden"] as const) el(id).onchange = () => { state[id] = el<HTMLInputElement>(id).checked; remember(); };
- for (const id of ["team", "number"]) el(id).onchange = () => { state.side = el<HTMLSelectElement>("team").value as "home" | "away"; state.number = Number(el<HTMLSelectElement>("number").value); stage.setPlayer(state.side, state.number); syncControls(); remember(); };
+ for (const id of ["team", "number"]) el(id).onchange = () => { state.side = el<HTMLSelectElement>("team").value as "home" | "away"; state.number = Number(el<HTMLSelectElement>("number").value); stage.setPlayer(kitOf(), state.number); syncControls(); remember(); };
  document.querySelectorAll<HTMLButtonElement>("[data-camera]").forEach(b => b.onclick = () => { state.camera = b.dataset.camera as CameraName; stage.setCamera(state.camera); syncControls(); remember(); });
  el("capture").onclick = () => { render(); save(stage.screenshot(), `gyre-${state.clip}-${state.time.toFixed(2)}.png`); notice("Studio image saved."); };
  el("export").onclick = () => { render(); json({ version: 1, view: link().href, settings: { ...state }, input: currentInput, pose: currentPose }, `gyre-${state.clip}-pose.json`); notice("Pose coordinates and view settings exported."); };

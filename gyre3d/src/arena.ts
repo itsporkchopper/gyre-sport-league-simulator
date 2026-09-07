@@ -4,7 +4,8 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import * as G from "../../src/geometry/constants";
 import { brushedMetal, concreteRoughness, courtBump, courtRoughness, glowSprite, ribbonStrip } from "./render/textures";
 
-export const palette = { home: 0xef876f, away: 0x83c9e0, chalk: 0xe9eee9, brass: 0xdfbd75 };
+/** Fixtures of the building. Club colors are not here: a shirt belongs to a club, not to a side -- see `kit.ts`. */
+export const palette = { chalk: 0xe9eee9, brass: 0xdfbd75 };
 export const material = (color: T.ColorRepresentation, extra: T.MeshStandardMaterialParameters = {}) => new T.MeshStandardMaterial({ color, roughness: 0.8, envMapIntensity: 0.7, ...extra });
 export function mesh(geometry: T.BufferGeometry, mat: T.Material, parent: T.Object3D, pos: [number, number, number] = [0, 0, 0]) {
 	const node = new T.Mesh(geometry, mat); node.position.set(...pos); node.castShadow = true; node.receiveShadow = true; parent.add(node); return node;

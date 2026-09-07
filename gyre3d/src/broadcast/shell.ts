@@ -9,6 +9,7 @@
  */
 import "./shell.css";
 import { RENDER_TIERS, RENDER_TIER_LABELS, Viewer } from "../viewer";
+import { kitFor } from "../kit";
 import type { CameraMode, RenderTier } from "../viewer";
 import { CAMERA_GROUPS, CAMERA_LABELS, CAMERA_MODES, DIRECTOR_STYLES, DIRECTOR_STYLE_LABELS } from "../camera";
 import type { DirectorStyle, ReplayRequest } from "../camera";
@@ -175,6 +176,9 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 			text("format-label", turnSeconds === 900 ? "Regulation match" : `Exhibition · ${Math.round(turnSeconds / 60)}-minute Turns`);
 			for (const side of ["home", "away"] as const) {
 				const team = next.request[side];
+				// The chrome wears the same two kits the floor does. Fixed salmon-and-blue
+				// scoreboard rules named the side, and named the wrong club in every fixture.
+				stage.style.setProperty(`--${side}`, kitFor(team, side).label);
 				text(`${side}-code`, team.abbrev ?? team.name.slice(0, 3).toUpperCase());
 				text(`intro-${side}`, team.name); text(`billing-${side}`, team.name);
 				el(`${side}-possession`).title = `${team.name} possession`;

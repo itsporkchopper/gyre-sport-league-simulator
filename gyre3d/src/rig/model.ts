@@ -1,6 +1,7 @@
 import { RIG, soleLift } from "./dimensions";
 import * as T from "three";
-import { material, mesh, palette } from "../arena";
+import { material, mesh } from "../arena";
+import type { Kit } from "../kit";
 import { SpineCurve, solvePose } from "./pose";
 import type { Pose, PoseInput } from "./pose";
 import { COLLAR, JERSEY, numberPanel, SHORTS } from "./trunk";
@@ -25,21 +26,24 @@ import { SHOE, SHOE_LINE, SOLE, SOLE_ARC } from "./foot";
  * numbers a roster 1..n, both sides walked the same short cycle in the same
  * order: every fourth player on the floor was a visible repeat of a team-mate,
  * and the home and away lines mirrored each other. The table is longer and the
- * index is hashed off the side and the number, so a squad reads as a squad. */
+ * index is hashed off the club and the number, so a squad reads as a squad. */
 const COMPLEXIONS: readonly (readonly [skin: number, hair: number])[] = [
 	[0xf3d5c0, 0x8a6a45], [0xecc3a4, 0x6b4a2f], [0xe0b18c, 0x4a3527], [0xd7aa87, 0x2f2a26],
 	[0xc99a72, 0x3a2a20], [0xc49673, 0x25272b], [0xb07f5b, 0x22201e], [0xa5744f, 0x1c1a19],
 	[0x946b50, 0x201c1a], [0x82573c, 0x191615], [0x6f4c3c, 0x171514], [0x5a3a2a, 0x141212],
 ];
 
-/** Deterministic per-athlete pick: the same side and number always dress the same.
+/** Deterministic per-athlete pick: the same club and number always dress the same.
  *
  * The stride is coprime with the table length, so a roster numbered 1..12 takes
- * every entry exactly once instead of clustering; the two sides use different
- * strides and offsets, so the lines never line up shirt-for-shirt. */
-const complexion = (side: "home" | "away", number: number) => {
-	const [stride, offset] = side === "home" ? [5, 2] : [7, 9];
-	return COMPLEXIONS[(number * stride + offset) % COMPLEXIONS.length]!;
+ * every entry exactly once instead of clustering; the stride and the offset come
+ * off the club, so two lines on the floor never line up shirt-for-shirt -- and a
+ * club looks like itself from fixture to fixture, which keying on the side could
+ * never do (the same squad was two different squads home and away). */
+const COMPLEXION_STRIDES = [5, 7, 11];
+const complexion = (seed: number, number: number) => {
+	const stride = COMPLEXION_STRIDES[seed % COMPLEXION_STRIDES.length]!;
+	return COMPLEXIONS[(number * stride + seed * 5) % COMPLEXIONS.length]!;
 };
 
 /** A bone's share of its own limb, so the rings are spaced evenly across the joint. */
@@ -55,7 +59,7 @@ const LEG_SPLIT = splitOf(RIG.thigh, RIG.shin), ARM_SPLIT = splitOf(RIG.upperArm
  * and the tracking to match. The glyph is measured and drawn pre-compressed by the
  * panel's own aspect, so what lands on the shirt is the shape the typeface has.
  */
-function numberTexture(number: number, aspect: number) {
+function numberTexture(number: number, aspect: number, ink: string) {
 	const canvas = document.createElement("canvas");
 	canvas.width = canvas.height = 256;
 	const ctx = canvas.getContext("2d")!;
@@ -72,7 +76,9 @@ function numberTexture(number: number, aspect: number) {
 	const size = Math.min(200 * .94 * 256 / tall, 200 * (.90 * 256 * aspect) / box.width);
 	ctx.font = face(size);
 	const fitted = ctx.measureText(text);
-	ctx.fillStyle = "#f7f1e6"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+	// The ink is the kit's, not a fixed off-white: an away shirt is washed nearly to
+	// chalk, and a pale number on it is a number nobody can read at any distance.
+	ctx.fillStyle = ink; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
 	ctx.translate(128, 128 + (fitted.actualBoundingBoxAscent - fitted.actualBoundingBoxDescent) / 2);
 	ctx.scale(1 / aspect, 1);
 	ctx.fillText(text, 0, 0);
@@ -110,15 +116,15 @@ export class PlayerModel {
 	private hairDrape = new T.Vector3();
 	private blinkAt = 0;
 	private blinkEvery = 4;
-	constructor(readonly side: "home" | "away", readonly number: number) {
+	constructor(readonly kit: Kit, readonly number: number) {
 		// Four surfaces, four roughnesses. Skin catches a highlight, a jersey is knitted
 		// cloth and catches almost none, a shoe upper is coated and catches more than
 		// either, and hair is somewhere between skin and cloth. One value for all of them
 		// is one material pretending to be four, and it is most of why a procedural body
 		// reads as plastic however good its silhouette is.
-		const jersey = material(palette[side], { roughness: .93 });
-		const shorts = material(side === "home" ? 0x453437 : 0x233e51, { roughness: .90 });
-		const [tone, hairTone] = complexion(side, number);
+		const jersey = material(kit.jersey, { roughness: .93 });
+		const shorts = material(kit.shorts, { roughness: .90 });
+		const [tone, hairTone] = complexion(kit.seed, number);
 		const skin = material(tone, { roughness: .63 });
 		const sole = material(0xb7bcb9, { roughness: .86 }), shoe = material(0xf1f0e8, { roughness: .52 });
 		const hair = material(hairTone, { roughness: .74 });
@@ -126,7 +132,7 @@ export class PlayerModel {
 		// pale athlete with near-black hair the same tone reads as a mask rather than as
 		// a beard. Lifted a fifth of the way to the skin it is growing out of.
 		const beard = material(new T.Color(hairTone).lerp(new T.Color(tone), .22).getHex(), { roughness: .78 });
-		const armband = material(0xffdc85, { roughness: .70 });
+		const armband = material(kit.trim, { roughness: .70 });
 		// How heavily this athlete is built. Only the flesh and the kit on it: the bones
 		// are one set of lengths for everybody, because the gait is derived from them.
 		const build = 1 + ((number * 9 + 4) % 11 / 10 - .5) * .13;
@@ -139,7 +145,7 @@ export class PlayerModel {
 			panel.profile = rings;
 			const across = 2 * rings[0]![1] * Math.sin((panel.to! - panel.from!) / 2);
 			return new Skin(panel, new T.MeshBasicMaterial({
-				map: numberTexture(number, across / (rings.at(-1)![0] - rings[0]![0])), transparent: true }), this.root);
+				map: numberTexture(number, across / (rings.at(-1)![0] - rings[0]![0]), kit.ink), transparent: true }), this.root);
 		};
 		this.trunkSkins.push(new Skin({ profile: girth(SHORTS, build), radial: 26, flatten: .66 }, shorts, this.root));
 		// The jersey hem is loose and the waistband under it is not.
@@ -155,7 +161,7 @@ export class PlayerModel {
 		// whole of the other wore another -- and the third was never drawn at all. A squad
 		// with one haircut in it is the same athlete instanced fourteen times, which is the
 		// thing every trait here exists to avoid.
-		const cut = HAIRCUTS[(number * 7 + (side === "home" ? 1 : 2)) % HAIRCUTS.length]!;
+		const cut = HAIRCUTS[(number * 7 + kit.seed) % HAIRCUTS.length]!;
 		for (const [profile, mat, options] of [
 			[SKULL, skin, { radial: 26 }],
 			[cut.cap, hair, { radial: 26 }],
@@ -171,7 +177,7 @@ export class PlayerModel {
 		this.head.scale.set(shape(5, .075), shape(11, .070), shape(13, .065));
 		// A third of a squad has a beard, and a face that is the same face fourteen times
 		// with the hair changed is still one athlete instanced fourteen times.
-		if ((number * 4 + (side === "home" ? 0 : 2)) % 3 === 0)
+		if ((number * 4 + kit.seed * 2) % 3 === 0)
 			new Skin({ profile: BEARD, radial: 22, bounds: .4, ...BEARD_ARC }, beard, this.head).update(SKULL_LINE);
 		// The face, on the skull the rings just built. A brow used to be a pale ball stood
 		// proud of the forehead, which catches the key light and reads as a bandage; what

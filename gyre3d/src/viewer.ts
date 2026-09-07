@@ -3,6 +3,7 @@ import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createArena, material, mesh, palette } from "./arena";
 import { Athlete } from "./athlete";
+import { kitFor } from "./kit";
 import { toWorld } from "./playback";
 import { BALL_DIAMETER_M, KEEP_RADIUS_M, KEEP_ROOF_HEIGHT_M } from "../../src/geometry/constants";
 import { CAMERA_LABELS, Director, chaseHeadingOf, frameShot, sceneOf, subjectOf } from "./camera";
@@ -132,9 +133,14 @@ export class Viewer {
 		// A league request carries no shirt numbers -- only the exhibition builder stamps
 		// them -- so the roster position stands in, exactly as the roster panel does it.
 		// Reading `number!` off the request printed "undefined" on every franchise shirt.
-		for (const side of ["home", "away"] as const) spec.request[side].roster.forEach((p, i) => {
-			const athlete = new Athlete(p.playerId, side, p.number ?? i + 1); this.athletes.set(p.playerId, athlete); this.scene.add(athlete.root);
-		});
+		// The home club wears its home kit and the visitor its away kit, so a fixture is
+		// always a dark shirt against a pale one whichever two clubs the schedule drew.
+		for (const side of ["home", "away"] as const) {
+			const kit = kitFor(spec.request[side], side);
+			spec.request[side].roster.forEach((p, i) => {
+				const athlete = new Athlete(p.playerId, kit, p.number ?? i + 1); this.athletes.set(p.playerId, athlete); this.scene.add(athlete.root);
+			});
+		}
 	}
 	setCamera(mode: CameraMode) {
 		if (mode !== this.mode) this.pendingCut = true;

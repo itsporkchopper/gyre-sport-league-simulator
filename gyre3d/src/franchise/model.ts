@@ -2,6 +2,7 @@
 import type { GameController, TradeIdea } from "../../../src/league/control/controller";
 import type { Observation, ObsYou, PlayerDetail } from "../../../src/league/control/types";
 import type { LeagueState } from "../../../src/league/types";
+import { clubColor } from "../kit";
 export interface LeagueView {
 	state: LeagueState;
 	observation: Observation;
@@ -18,7 +19,9 @@ export function leagueView(c: GameController): LeagueView {
 	}
 	return { state, clubs, observation: c.observe({ top: { news: 80, leaders: 20, freeAgents: 150, prospects: 100, roster: 40 } }), players: Object.keys(state.players).map(id => c.inspectPlayer(id)).filter((p): p is PlayerDetail => p !== null), ideas: c.tradeIdeas({ top: 8 }) };
 }
-export const colorOf = (id: string) => ["#416eab", "#ae5752", "#268276", "#9864a3", "#b48432", "#3f7c94", "#875f54", "#737940", "#706bb1", "#b35d7b", "#568ba0", "#4e7b58", "#a47240", "#4872aa", "#9265a2", "#566a83"][(Number(id.replace(/\D/g, "")) - 1) % 16] ?? "#416eab";
+/** A club's color in the league UI is the color of the shirt it plays in: a badge that
+ * agreed with nothing on the floor was sixteen colors dealt to thirty-two clubs. */
+export const colorOf = (id: string) => clubColor({ id });
 export const words = (value: string) => ({ W: "Warden", P: "Pivot", S: "Shelf", A: "Anchor", R: "Runner" } as Record<string,string>)[value] ?? value.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
 export const esc = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 export const num = (value: number | undefined, places = 1) => value === undefined ? "—" : value.toFixed(places);

@@ -8,7 +8,9 @@
 .broadcast {
   position: relative; height: 100dvh; min-height: 580px; overflow: hidden; isolation: isolate;
   font-family: "Avenir Next", "Segoe UI", sans-serif; font-synthesis: none; color: #eef3f3; background: #142731; font-size: 14px;
-  --home: #ef876f; --away: #83c9e0; --brass: #dfbd75;
+  /* Placeholders for the two clubs the markup names before a match loads; the shell
+     overwrites both from the kits the two sides actually take the floor in. */
+  --home: #88a7b6; --away: #dbc5c0; --brass: #dfbd75;
   /* One ink and one glass, so every panel that floats over the arena is the same
      panel. Before this each surface picked its own alpha and blur and they read
      as a stack of unrelated widgets rather than one graphics package. */
@@ -147,8 +149,8 @@
 .broadcast .panel-hint { color: #a7bdc7; font-size: 10px; line-height: 1.6; padding: 0 20px; margin: 15px 0; }
 .broadcast .rosters { padding: 0 12px 20px; }
 .broadcast .rosters h3 { font-size: 12px; font-weight: 600; padding: 10px 8px 7px; margin: 10px 0 4px; }
-.broadcast .home { color: #f3aa98; }
-.broadcast .away { color: #abdcec; }
+.broadcast .home { color: var(--home); }
+.broadcast .away { color: var(--away); }
 .broadcast .roster-player { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-radius: 3px; padding: 8px; text-align: left; opacity: .55; }
 .broadcast .roster-player.on-court { opacity: 1; }
 .broadcast .roster-player.selected { background: #ffffff12; box-shadow: inset 2px 0 #dfbd75; }
