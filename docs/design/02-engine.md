@@ -58,6 +58,37 @@ Kinematics in Cartesian then re-polarised: `vmax = speedCap(fatigue) · (0.55 + 
 
 Occupancy gate (§7.6): before moving a player across the 8 m or 3 m line inward, `ruleOccupancy` is consulted; a disciplined player waits at the line (`positioning`), a rushed one (play trigger fired, or `discipline` low) crosses with probability `CROWD_CROSS_BASE 0.04·(1 − z50(discipline))` and is then a Crowding foul if they play the ball while a fourth (§11.3 convention). Collar is impassable for movement (law 6.1); the only Collar violation is the Warden reach-block (Plugging, 12.6).
 
+**The leap (§6.5).** `PlayerLive.air` is the one piece of vertical the engine
+carries: when the athlete left the floor, from where, how high the arc goes and
+how long it lasts — peak and duration being one number under gravity, not two.
+`leapHeightAt` is that parabola and is zero for anyone on the floor, which is
+almost everyone on almost every tick. `commitLeaps` (in `flight.ts`, called once
+per tick before any hand is asked about the ball) walks a candidate leap step by
+step and takes it only when the ball is inside the hands the arc would give and
+inside the standing ones at no point of it: nobody leaps for a ball they could
+have taken with their feet down, and nobody leaps for one a leap does not reach
+either. It draws nothing — the trajectory is analytic and the airborne athlete's
+own velocity is what he will still be carrying. In the air he steers nothing:
+the integrator skips targets, yielding and acceleration entirely and coasts him
+at his take-off velocity, still clamped to the pitch. He places worse at full
+stretch (`LEAP_HAND_PENALTY` on every hand quality), owes `LEAP_ROOT_SEC` of
+reduced acceleration on landing, and comes down the instant the running clock
+stops — a restart that waited for a player who was never going to land would
+never come. About 115 leaps a match and 0.14% of player-time off the floor
+(`node --run probe:motion`, 2 matches at 20 Hz, 2026-09-06); before this a ball
+above `BALL_CONTACT_HEIGHT` passed over every athlete standing under it,
+sixteen per cent of all flight time, with nobody able to do anything about it.
+
+Half of §6.5 remains unmodelled and deliberately so. Shot value by take-off
+point needs a *shooter* who leaps, and a leaping shot re-opens the shot model
+and its measured anchors; only defenders, receivers and interceptors leave the
+floor today, so the take-off clause has nothing to rule on and the shot value is
+the shooter's own position, which is the same answer. The zone-on-landing clause
+is likewise inert by construction: an airborne athlete is still clamped to every
+line he could not cross on foot, so no leap carries anyone over an occupied
+Cinder line and there is no landing for the clause to rule on. Both come back
+the day a shooter leaps, and neither should be half-wired before then.
+
 ### 12.4 Carrier decision (`select.ts`, `values.ts`)
 
 Action set (`ActionKind = shot1 | shot2 | shotTrail | pass | wallPass | dumpToWarden | hold | carry | releaseRecover`), instantiated per candidate: one `pass` per teammate with an open-enough lane, `wallPass` per teammate where a coping reflection point exists (12.5) and the receiver is moving, `shot1/shot2` by release radius (`shotTrail` = shot from offset < −10°), `carry` toward 2–3 candidate points (meet the leading edge at the shelf, step out for two, drive in for one), `hold` (duration up to remaining possession seconds), `releaseRecover` once (§7.3.4, beats a shadowing defender: after success the defender's stand-off resets), `dumpToWarden`.
@@ -154,9 +185,9 @@ Possession clock (4 s hard, violation at expiry); `hold` bounded by remaining po
 
 ### 12.10 Files and budgets
 
-Measured at engine 0.3. `engine/physics/`: `launch.ts` 149 · `execution.ts` 165 · `surfaces.ts` 123 · `reach.ts` 107 · `estimate.ts` 99 · `aperture.ts` 97. `engine/positional/`: `loop.ts` 1465 · `movement.ts` 604 · `constants.ts` 401 · `flight.ts` 371 · `restarts.ts` 348 · `state.ts` 329 · `roster.ts` 316 · `select.ts` 274 · `setup.ts` 215 · `marks.ts` 193 · `ballMotion.ts` 139 · `values.ts` 120 · `fouls.ts` 114 · `actions/shot.ts` 114 · `actions/pass.ts` 114 · `contest.ts` 84 · `observe.ts` 73 · `clock.ts` 41 · `scheduler.ts` 22.
+Measured after the leap. `engine/physics/`: `launch.ts` 149 · `execution.ts` 165 · `surfaces.ts` 123 · `reach.ts` 107 · `estimate.ts` 99 · `aperture.ts` 97. `engine/positional/`: `loop.ts` 1469 · `movement.ts` 631 · `constants.ts` 451 · `flight.ts` 442 · `restarts.ts` 348 · `state.ts` 353 · `roster.ts` 316 · `select.ts` 274 · `setup.ts` 215 · `marks.ts` 193 · `ballMotion.ts` 139 · `values.ts` 120 · `fouls.ts` 114 · `actions/shot.ts` 114 · `actions/pass.ts` 114 · `contest.ts` 84 · `observe.ts` 73 · `clock.ts` 41 · `scheduler.ts` 22.
 
-RNG-free by construction, and asserted by `tests/gates.test.ts`: the whole of `engine/physics/`, plus `state.ts`, `scheduler.ts`, `movement.ts`, `values.ts`, `observe.ts`, `constants.ts`, `geometry/` and `rules/`. `flight.ts` is the one new module that draws, and it draws only at a contact.
+RNG-free by construction, and asserted by `tests/gates.test.ts`: the whole of `engine/physics/`, plus `state.ts`, `scheduler.ts`, `movement.ts`, `values.ts`, `observe.ts`, `constants.ts`, `geometry/` and `rules/`. `flight.ts` is the one new module that draws, and it draws only at a contact — `commitLeaps` lives there and draws nothing.
 
 Gone with 0.3: `resolve.ts` and `actions/{carry,contest}.ts` (contests moved to `positional/contest.ts`); `ball.ts` split into `ballMotion.ts` (integration) and `flight.ts` (resolution); `spout.ts`, `stillShot.ts` and `shootout.ts` folded into `restarts.ts` and `loop.ts`.
 
