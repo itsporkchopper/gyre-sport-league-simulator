@@ -52,6 +52,31 @@ describe("presentation motion history",()=>{
   expect(track.interpolate(a,b,.25).p!.distance).toBe(.25);
   expect(track.interpolate(a,b,.75).p!.distance).toBe(.75);
  });
+ it("carries a leap the engine ruled all the way to a body off the floor",()=>{
+  // The seam end to end: the snapshot's own hip height, through the step planner --
+  // which has to suspend the gait and hold the feet against the take-off -- and into
+  // the pose. An engine that rules a leap nobody can see has not modelled one.
+  const track=new MotionTrack();
+  const hz=50, peak=.45, duration=2*Math.sqrt(2*peak/9.81);
+  const frames:{t:number;lift:number;pose:ReturnType<typeof solvePose>}[]=[];
+  for(let i=0;i<=Math.round(3*hz);i++){
+   const t=i/hz, u=(t-1)/duration;
+   const lift=u<=0||u>=1 ? 0:4*peak*u*(1-u);
+   const motion=track.capture([{id:"leaper",pos:{x:0,y:t*3},vel:{x:0,y:3},facing:0,lift,visible:true}],t,1).leaper!;
+   const position=new Vector3(0,0,-t*3);
+   frames.push({t,lift,pose:solvePose({id:"leaper",time:t,speed:motion.speed,distance:motion.distance,cycle:motion.cycle,action:"run",
+    lift:motion.lift,liftRate:motion.liftRate,moveDirection:new Vector3(0,0,-1),
+    footTargets:motion.feet.map(f=>({point:new Vector3(...f.point).sub(position),pitch:f.pitch,yaw:0,contact:f.contact}))})});
+  }
+  const air=frames.filter(f=>f.lift>.05);
+  expect(air.length,"the arc reaches the track").toBeGreaterThan(20);
+  expect(air.every(f=>f.pose.contacts.every(c=>!c)),"both feet leave the floor").toBe(true);
+  const top=frames.reduce((best,f)=>f.lift>best.lift?f:best);
+  expect(top.pose.pelvis.y,"the hips take the arc").toBeGreaterThan(frames[0]!.pose.pelvis.y+.35);
+  for(let i=0;i<2;i++) expect(top.pose.feet[i]!.y,"and the feet come with them").toBeGreaterThan(.35);
+  expect(frames.at(-1)!.pose.contacts.some(Boolean),"and it lands").toBe(true);
+  for(const f of frames) for(let i=0;i<2;i++) expect(f.pose.feet[i]!.y).toBeGreaterThanOrEqual(-1e-9);
+ });
 });
 
 describe("athletic cycle quality", () => {
@@ -192,6 +217,63 @@ describe("carrying", () => {
    releaseOrigin: new Vector3(0, 1.7, 0), releaseDirection: new Vector3(0, .1, -1).normalize() });
   const joints = (p: typeof held) => [p.head, p.chest, p.pelvis, ...p.hands, ...p.feet, ...p.knees, p.carry!];
   expect(Math.max(...joints(held).map((j, i) => j.distanceTo(joints(thrown)[i]!)))).toBeLessThan(.001);
+ });
+});
+
+describe("standing and watching", () => {
+ const facing = (p: ReturnType<typeof solvePose>) => new Vector3(0, 0, -1).applyQuaternion(p.headQuat);
+ it("turns the head onto the play when nothing nearer has claimed the gaze", () => {
+  // Fourteen heads all pointed down their own headings is the difference between a
+  // floor of athletes and a floor of markers, and it costs one clamped neck rotation.
+  const ahead = facing(solvePose(idle));
+  const right = facing(solvePose({ ...idle, lookAt: new Vector3(6, 1.4, -6) }));
+  const left = facing(solvePose({ ...idle, lookAt: new Vector3(-6, 1.4, -6) }));
+  expect(right.x).toBeGreaterThan(ahead.x + .15);
+  expect(left.x).toBeLessThan(ahead.x - .15);
+  // Behind the athlete is a glance over the shoulder within a neck's range, never a
+  // head screwed round to stare backwards.
+  const behind = facing(solvePose({ ...idle, lookAt: new Vector3(0, 1.4, 8) }));
+  expect(behind.z).toBeLessThan(0);
+ });
+ it("leaves the gaze of an athlete who already has something to look at", () => {
+  // A carrier watches the ball in their own hands, a thrower watches the throw away,
+  // and a blocker watches the ball being contested. The play is the fallback, not an
+  // override, or every one of those poses loses its own look.
+  const ball = new Vector3(0, 1.7, 0), away = new Vector3(-8, 1.4, 6);
+  for (const claimed of [{ action: "hold" as const, ball },
+   { action: "block" as const, actionTime: 0, contact: new Vector3(.5, 1.95, -.35) }]) {
+   const own = facing(solvePose({ ...idle, ...claimed }));
+   expect(own.distanceTo(facing(solvePose({ ...idle, ...claimed, lookAt: away })))).toBeLessThan(1e-9);
+  }
+ });
+ it("shifts its weight from one foot to the other instead of standing to attention", () => {
+  // The old idle swayed the hips a symmetric two and a half centimetres on a plain
+  // sine, which spends all of its time in transit and none of it standing on anything.
+  const held = Array.from({ length: 24 * 30 }, (_, i) => solvePose({ ...idle, time: i / 30 }));
+  const hips = held.map(p => p.pelvis.x);
+  expect(Math.min(...hips)).toBeLessThan(-.06);
+  expect(Math.max(...hips)).toBeGreaterThan(.06);
+  // Dwelling, not swinging: most of the time the weight is committed to one side.
+  expect(held.filter(p => Math.abs(p.pelvis.x) > .06).length / held.length).toBeGreaterThan(.5);
+  for (const [i, p] of held.entries()) {
+   // The hips list toward the loaded side and the shoulders answer the other way,
+   // and through all of it both soles stay on the court.
+   const hipList = p.hips[1]!.y - p.hips[0]!.y, shoulderList = p.shoulders[1]!.y - p.shoulders[0]!.y;
+   if (Math.abs(p.pelvis.x) > .04) expect(Math.sign(hipList), `frame ${i} list`).toBe(Math.sign(p.pelvis.x));
+   if (Math.abs(hipList) > .004) expect(Math.sign(shoulderList), `frame ${i} counter-list`).toBe(-Math.sign(hipList));
+   for (const foot of p.feet) expect(foot.y).toBeCloseTo(0, 8);
+   expect(p.contacts).toEqual([true, true]);
+   if (i) expect(p.pelvis.distanceTo(held[i - 1]!.pelvis), `frame ${i} jump`).toBeLessThan(.01);
+  }
+ });
+ it("builds a squad out of individuals rather than one stance fourteen times", () => {
+  const widths = Array.from({ length: 14 }, (_, i) => solvePose({ ...idle, id: `home-${i + 1}` }))
+   .map(p => Number((p.feet[1]!.x - p.feet[0]!.x).toFixed(4)));
+  expect(new Set(widths).size).toBeGreaterThan(10);
+  // Individual, not arbitrary: every one of them is still a stance an athlete stands in.
+  for (const width of widths) { expect(width).toBeGreaterThan(.30); expect(width).toBeLessThan(.42); }
+  // And it is the athlete's own, not the frame's: the same id stands the same way.
+  expect(solvePose({ ...idle, id: "home-3" }).feet[1]!.x).toBe(solvePose({ ...idle, id: "home-3", time: 9 }).feet[1]!.x);
  });
 });
 

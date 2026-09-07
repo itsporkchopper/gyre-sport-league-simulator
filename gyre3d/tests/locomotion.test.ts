@@ -1,7 +1,7 @@
 import { RIG } from "../src/rig/dimensions";
 import { describe, expect, it } from "vitest";
 import { solvePose } from "../src/rig/pose";
-import { gaitProfile, sampleFoot } from "../src/rig/gait";
+import { ALIGNED, gaitProfile, postureOf, sampleFoot } from "../src/rig/gait";
 
 describe("locomotion contracts",()=>{
  it("keeps fixed-length legs through full walk, jog, run and sprint cycles",()=>{
@@ -41,8 +41,14 @@ describe("locomotion contracts",()=>{
    expect(ahead,`${speed} m/s plant`).toBeGreaterThan(0);
    expect(ahead,`${speed} m/s overstride`).toBeLessThan(-behind*.75);
   }
+  // A walk is lopsided the same way and for the same reason, if less severely. It used
+  // to be asserted symmetric about the hips, and symmetric is past what a leg reaches
+  // in front: the hips are high at a footfall and low at the drive, so the half of the
+  // stance a foot may spend ahead is the smaller one in every gait, not just in a run.
   const walk=gaitProfile(1.4);
-  expect(sampleFoot(0,1.4).travel).toBeCloseTo(-sampleFoot(walk.duty-1e-6,1.4).travel,2);
+  const ahead=sampleFoot(0,1.4).travel, behind=-sampleFoot(walk.duty-1e-6,1.4).travel;
+  expect(ahead,"walk plant").toBeLessThan(behind);
+  expect(ahead/behind,"walk is not a run").toBeGreaterThan(.65);
  });
  it("drives the hands to chest height at running speed",()=>{
   for(const [speed,height] of [[4,1.20],[8,1.25]] as const) {
@@ -80,7 +86,10 @@ describe("recorded locomotion scenarios",()=>{
   expect(flight/samples).toBeCloseTo(Math.max(0,1-2*gaitProfile(speed).duty),1);
   expect(Math.abs(landings/7*60-gaitProfile(speed).cadence)).toBeLessThan(20);
  });
- it.each(['startStop','brake','accelerate','turnLeft','turnRight','carryTurn'])("keeps the %s sequence continuous, grounded and anatomically rigid",(clip)=>{
+ // Every clip at one speed, including the ones no athlete would run at that speed:
+ // a slide at 4 m/s is a gait a body cannot hold, and the rig still may not tear.
+ it.each(['startStop','brake','accelerate','turnLeft','turnRight','carryTurn',
+  'strafeLeft','strafeRight','slideCut','backpedal','openUp','leap','standingLeap'])("keeps the %s sequence continuous, grounded and anatomically rigid",(clip)=>{
   let previous:ReturnType<typeof solvePose>|undefined,oldPosition=new Vector3(),oldHeading=0;
   for(let f=0;f<=8*120;f++){
    const sampled=sampleScenario(clip,f/120,4,'scenario-test'),p=solvePose(sampled.input);
@@ -105,6 +114,55 @@ describe("recorded locomotion scenarios",()=>{
   const first=sampleScenario('turnLeft',3.45,4,'scrub');
   sampleScenario('turnLeft',7.8,4,'scrub');
   expect(sampleScenario('turnLeft',3.45,4,'scrub')).toEqual(first);
+ });
+});
+
+describe("the body against its own momentum",()=>{
+ const frames=(clip:string,speed:number)=>Array.from({length:6*120},(_,i)=>{
+  const sampled=sampleScenario(clip,1+i/120,speed,'dynamics');
+  return {sampled,pose:solvePose(sampled.input)};
+ });
+ it.each([['steadyRun',4],['steadySprint',7]] as const)("carries the hips in phase with the %s footfalls it was given",(clip,speed)=>{
+  // The bob used to be a curve in the stride clock while the feet were placed by the
+  // step planner, and the two clocks are unrelated: the cycle counter starts wherever
+  // the id hashes to and the planner starts a runner on a binary lead-foot choice. They
+  // ran about half a cycle apart, so the hips rose through a planted stance and sank
+  // through mid-flight. Both are now read off the feet, so the highest the hips ever get
+  // with a foot down is the lowest they ever get with both feet up: toe-off.
+  const all=frames(clip,speed);
+  const planted=all.filter(f=>f.pose.contacts.some(Boolean)).map(f=>f.pose.pelvis.y);
+  const airborne=all.filter(f=>!f.pose.contacts.some(Boolean)).map(f=>f.pose.pelvis.y);
+  expect(airborne.length).toBeGreaterThan(60);
+  expect(Math.max(...planted)).toBeLessThan(Math.min(...airborne)+.004);
+  expect(Math.max(...airborne)-Math.min(...planted)).toBeGreaterThan(.07);
+ });
+ it.each(['steadyWalk','steadyRun','steadySprint','accelerate','brake','turnLeft','startStop'])("moves the hips of %s at a speed a body could",(clip)=>{
+  // A hip that covers five centimetres in a sixtieth of a second is a pop, whatever
+  // curve produced it. Everything here is a real take-off or a real landing.
+  const all=frames(clip,clip==='steadyWalk'?1.4:5);
+  let worst=0;
+  for(let i=1;i<all.length;i++)worst=Math.max(worst,Math.abs(all[i]!.pose.pelvis.y-all[i-1]!.pose.pelvis.y)*120);
+  expect(worst,`${clip} vertical rate`).toBeLessThan(4.5);
+ });
+ it("banks into a turn instead of rounding it bolt upright",()=>{
+  // Lean is the athlete's own centripetal acceleration, atan(a/g), and a four metre a
+  // second bend through ninety degrees in two seconds asks for about seventeen degrees.
+  const lean=(clip:string)=>{
+   const at=frames(clip,4).filter(f=>f.sampled.input.accel!.length()>2.5);
+   expect(at.length,`${clip} has a measured bend`).toBeGreaterThan(60);
+   return at.map(f=>f.pose.chest.x-f.pose.pelvis.x);
+  };
+  expect(Math.min(...lean('turnLeft'))).toBeLessThan(-.10);
+  expect(Math.max(...lean('turnRight'))).toBeGreaterThan(.10);
+  // A steady run has no bend to lean into, and the gait's own roll is far smaller.
+  expect(Math.max(...frames('steadyRun',4).map(f=>Math.abs(f.pose.chest.x-f.pose.pelvis.x)))).toBeLessThan(.08);
+ });
+ it("drives forward out of a start and sits back into a stop",()=>{
+  const trunk=(clip:string,speed:number)=>frames(clip,speed).map(f=>f.pose.chest.z-f.pose.pelvis.z);
+  const cruise=trunk('steadyRun',4);
+  const settled=(cruise.reduce((a,b)=>a+b,0))/cruise.length;
+  expect(Math.min(...trunk('accelerate',5)),"driving out").toBeLessThan(settled-.06);
+  expect(Math.max(...trunk('brake',5)),"sitting into the brake").toBeGreaterThan(settled+.10);
  });
 });
 
@@ -134,6 +192,133 @@ describe("carrying does not disturb the gait",()=>{
   for(const p of poses){
    expect(Math.min(...p.hands.map(h=>h.distanceTo(p.carry!)))).toBeLessThan(.16);
    expect(p.head.distanceTo(p.carry!)).toBeGreaterThan(.30);
+  }
+ });
+});
+
+describe("travelling somewhere other than straight ahead",()=>{
+ const side=(x:number,z:number)=>postureOf(x,z);
+ const slide=(speed:number,x=1)=>Array.from({length:240},(_,i)=>solvePose({id:"slide-audit",speed,distance:0,cycle:i/240,time:i/120,action:"run",moveDirection:new Vector3(x,0,0)}));
+ it("never swings one foot of a slide through the other, at any speed a slide runs",()=>{
+  // The line of travel is the line between the feet, so a slide is the one gait where
+  // a swing foot passing its partner passes through it. Nothing else in the rig stops it.
+  for(const speed of [.4,.8,1.2,1.8,2.5,4]) for(const x of [1,-1]) {
+   let closest=Infinity;
+   for(const p of slide(speed,x)) closest=Math.min(closest,p.feet[1]!.x-p.feet[0]!.x);
+   expect(closest,`${speed} m/s slide`).toBeGreaterThan(.10);
+  }
+ });
+ it("keeps a foot on the floor through a slide and a backpedal",()=>{
+  // A slide with a flight phase is a run being played sideways: the whole point of it
+  // is that the athlete can go back the other way on the step they are standing on.
+  for(const [direction,speed] of [[new Vector3(1,0,0),1.2],[new Vector3(-1,0,0),1.2],[new Vector3(0,0,1),2.2]] as const) {
+   const cycle=Array.from({length:240},(_,i)=>solvePose({id:"support-audit",speed,distance:0,cycle:i/240,time:0,action:"run",moveDirection:direction}));
+   expect(cycle.filter(p=>!p.contacts.some(Boolean)).length,`${direction.toArray()} at ${speed}`).toBe(0);
+  }
+  expect(gaitProfile(1.2,side(1,0)).duty).toBeGreaterThan(.5);
+  expect(gaitProfile(2.2,side(0,1)).duty).toBeGreaterThan(.5);
+ });
+ it("holds a slide to a base a hip opens rather than to a split",()=>{
+  // A slide answers more speed with cadence, because its step length and its base are
+  // the same measurement. Without that bound the base grows without limit and the legs
+  // stop reaching the floor long before the gait stops being asked for.
+  for(const speed of [1,2,3,5]) {
+   const widest=Math.max(...slide(speed).map(p=>p.feet[1]!.x-p.feet[0]!.x));
+   expect(widest,`${speed} m/s base`).toBeLessThan(1.45);
+   for(const p of slide(speed)) for(let i=0;i<2;i++)
+    expect(p.hips[i]!.distanceTo(p.ankles[i]!),`${speed} m/s reach`).toBeLessThan(RIG.thigh+RIG.shin);
+  }
+ });
+ it("keeps the shoulders square through a slide and the arms out of the run's swing",()=>{
+  // Counter-rotation is what a stride does to stay balanced against its own legs. A
+  // slide has no such legs, and a chest that turns off what it is guarding has given
+  // up the only thing the gait was chosen for. Measured between the shoulder line and
+  // the hip line, which is the twist itself rather than a consequence of it.
+  const yawOf=(a:Vector3,b:Vector3)=>Math.atan2(b.x-a.x,b.z-a.z);
+  const cycle=(direction:Vector3|undefined,speed:number)=>Array.from({length:120},(_,i)=>
+   solvePose({id:"guard-audit",speed,distance:0,cycle:i/120,time:0,action:"run",...(direction?{moveDirection:direction}:{})}));
+  const twist=(direction:Vector3|undefined,speed:number)=>{
+   const turns=cycle(direction,speed).map(p=>yawOf(p.shoulders[0]!,p.shoulders[1]!)-yawOf(p.hips[0]!,p.hips[1]!));
+   return Math.max(...turns)-Math.min(...turns);
+  };
+  expect(twist(new Vector3(1,0,0),1.2),"a slide holds its chest on what it is guarding").toBeLessThan(twist(undefined,1.2)*.4);
+  expect(twist(new Vector3(0,0,1),1.2),"a backpedal keeps some of it").toBeLessThan(twist(undefined,1.2)*.75);
+  // A defender holds the hands where they can play a ball; a runner drives them past
+  // the hips. Both hands, so this is the carriage and not one arm caught mid-swing.
+  const held=cycle(new Vector3(1,0,0),1.2), pumping=cycle(undefined,1.2);
+  for(let i=0;i<2;i++){
+   expect(Math.min(...held.map(p=>p.hands[i]!.y)),"the hands are never dropped").toBeGreaterThan(Math.min(...pumping.map(p=>p.hands[i]!.y))+.05);
+   // The swing itself, not where the hands sit: a guard carries them out in front,
+   // which is further from the shoulder than a jogger's hands ever get, and holds
+   // them there. What separates the two gaits is how much they move over a cycle.
+   const range=(poses:typeof held)=>{const z=poses.map(p=>p.hands[i]!.z-p.shoulders[i]!.z);return Math.max(...z)-Math.min(...z);};
+   expect(range(held),"and not pumped").toBeLessThan(range(pumping)*.4);
+  }
+ });
+ it("lands a backpedal on the ball of the foot rather than the heel",()=>{
+  // Positive pitch raises the toe. A backpedal that heel-strikes is a run played in
+  // reverse, and it is the first thing that reads wrong on a marker giving ground.
+  const back=side(0,1);
+  for(const speed of [1.4,2.4]) {
+   expect(sampleFoot(0,speed,back).pitch,`${speed} m/s contact`).toBeLessThanOrEqual(0);
+   expect(sampleFoot(0,speed).pitch,`${speed} m/s a stride still does`).toBeGreaterThan(0);
+  }
+ });
+ it("is the gait it always was for an athlete running where they look",()=>{
+  // Every posture term is keyed on a number that is zero straight ahead, so a forward
+  // gait has to come out bit-identical to the gait before a slide was expressible.
+  for(const speed of [0,.5,1.4,4,8]) for(let i=0;i<50;i++) {
+   expect(sampleFoot(i/50,speed,ALIGNED)).toEqual(sampleFoot(i/50,speed));
+   expect(gaitProfile(speed,ALIGNED)).toEqual(gaitProfile(speed));
+  }
+  for(const speed of [0,1.4,4,7]) for(let i=0;i<40;i++) {
+   const shape={id:"aligned-audit",speed,distance:0,cycle:i/40,time:i/40,action:"run"} as const;
+   expect(solvePose({...shape,moveDirection:new Vector3(0,0,-1)})).toEqual(solvePose(shape));
+   expect(solvePose({...shape,lift:0,liftRate:0})).toEqual(solvePose(shape));
+  }
+ });
+});
+
+describe("leaving the floor",()=>{
+ const frames=(clip:string,speed:number)=>Array.from({length:8*120+1},(_,i)=>{
+  const sampled=sampleScenario(clip,i/120,speed,'leap-audit');
+  return {sampled,pose:solvePose(sampled.input)};
+ });
+ it.each([['leap',4],['standingLeap',0]] as const)("takes the %s off the floor and puts it back without a jump",(clip,speed)=>{
+  const all=frames(clip,speed);
+  const air=all.filter(f=>f.sampled.input.footTargets!.every(t=>!t.contact) && (f.sampled.input.lift??0)>.05);
+  expect(air.length,"there is a flight").toBeGreaterThan(50);
+  expect(Math.max(...all.map(f=>f.sampled.input.lift??0)),"it clears the floor").toBeGreaterThan(.45);
+  let previous:ReturnType<typeof solvePose>|undefined,oldPosition=new Vector3(),oldHeading=0;
+  for(const {sampled,pose} of all){
+   for(let i=0;i<2;i++){
+    expect(pose.feet[i]!.y).toBeGreaterThanOrEqual(-1e-6);
+    expect(pose.hips[i]!.distanceTo(pose.knees[i]!)).toBeCloseTo(RIG.thigh,6);
+    expect(pose.knees[i]!.distanceTo(pose.ankles[i]!)).toBeCloseTo(RIG.shin,6);
+    if(previous){
+     const before=previous.feet[i]!.clone().applyAxisAngle(new Vector3(0,1,0),-oldHeading*Math.PI/180).add(oldPosition);
+     const after=pose.feet[i]!.clone().applyAxisAngle(new Vector3(0,1,0),-sampled.heading*Math.PI/180).add(sampled.position);
+     expect(after.distanceTo(before),"foot continuity through the leap").toBeLessThan(.15);
+    }
+   }
+   previous=pose;oldPosition=sampled.position;oldHeading=sampled.heading;
+  }
+  expect(all.at(-1)!.pose.contacts,"and it ends on the floor").toEqual([true,true]);
+ });
+ it("carries the hips on the arc rather than on a stride clock",()=>{
+  // Every hip curve in the gait is written against a stance the athlete no longer has,
+  // so a leap has to leave all of them behind and take the parabola instead.
+  const all=frames('standingLeap',0).filter(f=>(f.sampled.input.lift??0)>.10);
+  expect(all.length).toBeGreaterThan(40);
+  for(const {sampled,pose} of all) expect(pose.pelvis.y-sampled.input.lift!).toBeCloseTo(RIG.standHip,2);
+ });
+ it("puts both arms up on the way and the feet under the hips at the top",()=>{
+  const all=frames('standingLeap',0);
+  const top=all.reduce((best,f)=>(f.sampled.input.lift??0)>(best.sampled.input.lift??0)?f:best);
+  const stood=all[0]!.pose;
+  for(let i=0;i<2;i++){
+   expect(top.pose.hands[i]!.y,"hands up").toBeGreaterThan(stood.hands[i]!.y+.30);
+   expect(top.pose.feet[i]!.y,"feet folded under the hips").toBeGreaterThan(top.sampled.input.lift!);
   }
  });
 });
