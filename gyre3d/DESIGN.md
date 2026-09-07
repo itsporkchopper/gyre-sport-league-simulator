@@ -132,9 +132,13 @@ The user requested a premium real-life television broadcast presentation. The ar
   the picture. `npm run pose` does the same for the athlete: the Player Lab is
   entirely URL-driven, so a frame is a query string, and it saves a contact sheet
   of the poses a rig gets wrong -- the stride at three speeds, both ends of a
-  throw, a carry, a slide, a block and the top of a leap. Nothing in the suite can
-  see geometry, so a knee through a shin or a seam opening at the waist passes
-  every assertion in it.
+  throw, a carry, a slide, a block and the top of a leap. Two contracts came out
+  of what those pictures found and now hold the rig to it: no joint may move
+  further between two frames than a limb of that mass reaches (measured against
+  the athlete's own pelvis, because a sprinter's hand really does do seventeen
+  metres a second past a fixed camera), and no part of the body may pass through
+  another -- every point of both forearms against the trunk's own rings and the
+  skull, and both shoes against each other, over every clip and three athletes.
 
 ## Boundaries
 
