@@ -192,10 +192,20 @@ export class MotionTrack {
       plan.stride=profile.stride;plan.duty=profile.duty;plan.pace=pace;
       plan.next=t+(profile.stride/Math.max(.15,pace))*profile.duty*(i?1:.5);
      }
+     // Nor may a step be planned onto the other foot. A slide's feet lie on the line of
+     // travel, so a reversal has them trade sides, and the foot coming across has to be
+     // put down beside the one already there rather than on top of it. Continuous in the
+     // gap, and zero once there is a shoe's width of it, which a stride always has.
+     const clearOf=(target:V)=>{
+      const away=target.clone().sub(new V(...other.foot.point));away.y=0;
+      const gap=away.length();
+      if(gap>1e-4 && gap<.17)target.add(away.setLength(.17-gap));
+      return target;
+     };
      const overextended=new V(...foot.point).distanceTo(pos)>overCap;
      if(foot.contact && ((pace>.12 && t>=plan.next) || overextended) && (profile.run>.5 || other.foot.contact || overextended)){
       const recovering=pace<=.12,stepProfile=recovering ? gaitProfile(1,posture):profile,stepPeriod=recovering ? .7:period;
-      plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=t+stepPeriod*(1-stepProfile.duty);plan.yawFrom=foot.yaw;foot.contact=false;foot.step++;plan.target=pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(reachCap,plan.stride*plan.duty*footLead(stepProfile.run,posture))*M.smoothstep(pace,0,.3));
+      plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=t+stepPeriod*(1-stepProfile.duty);plan.yawFrom=foot.yaw;foot.contact=false;foot.step++;plan.target=clearOf(pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(reachCap,plan.stride*plan.duty*footLead(stepProfile.run,posture))*M.smoothstep(pace,0,.3)));
      }
      if(!foot.contact){
       const u=M.clamp((t-plan.start)/(plan.land-plan.start),0,1);
@@ -203,7 +213,7 @@ export class MotionTrack {
       const lead=Math.min(reachCap,plan.stride*plan.duty*footLead(gaitProfile(plan.pace,posture).run,posture))*M.smoothstep(pace,0,plan.pace);
       const desired=pos.clone().add(lateral).addScaledVector(velocity,remaining).addScaledVector(direction,lead);
       // Retarget early swing continuously; the final approach has a fixed endpoint.
-      if(u<.8){const change=desired.sub(plan.target);const limit=subDt*5;if(change.length()>limit)change.setLength(limit);plan.target.add(change);}
+      if(u<.8){const change=clearOf(desired).sub(plan.target);const limit=subDt*5;if(change.length()>limit)change.setLength(limit);clearOf(plan.target.add(change));}
       // An abrupt turn may invalidate the frozen approach. Move the landing back
       // into the support area before allowing contact, while retaining the foot's velocity bound.
       const landingRoot=pos.clone().addScaledVector(velocity,remaining);
@@ -213,6 +223,14 @@ export class MotionTrack {
       const blend=M.smoothstep(u,0,1),point=plan.from.clone().lerp(target,blend);
       const cyclePhase=plan.duty+(1-plan.duty)*u;
       point.y=sampleFoot(cyclePhase,plan.pace,posture).lift;
+      // A swing foot crossing the other one has to go over it. A slide that reverses
+      // swaps which foot leads, so the two have to trade sides -- and at the centimetre
+      // and a half a slow skim gives them, they trade by passing through each other:
+      // two shoes twelve centimetres wide, fully interpenetrated, for a tenth of a
+      // second in the middle of every cut. A stride never comes close enough to buy any
+      // of this, because its feet straddle the line of travel rather than lying on it.
+      const beside=Math.hypot(point.x-other.foot.point[0],point.z-other.foot.point[2]);
+      point.y=Math.max(point.y,.075*(1-M.smoothstep(beside,.06,.19)));
       const movement=point.clone().sub(new V(...foot.point)),limit=subDt*Math.max(8,plan.pace*2.5+4);
       if(subDt && movement.length()>limit) point.copy(new V(...foot.point).add(movement.setLength(limit)));
       // The arc is the one the step was launched with -- a speed change may not turn an

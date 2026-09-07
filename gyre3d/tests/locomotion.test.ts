@@ -398,3 +398,57 @@ describe("nothing moves faster than a body can",()=>{
   }
  });
 });
+
+import { SpineCurve } from "../src/rig/pose";
+import { JERSEY } from "../src/rig/trunk";
+import { Quaternion } from "three";
+describe("the body does not pass through itself",()=>{
+ // Bone lengths, the floor and per-frame speed are all checked above; none of them can
+ // see a limb inside the trunk. A forearm nine tenths buried in the chest through the
+ // middle of every pass -- fingers out through the shirt, the arm gone from some angles
+ // -- passed every other assertion in this file.
+ const jerseyAt=(h:number)=>{
+  let k=1; while(k<JERSEY.length-1 && JERSEY[k]![0]<h) k++;
+  const a=JERSEY[k-1]!, b=JERSEY[k]!, u=Math.max(0,Math.min(1,(h-a[0])/(b[0]-a[0])));
+  return [a[1]+(b[1]-a[1])*u, (a[2]??.66)+((b[2]??.66)-(a[2]??.66))*u] as const;
+ };
+ const spine=new SpineCurve(), point=new Vector3(), quat=new Quaternion();
+ /** How far inside the jersey a point is, as a share of the ring's own radius. */
+ const buried=(p:ReturnType<typeof solvePose>,at:Vector3)=>{
+  spine.from(p);
+  // The nearest ring, by search: a leaning trunk's rings are nowhere near the heights
+  // they sit at, so a world height is not a spine parameter.
+  let best=9, where=0;
+  for(let k=0;k<=30;k++){
+   const h=.02+k/30*.53; spine.at(h,point,quat);
+   const d=point.distanceTo(at); if(d<best){best=d;where=h;}
+  }
+  spine.at(where,point,quat);
+  const off=at.clone().sub(point).applyQuaternion(quat.clone().invert());
+  if(Math.abs(off.y)>.05) return -1;
+  const [r,flat]=jerseyAt(where);
+  return 1-Math.hypot(off.x/r,off.z/(r*flat));
+ };
+ const SPEED: Record<string,number> = { steadyWalk:1.4, steadyJog:2.8, steadySprint:7, strafeLeft:1.3,
+  strafeRight:1.3, slideCut:1.4, backpedal:2.2, openUp:2.6, standingLeap:0 };
+ const audit=(p:ReturnType<typeof solvePose>,tag:string)=>{
+  for(let i=0;i<2;i++) for(const u of [0,.25,.5,.75,1])
+   expect(buried(p,p.elbows[i]!.clone().lerp(p.hands[i]!,u)),`${tag} forearm ${i} at ${u}`).toBeLessThan(0);
+  // Two shoes are twelve centimetres wide. Feet both on the floor may not share ground,
+  // and a foot swinging over another has to clear it rather than pass through it.
+  const plan=Math.hypot(p.feet[0]!.x-p.feet[1]!.x,p.feet[0]!.z-p.feet[1]!.z);
+  if(p.contacts[0] && p.contacts[1]) expect(plan,`${tag} planted feet`).toBeGreaterThan(.14);
+  expect(plan+Math.abs(p.feet[0]!.y-p.feet[1]!.y),`${tag} shoes`).toBeGreaterThan(.06);
+ };
+ it.each(Object.keys(SCENARIOS))("keeps %s out of itself",clip=>{
+  for(const who of ['solid','p-2','p-5'])
+   for(let f=60;f<=8*120;f+=3)
+    audit(solvePose(sampleScenario(clip,f/120,SPEED[clip]??4,who).input),`${clip} ${who}@${(f/120).toFixed(2)}`);
+ });
+ it.each(["block","pass","shot","wallPass","releaseRecover","lowGather","wideGather","highGather","hold","carry","walk","sprint","chase"])(
+  "keeps the %s action out of itself",clip=>{
+  for(const who of ['solid','p-2','p-5'])
+   for(let f=0;f<=2*120;f+=2)
+    audit(solvePose(sampleClip(clip,f/120,CLIPS[clip]!.speed,who).input),`${clip} ${who}@${(f/120).toFixed(2)}`);
+ });
+});
