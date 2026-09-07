@@ -1007,7 +1007,7 @@ export function solvePose(input: PoseInput): Pose {
 			// leaves the hand at collarbone height and the forearm lying flat across the
 			// chest -- which is not a follow-through, it is a body being folded. A pass
 			// finishes at the far hip; a shot is the one that holds the wrist up and over.
-			const follow = throwing ? releaseOrigin.clone().addScaledVector(aimVec, shooting ? .34 : .40)
+			const follow = throwing ? releaseOrigin.clone().addScaledVector(aimVec, shooting ? .34 : .70)
 				.addScaledVector(aimSide, -sign * .16).add(new V(0, shooting ? -.18 : -.60, 0))
 				: shoulder.clone().addScaledVector(freeGround, -.06).addScaledVector(freeSide, sign * .22).add(new V(0, -.36, 0));
 			from = reachToward(shoulder, from, follow, M.smoothstep(age, 0, .28));
