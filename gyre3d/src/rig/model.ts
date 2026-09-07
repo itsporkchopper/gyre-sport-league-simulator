@@ -6,7 +6,7 @@ import type { Pose, PoseInput } from "./pose";
 import { COLLAR, JERSEY, numberPanel, SHORTS } from "./trunk";
 import { Skin } from "./skin";
 import { ARM, CUFF, FINGERS, LEG, LimbCurve, PALM, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
-import { BEARD, BEARD_ARC, HAIRCUTS, NECK, SKULL, SKULL_LINE } from "./head";
+import { BEARD, BEARD_ARC, HAIRCUTS, HAIR_DRAPE, NECK, SKULL, SKULL_LINE } from "./head";
 import { SHOE, SHOE_LINE, SOLE, SOLE_ARC } from "./foot";
 
 /** Production geometry, shared verbatim by the broadcast and Player Lab.
@@ -94,8 +94,12 @@ export class PlayerModel {
 	private handSkins: Skin[][] = [];
 	private bands: Skin[] = [];
 	private scratch = new T.Vector3();
+	private scratchQuat = new T.Quaternion();
 	/** Eyes and irises, for the one thing on a body that moves while the body does not. */
 	private eyes: T.Mesh[] = [];
+	/** The fall of hair, which is the one part of the head that is not rigid on it. */
+	private hair!: Skin;
+	private hairDrape = new T.Vector3();
 	private blinkAt = 0;
 	private blinkEvery = 4;
 	constructor(readonly side: "home" | "away", readonly number: number) {
@@ -134,10 +138,12 @@ export class PlayerModel {
 		for (const [profile, mat, options] of [
 			[SKULL, skin, { radial: 26 }],
 			[cut.cap, hair, { radial: 26 }],
-			// The back two thirds only, because a hairline is high at the brow and low at
-			// the nape and one stack of level rings can only cut it flat.
-			[cut.back, hair, { radial: 18, from: -1.94, to: 1.94 }],
 		] as const) new Skin({ profile, caps: true, bounds: .4, ...options }, mat, this.head).update(SKULL_LINE);
+		// The back two thirds only, because a hairline is high at the brow and low at the
+		// nape and one stack of level rings can only cut it flat. This is the one piece of
+		// the head that is re-solved every frame: its ends are not attached to anything.
+		this.hair = new Skin({ profile: cut.back, caps: true, bounds: .4, radial: 18,
+			from: -1.94, to: 1.94, drape: HAIR_DRAPE }, hair, this.head);
 		// No two skulls are the same shape either, and at courtside range that reads long
 		// before proportion does. Small, and deterministic per athlete, like the kit.
 		const shape = (stride: number, spread: number) => 1 + ((number * stride + 5) % 7 / 6 - .5) * spread;
@@ -219,6 +225,11 @@ export class PlayerModel {
 		const since = ((input.time - this.blinkAt) % this.blinkEvery + this.blinkEvery) % this.blinkEvery;
 		const shut = since < .12 ? Math.sin(Math.PI * since / .12) ** .55 : 0;
 		for (const [i, eye] of this.eyes.entries()) eye.scale.y = (i % 2 ? 1 : .74) * (1 - .94 * shut);
+		// Hair lags what the body is doing, and it does it in the head's own frame, which
+		// is not the athlete's: the head is stabilised against the trunk, so a drape read
+		// in body axes would swing the ends the wrong way through every lean.
+		this.hair.update(SKULL_LINE, this.hairDrape.copy(p.drape)
+			.applyQuaternion(this.scratchQuat.copy(p.headQuat).invert()).multiplyScalar(.6));
 		const collar = p.chest.clone().addScaledVector(up.clone().applyQuaternion(p.chestQuat), -.048);
 		const skull = p.head.clone().addScaledVector(up.clone().applyQuaternion(p.headQuat), -.060);
 		// A neck leans out of the collar and back in under the jaw rather than running

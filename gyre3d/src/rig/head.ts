@@ -52,6 +52,10 @@ export const SKULL: Profile = [
 	[-.0512, .0714, 1.06], [-.0256, .0837, 1.08], [.0032, .0911, 1.10], [.0336, .0935, 1.09],
 	[.0624, .0897, 1.07], [.0864, .0799, 1.04], [.104, .0612, 1.00], [.1184, .0302, .96],
 ];
+/** Where a fall of hair is held and where it is loose, for `Skin`'s drape. The roots
+ * are on the skull and the ends are not: hair that is rigid on the head is a helmet,
+ * and the moment an athlete cuts is the moment it shows. */
+export const HAIR_DRAPE = [.055, -.045, 1] as const;
 /** Three heads of hair, because one is a squad of clones.
  *
  * Complexion already varies per athlete and hair did not, so fourteen bodies with
