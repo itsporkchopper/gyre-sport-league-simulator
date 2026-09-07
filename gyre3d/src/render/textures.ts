@@ -12,6 +12,7 @@
  * byte-identical maps, so a screenshot taken in the browser tests is stable.
  */
 import * as T from "three";
+import { CINDER_RADIUS_M, PITCH_RADIUS_M, RING_RADIUS_M, VERGE_RADIUS_M } from "../../../src/geometry/constants";
 
 /** Deterministic hash-based value noise; the same seed always paints the same map. */
 function hash2(x: number, y: number, seed: number) {
@@ -146,6 +147,162 @@ export function ribbonStrip(messages: readonly string[]) {
 	texture.userData.shared = true;
 	cache.set(key, texture);
 	return texture;
+}
+
+/**
+ * The court a championship is played on should not be the court a Tuesday in
+ * the regular season is played on. Postseason dress is paint, so it is painted:
+ * one baked polar canvas laid over the floor as a single transparent disc,
+ * costing one draw call and nothing per frame, rather than a second set of
+ * rings and letters built out of geometry.
+ *
+ * Two rules shape the art. It is measured against the sport's own radii -- the
+ * Ring, the Cinder, the Verge -- because a decal with its own private numbers
+ * would drift off the court the first time a law moved. And it never covers
+ * chalk: the Collar, Ring, Cinder and Verge lines are laws of the game, so the
+ * disc is laid under them, and the art keeps clear of the venue's own marks --
+ * the bearing numerals at 17.5 m and the two floor wordmarks on the gate axis.
+ *
+ * Letter tops point inward, at the Keep. That is how a floor wordmark reads to
+ * a camera standing outside the arc it sits on, which is where every camera in
+ * this arena stands.
+ */
+const DECAL_SIZE = 2048;
+const DECAL_PX_PER_M = DECAL_SIZE / (2 * PITCH_RADIUS_M);
+const DECAL_MID = DECAL_SIZE / 2;
+const TAU = Math.PI * 2;
+/** Metres to canvas pixels; every radius below is written in metres. */
+const px = (metres: number) => metres * DECAL_PX_PER_M;
+/** A painted annulus, drawn as an outer circle with the inner one wound back out of it. */
+function annulus(ctx: CanvasRenderingContext2D, inner: number, outer: number) {
+	ctx.beginPath();
+	ctx.arc(DECAL_MID, DECAL_MID, px(outer), 0, TAU);
+	ctx.arc(DECAL_MID, DECAL_MID, px(inner), 0, TAU, true);
+	ctx.fill();
+}
+/** One measured cell per glyph: its own advance plus the tracking that follows it. */
+function arcGlyphs(ctx: CanvasRenderingContext2D, text: string, height: number, tracking: number) {
+	ctx.font = `700 ${px(height)}px "Avenir Next", "Segoe UI", sans-serif`;
+	ctx.textAlign = "center"; ctx.textBaseline = "middle";
+	return [...text].map(glyph => ({ glyph, width: ctx.measureText(glyph).width + px(tracking) }));
+}
+/** The angle the same call to `arcText` will occupy, so other art can be kept off it. */
+function arcWidth(ctx: CanvasRenderingContext2D, text: string, radius: number, height: number, tracking: number) {
+	return arcGlyphs(ctx, text, height, tracking).reduce((sum, g) => sum + g.width, 0) / px(radius);
+}
+/**
+ * A word bent around a bearing. Each glyph is placed on its own radius vector and
+ * turned by the negative of that bearing, which is the rotation that leaves the
+ * letter upright to a viewer outside the arc with the top of the letter pointing
+ * at the centre of the court.
+ */
+function arcText(ctx: CanvasRenderingContext2D, text: string, bearing: number, radius: number, height: number, tracking: number) {
+	const r = px(radius);
+	const glyphs = arcGlyphs(ctx, text, height, tracking);
+	let angle = bearing - glyphs.reduce((sum, g) => sum + g.width, 0) / r / 2;
+	for (const { glyph, width } of glyphs) {
+		angle += width / r / 2;
+		ctx.save();
+		ctx.translate(DECAL_MID + Math.sin(angle) * r, DECAL_MID + Math.cos(angle) * r);
+		ctx.rotate(-angle);
+		ctx.fillText(glyph, 0, 0);
+		ctx.restore();
+		angle += width / r / 2;
+	}
+}
+/** A hairline ring, thin enough to read as a struck line rather than as paint. */
+function hairline(ctx: CanvasRenderingContext2D, radius: number, width: number) {
+	ctx.beginPath();
+	ctx.lineWidth = px(width);
+	ctx.arc(DECAL_MID, DECAL_MID, px(radius), 0, TAU);
+	ctx.stroke();
+}
+/** A radial bar on a bearing, struck across a band from `inner` to `outer`. */
+function tick(ctx: CanvasRenderingContext2D, bearing: number, inner: number, outer: number, width: number) {
+	ctx.beginPath();
+	ctx.lineWidth = px(width);
+	ctx.moveTo(DECAL_MID + Math.sin(bearing) * px(inner), DECAL_MID + Math.cos(bearing) * px(inner));
+	ctx.lineTo(DECAL_MID + Math.sin(bearing) * px(outer), DECAL_MID + Math.cos(bearing) * px(outer));
+	ctx.stroke();
+}
+/**
+ * The postseason court. Two earlier passes failed the same way, and how they
+ * failed is the design. The first laid pale type straight on the floor four
+ * times over: a watermark, thin and repeated, cutting across the concentric
+ * bands with nothing under it to sit on. The second gave the word a painted
+ * banner to sit in, which read as a grey slab taped to the court -- a hard
+ * rectangle in a venue whose entire graphic language is rings and radial marks,
+ * with two arbitrary cut ends and nothing tying it to anything.
+ *
+ * So this one is made of what the court is already made of: a continuous ring,
+ * struck through by radial ticks on the same twelve bearings the venue numbers
+ * its own floor with, and lettered in chalk. The ring is a stain rather than
+ * paint -- it darkens the floor instead of covering it, so the poured grain and
+ * the sheen still travel across it -- and chalk on a dark stain is the strongest
+ * contrast the venue's own palette can make. Nothing here is a sticker: it goes
+ * all the way round, so it belongs to the court.
+ *
+ * The ring stops at 12.15 m because the venue's own floor wordmarks begin at
+ * 12.25 m out on the gate axis.
+ */
+const STAIN_INNER = 9.9, STAIN_OUTER = 12.15, STAIN_TEXT = 11.02;
+const PLAYOFF_MARKS = [Math.PI / 4, Math.PI * 5 / 4];
+function paintPlayoffs(ctx: CanvasRenderingContext2D) {
+	ctx.fillStyle = "rgba(9, 28, 38, 0.46)";
+	annulus(ctx, STAIN_INNER, STAIN_OUTER);
+	ctx.strokeStyle = "rgba(226, 236, 234, 0.5)";
+	hairline(ctx, STAIN_INNER, 0.08);
+	hairline(ctx, STAIN_OUTER, 0.08);
+	// Twelve ticks on the venue's own bearings, minus any that would run through a
+	// letter: a tick crossing a wordmark reads as a struck-out word.
+	const clear = arcWidth(ctx, "PLAYOFFS", STAIN_TEXT, 1.4, 0.24) / 2 + 0.1;
+	ctx.strokeStyle = "rgba(226, 236, 234, 0.34)";
+	for (let i = 0; i < 12; i++) {
+		const bearing = i * Math.PI / 6;
+		const clash = PLAYOFF_MARKS.some(mark => Math.abs(Math.atan2(Math.sin(bearing - mark), Math.cos(bearing - mark))) < clear);
+		if (!clash) tick(ctx, bearing, STAIN_INNER, STAIN_OUTER, 0.1);
+	}
+	ctx.fillStyle = "rgba(233, 241, 238, 0.92)";
+	for (const bearing of PLAYOFF_MARKS) arcText(ctx, "PLAYOFFS", bearing, STAIN_TEXT, 1.4, 0.24);
+}
+/**
+ * The championship court, and deliberately not the playoff court in another
+ * colour. The whole apron between the Ring and the Cinder is washed in gold and
+ * edged, so the Keep stands in a lit disc; a crown of chevrons points in at it
+ * from just inside the bearing numerals; and the wordmark is one large mark,
+ * twice, laid on the two diagonals the main and reverse cameras sit on.
+ */
+function paintFinal(ctx: CanvasRenderingContext2D) {
+	ctx.fillStyle = "rgba(233, 200, 132, 0.13)";
+	annulus(ctx, RING_RADIUS_M + 0.1, CINDER_RADIUS_M - 0.1);
+	ctx.fillStyle = "rgba(240, 210, 146, 0.55)";
+	annulus(ctx, RING_RADIUS_M + 0.16, RING_RADIUS_M + 0.25);
+	annulus(ctx, CINDER_RADIUS_M - 0.25, CINDER_RADIUS_M - 0.16);
+	// The crown. Each chevron is drawn upright at the top of the canvas and turned
+	// into place, which keeps its two arms the same length however far round it sits.
+	ctx.strokeStyle = "rgba(238, 206, 140, 0.5)";
+	ctx.lineWidth = px(0.13); ctx.lineCap = "round"; ctx.lineJoin = "round";
+	for (let i = 0; i < 60; i++) {
+		const bearing = i * TAU / 60;
+		ctx.save();
+		ctx.translate(DECAL_MID + Math.sin(bearing) * px(16.4), DECAL_MID + Math.cos(bearing) * px(16.4));
+		ctx.rotate(-bearing);
+		ctx.beginPath();
+		ctx.moveTo(-px(0.34), px(0.3)); ctx.lineTo(0, -px(0.3)); ctx.lineTo(px(0.34), px(0.3));
+		ctx.stroke();
+		ctx.restore();
+	}
+	ctx.fillStyle = "rgba(244, 216, 152, 0.74)";
+	for (const bearing of [Math.PI / 4, Math.PI * 5 / 4]) arcText(ctx, "THE GYRE FINAL", bearing, 11.4, 1.5, 0.2);
+}
+/** The painted floor for an occasion. Cached and shared, like every other baked map. */
+export function courtDecal(occasion: "playoffs" | "finals") {
+	return baked(`decal:${occasion}`, DECAL_SIZE, ctx => (occasion === "finals" ? paintFinal : paintPlayoffs)(ctx), texture => {
+		// A decal is one disc, not a tile: repeating it would smear its edge pixels
+		// around the court, and it is colour, so it is authored in sRGB.
+		texture.wrapS = texture.wrapT = T.ClampToEdgeWrapping;
+		texture.colorSpace = T.SRGBColorSpace;
+	});
 }
 
 /** A soft round alpha, used for the floodlight bloom cards and the crowd's flash pops. */
