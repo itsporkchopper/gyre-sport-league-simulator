@@ -8,8 +8,15 @@ import { BALL_DIAMETER_M, KEEP_RADIUS_M, KEEP_ROOF_HEIGHT_M } from "../../src/ge
 import { CAMERA_LABELS, Director, chaseHeadingOf, frameShot, sceneOf, subjectOf } from "./camera";
 import type { CameraMode, DirectorStyle, ReplayRequest, Shot } from "./camera";
 import type { MatchEvent, MatchSnapshot, MatchSpec } from "./match";
+import { installEnvironment } from "./render/environment";
+import type { ArenaEnvironment } from "./render/environment";
+import { RenderPipeline, defaultRenderTier } from "./render/pipeline";
+import { isSharedTexture } from "./render/textures";
+import type { RenderTier } from "./render/pipeline";
 
 export type { CameraMode, DirectorStyle, ReplayRequest, Shot };
+export type { RenderTier };
+export { RENDER_TIERS, RENDER_TIER_LABELS } from "./render/pipeline";
 const ZERO = new T.Vector3();
 /** What the director needs beyond the snapshot: the event history, the replay state and what the host can do. */
 export interface RenderContext {
@@ -38,7 +45,10 @@ export class Viewer {
 	private target = new T.Vector3();
 	private ray = new T.Raycaster();
 	private lastTime = 0;
+	private clock = 0;
 	private disposed = false;
+	private pipeline: RenderPipeline;
+	private environment: ArenaEnvironment;
 	private director = new Director();
 	private pendingCut = true;
 	private lastShot: Shot | null = null;
@@ -59,27 +69,32 @@ export class Viewer {
 	showTrail = true;
 	onSelect: (id: string) => void = () => {};
 	onContextLost: () => void = () => {};
-	constructor(private element: HTMLElement) {
-		this.renderer = new T.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+	constructor(private element: HTMLElement, tier?: RenderTier) {
+		// Antialiasing is off on the context on purpose: the composited frame never
+		// reaches the default framebuffer's multisample buffer, so requesting it
+		// would allocate one that is only ever cleared. FXAA in the chain does the work.
+		this.renderer = new T.WebGLRenderer({ antialias: false, powerPreference: "high-performance", stencil: false });
 		this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
 		this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = T.PCFSoftShadowMap;
-		this.renderer.toneMapping = T.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.25;
+		this.renderer.toneMapping = T.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.16;
 		this.renderer.domElement.setAttribute("aria-label", "Live three-dimensional Gyre arena. Select a player using the match center, or drag in orbit camera.");
 		this.renderer.domElement.setAttribute("role", "img");
 		element.append(this.renderer.domElement);
-		this.scene.background = new T.Color(0x142731); this.scene.fog = new T.Fog(0x142731, 72, 145);
-		this.scene.add(new T.HemisphereLight(0xd7efff, 0x4d4433, 2.2));
-		const key = new T.DirectionalLight(0xfff0db, 3.4); key.position.set(-12, 30, 9); key.castShadow = true;
-		Object.assign(key.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 80 });
-		key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02; this.scene.add(key);
-		const fill = new T.DirectionalLight(0xc8e8ff, 1.6); fill.position.set(18, 20, -20); this.scene.add(fill);
-		this.arena = createArena(this.scene);
-		this.ball = mesh(new T.SphereGeometry(BALL_DIAMETER_M / 2, 20, 12), material(0xfffce6, { roughness: 0.35, emissive: 0x827b49, emissiveIntensity: 0.3 }), this.scene);
+		this.environment = installEnvironment(this.scene, this.renderer);
+		const startingTier = tier ?? defaultRenderTier(this.renderer);
+		// The bowl is built once, so its size follows the tier the machine starts
+		// on, not the tier it may drift to later: rebuilding a stadium mid-match to
+		// chase a frame budget would cost more than it saved and would pop on screen.
+		this.arena = createArena(this.scene, startingTier === "plain" ? "lean" : "full");
+		this.ball = mesh(new T.SphereGeometry(BALL_DIAMETER_M / 2, 24, 16), material(0xfffce6, { roughness: 0.3, metalness: 0.05, emissive: 0x8c8452, emissiveIntensity: 0.45, envMapIntensity: 1.1 }), this.scene);
 		this.ballMarker = mesh(new T.RingGeometry(0.14, 0.21, 32), new T.MeshBasicMaterial({ color: 0xffed9c, transparent: true, opacity: 0.7, side: T.DoubleSide }), this.scene); this.ballMarker.rotation.x = -Math.PI / 2;
 		this.trail = new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial({ color: 0xffe5a5, transparent: true, opacity: 0.55 })); this.scene.add(this.trail);
 		this.camera.position.set(36, 29, 40);
 		this.controls = new OrbitControls(this.camera, this.renderer.domElement);
 		this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI / 2.1; this.controls.minDistance = 5; this.controls.maxDistance = 78; this.controls.enabled = false;
+		this.pipeline = new RenderPipeline(this.renderer, this.scene, this.camera, startingTier);
+		this.pipeline.onShadowScale = size => this.environment.setShadowScale(size);
+		this.pipeline.applyShadowScale();
 		this.resize = new ResizeObserver(() => this.fit()); this.resize.observe(element); this.fit();
 		let downX = 0, downY = 0;
 		this.renderer.domElement.addEventListener("pointerdown", e => { downX = e.clientX; downY = e.clientY; });
@@ -96,15 +111,30 @@ export class Viewer {
 	}
 	private fit() {
 		const { width, height } = this.element.getBoundingClientRect();
-		this.camera.aspect = width / Math.max(1, height); this.camera.updateProjectionMatrix(); this.renderer.setSize(width, height);
+		this.camera.aspect = width / Math.max(1, height); this.camera.updateProjectionMatrix();
+		this.pipeline.setSize(width, height);
 	}
+	/** The look the host asks for; the pipeline may run below it on a slow machine. */
+	get renderTier(): RenderTier { return this.pipeline.requestedTier; }
+	set renderTier(tier: RenderTier) { this.pipeline.requestedTier = tier; this.fit(); }
+	/** `auto` re-asks the driver what it is, so the setting survives a GPU change. */
+	setRenderQuality(quality: RenderTier | "auto") {
+		this.renderTier = quality === "auto" ? defaultRenderTier(this.renderer) : quality;
+	}
+	/** The tier actually on screen right now, after any automatic demotion. */
+	get activeRenderTier(): RenderTier { return this.pipeline.tier; }
+	/** Freeze the grain so a screenshot of a paused broadcast repeats exactly. */
+	set animateGrain(animate: boolean) { this.pipeline.animateGrain = animate; }
 	setMatch(spec: MatchSpec) {
 		for (const athlete of this.athletes.values()) { this.scene.remove(athlete.root); disposeObject(athlete.root); }
 		this.athletes.clear(); this.trailPoints = []; this.selected = null;
 		this.director = new Director(this.director.style); this.pendingCut = true;
-		for (const side of ["home", "away"] as const) for (const p of spec.request[side].roster) {
-			const athlete = new Athlete(p.playerId, side, p.number!); this.athletes.set(p.playerId, athlete); this.scene.add(athlete.root);
-		}
+		// A league request carries no shirt numbers -- only the exhibition builder stamps
+		// them -- so the roster position stands in, exactly as the roster panel does it.
+		// Reading `number!` off the request printed "undefined" on every franchise shirt.
+		for (const side of ["home", "away"] as const) spec.request[side].roster.forEach((p, i) => {
+			const athlete = new Athlete(p.playerId, side, p.number ?? i + 1); this.athletes.set(p.playerId, athlete); this.scene.add(athlete.root);
+		});
 	}
 	setCamera(mode: CameraMode) {
 		if (mode !== this.mode) this.pendingCut = true;
@@ -156,6 +186,11 @@ export class Viewer {
 	render(snapshot: MatchSnapshot, now: number, context: RenderContext = {}) {
 		if (this.disposed) return;
 		const dt = Math.min(0.1, (now - this.lastTime) / 1000); this.lastTime = now;
+		// Presentation time, not match time: it must keep running while the match is
+		// paused or scrubbed, and it must never be read back into engine state.
+		this.clock += dt;
+		this.environment.update(this.clock);
+		this.arena.update(this.clock);
 		this.arena.keep.rotation.y = -snapshot.heading * Math.PI / 180;
 		this.arena.guide.visible = this.guide; this.arena.cone.rotation.z = -snapshot.heading * Math.PI / 180;
 		for (const p of snapshot.players) this.athletes.get(p.id)?.update(p, snapshot, p.id === this.selected, this.numbers);
@@ -182,10 +217,12 @@ export class Viewer {
 		this.trail.visible = this.showTrail && this.trailPoints.length > 1;
 		if (this.mode === "orbit") this.controls.update();
 		else this.direct(snapshot, dt, context);
-		this.renderer.render(this.scene, this.camera);
+		this.pipeline.render(this.clock);
 	}
 	dispose() {
-		this.disposed = true; this.resize.disconnect(); this.controls.dispose(); disposeObject(this.scene); this.renderer.dispose(); this.renderer.domElement.remove();
+		this.disposed = true; this.resize.disconnect(); this.controls.dispose();
+		this.pipeline.dispose(); this.environment.dispose();
+		disposeObject(this.scene); this.renderer.dispose(); this.renderer.domElement.remove();
 	}
 }
 function disposeObject(root: T.Object3D) {
@@ -193,7 +230,13 @@ function disposeObject(root: T.Object3D) {
 		const renderable = node as T.Mesh;
 		renderable.geometry?.dispose();
 		if (renderable.material) for (const mat of Array.isArray(renderable.material) ? renderable.material : [renderable.material]) {
-			const map = (mat as T.MeshStandardMaterial).map; map?.dispose(); mat.dispose();
+			const standard = mat as T.MeshStandardMaterial;
+			// The baked maps outlive any one viewer; disposing them here would hand
+			// the next mount a texture whose GPU resource is gone. See `isSharedTexture`.
+			for (const map of [standard.map, standard.roughnessMap, standard.bumpMap, standard.emissiveMap]) {
+				if (map && !isSharedTexture(map)) map.dispose();
+			}
+			mat.dispose();
 		}
 	});
 }
