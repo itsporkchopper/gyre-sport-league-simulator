@@ -280,8 +280,13 @@ describe("standing and watching", () => {
 describe("blocking", () => {
  const block = (contact: Vector3 | undefined, actionTime: number) =>
   solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action: "block", actionTime, contact });
+ // At the top of the contest rather than at the first frame of it. The arms used to be
+ // fully overhead on the frame the engine ruled the block, which is a hundred and fifty
+ // metres a second of hand out of a ready stance; they go up over the first half of the
+ // window now, so the pose this is asking about is the one at the top of it.
+ const TOP = .12;
  it("plays the ball it is contesting rather than one generic raise", () => {
-  const left = block(new Vector3(-.5, 1.95, -.35), 0), right = block(new Vector3(.5, 1.95, -.35), 0);
+  const left = block(new Vector3(-.5, 1.95, -.35), TOP), right = block(new Vector3(.5, 1.95, -.35), TOP);
   expect(left.hands[0]!.x).toBeLessThan(right.hands[0]!.x - .12);
   expect(left.chest.x).toBeLessThan(right.chest.x);
   for (const [p, i] of [[left, 0], [right, 1]] as const) {
@@ -289,14 +294,25 @@ describe("blocking", () => {
    expect(p.hands[i]!.distanceTo(ball), "near hand contests the ball").toBeLessThan(.26);
   }
  });
- it("returns to the ready pose by the end of the engine's block window", () => {
+ it("enters and leaves the contest from the ready pose it interrupted", () => {
   const ball = new Vector3(.5, 1.95, -.35);
   const ready = solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action: "idle" });
   const joints = (p: typeof ready) => [p.head, p.chest, p.pelvis, ...p.hands, ...p.feet];
-  expect(Math.max(...joints(block(ball, .25)).map((j, i) => j.distanceTo(joints(ready)[i]!)))).toBeLessThan(.02);
+  const apart = (p: typeof ready) => Math.max(...joints(p).map((j, i) => j.distanceTo(joints(ready)[i]!)));
+  // Both ends. The engine rules a block at the instant it decides one, so the first
+  // frame of the window has to be the stance it interrupted just as the last one does:
+  // held at full strength from the first frame, the arms went from a ready stance to
+  // fully overhead between two frames, which is the largest jump anywhere in the rig.
+  expect(apart(block(ball, 0)), "enters from the ready stance").toBeLessThan(.002);
+  expect(apart(block(ball, .25)), "and is back in it by the end").toBeLessThan(.02);
   let worst = 0;
   for (let f = 1; f <= 30; f++) worst = Math.max(worst, ...joints(block(ball, f / 120)).map((j, i) => j.distanceTo(joints(block(ball, (f - 1) / 120))[i]!)));
-  expect(worst, "no jump through the block").toBeLessThan(.09);
+  // A contest is explosive: a metre and a fifth of hand up and back inside a quarter of
+  // a second is fifteen metres a second at the peak of the curve, and no smooth curve
+  // over that window is slower. The bound this replaces was .09, which was measured
+  // against a block that snapped up in one frame and only ever eased down -- it never
+  // saw the raise at all.
+  expect(worst, "no jump through the block").toBeLessThan(.135);
  });
 });
 

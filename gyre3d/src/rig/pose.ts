@@ -139,6 +139,45 @@ const ankleTarget = (foot: V, pitch: number, roll: number) => {
 		RIG.ankleUp * Math.cos(roll) * sin + RIG.ankleBack * cos));
 };
 
+/** Take a direction toward another by rotating it, never by averaging it.
+ *
+ * A pole is a direction, and two directions pointing opposite ways average to nothing.
+ * Fading an arm from a contest overhead back to a hanging swing crosses exactly that:
+ * the raised pole points up and out and the hanging one points down, so somewhere in
+ * the middle their weighted sum is a vector of almost no length and the solver picks the
+ * bend plane off whatever is left of it. That is an elbow that flips from in front of
+ * the arm to round behind it between two frames -- forty metres a second of elbow on a
+ * body whose hand is barely moving. */
+const turnToward = (from: V, to: V, t: number) => {
+	const a = from.clone().normalize(), b = to.clone().normalize();
+	const dot = M.clamp(a.dot(b), -1, 1);
+	if (dot > .9995) return a.lerp(b, t).normalize();
+	const axis = new V().crossVectors(a, b);
+	// Exactly opposed picks out no plane at all, so any perpendicular will do; what
+	// matters is that it is chosen continuously rather than by the arithmetic.
+	if (axis.lengthSq() < 1e-12) axis.crossVectors(a, Math.abs(a.y) > .9 ? RIGHT : UP);
+	return a.applyAxisAngle(axis.normalize(), Math.acos(dot) * t);
+};
+
+/** Take a hand from one place to another around the shoulder rather than through it.
+ *
+ * A hand overhead and a hand at the hip are on opposite sides of the shoulder, so the
+ * straight line between them passes within a hand's breadth of it. At that distance the
+ * elbow's own circle about the shoulder-to-hand axis is a third of a metre across, and
+ * the arm whips round it: forty metres a second of elbow while the hand it belongs to is
+ * doing ten. An arm recovers in an arc anyway -- that is what a shoulder is for. */
+const reachToward = (shoulder: V, from: V, to: V, t: number) => {
+	const a = from.clone().sub(shoulder), b = to.clone().sub(shoulder);
+	const turn = Math.acos(M.clamp(a.clone().normalize().dot(b.clone().normalize()), -1, 1));
+	// And with the elbow folding on the way. An arm swept from the hip to overhead at a
+	// constant radius takes the long way round -- half a circle, nearly two metres of
+	// hand -- when what an arm actually does is bend as it passes the shoulder and put
+	// the hand through a much shorter path. Only a wide swing folds; a small correction
+	// travels the way it always did.
+	const fold = 1 - .30 * Math.sin(Math.PI * t) * M.smoothstep(turn, .9, 2.4);
+	return shoulder.clone().addScaledVector(turnToward(a, b, t), mix(a.length(), b.length(), t) * fold);
+};
+
 /** A pole controls the anatomical bend; both segment lengths remain fixed. */
 export function twoBone(start: V, target: V, a: number, b: number, pole: V): [V, V] {
 	const delta = target.clone().sub(start), length = delta.length();
@@ -228,6 +267,20 @@ export function solvePose(input: PoseInput): Pose {
 	/** Positive is an acceleration to the athlete's right, which drops the right side. */
 	const bank = M.clamp(Math.atan2(accel.dot(RIGHT), GRAVITY), -.34, .34) * moving;
 
+	// How far into a gather the athlete is, as the trunk and the arms see it. The engine
+	// ramps where the BALL is over the gather, and the rig used to take the reach at full
+	// strength from the first frame of it: an athlete standing upright on one frame and
+	// folded to the floor on the next, with both hands already down there. A hundred and
+	// thirty metres a second of hand. Reaching for a ball is a movement, and this is it.
+	// A ball simply held has no gather and passes 1, so a carry is what it always was.
+	const settling = M.smoothstep(input.gather ?? 1, 0, .88);
+	// A contest is thrown up and then recovered from, and the engine gives the whole
+	// thing a quarter of a second. Held at full strength from the first frame, the arms
+	// went from a ready stance to fully overhead between two frames -- a hundred and
+	// fifty metres a second of hand, which is the largest single jump anywhere in the
+	// rig. They go up fast, because that is what a block is, but they go up.
+	const contesting = input.action === "block"
+		? M.smoothstep(input.actionTime ?? 0, 0, .12) * (1 - M.smoothstep(input.actionTime ?? 0, .12, .25)) : 0;
 	const release = !input.ball && ["pass", "wallPass", "shot", "releaseRecover"].includes(input.action);
 	const age = M.clamp(input.actionTime ?? .12, 0, .35);
 	// Release, whip, unwind. A throw with no wind-up has to do all of its rotation
@@ -258,7 +311,7 @@ export function solvePose(input: PoseInput): Pose {
 	// base, the stagger, the head's deference to the ball -- is faded out by `carrying`,
 	// so the last frame of the throw and the first frame of the free pose agree.
 	const launch = release ? M.smoothstep(age, 0, .13) : 0;
-	const carrying = input.ball ? 1 : release ? 1 - recovery : 0;
+	const carrying = input.ball ? settling : release ? 1 - recovery : 0;
 	// The base a throw is taken from outlives the ball; the head's deference to the
 	// ball does not, and it has to go quickly. A ball leaves the hand at a dozen
 	// metres a second, but the shield is aimed at the fixed release point, so any
@@ -503,7 +556,10 @@ export function solvePose(input: PoseInput): Pose {
 		const far = M.smoothstep(radius, .15, 1.00);
 		// Carrying at pace cannot lay the trunk back as far as a standing hold does.
 		const inFace = (1 - M.smoothstep(radius, .10, .62)) * M.smoothstep(reach.y, 1.28, 1.60) * (1 - moving * .42);
-		pelvis.y = mix(pelvis.y, mix(.545, .475, far) + lift, crouch);
+		// The crouch is on the gather too. Everything else the reach does was already
+		// ramped in with it, and this was not, so the first frame of a floor gather
+		// dropped the hips forty-four centimetres on its own.
+		pelvis.y = mix(pelvis.y, mix(.545, .475, far) + lift, crouch * settling);
 		const L = RIG.torso - RIG.shoulderDrop;
 		let hinge = crouch * mix(.50, 1.00, far) - high * .20;
 		let along = crouch * far * .12, want = 0;
@@ -528,14 +584,14 @@ export function solvePose(input: PoseInput): Pose {
 			hinge = M.clamp(Math.atan2(bu, bv) - Math.acos(M.clamp(span > 1e-6 ? k / span : 1, -1, 1)), -.52, 1.30);
 			along = M.clamp(along + M.clamp(Math.hypot(bu - Math.sin(hinge) * L, bv - Math.cos(hinge) * L) - want, -.30, .30) * .85, -.34, .62);
 		}
-		pelvis.addScaledVector(toward, along);
+		pelvis.addScaledVector(toward, along * settling);
 		// A ball parked against the face is turned off the cheek by the shoulders, which
 		// costs one rotation, rather than by folding the whole trunk away from it.
 		// The gait owns the trunk of a moving athlete. These used to be assigned
 		// outright, so a carrier ran with a rigid torso -- no pelvic rotation and no
 		// shoulder counter-rotation -- under legs that were still running. A ball now
 		// claims only as much of the trunk as it needs, and less of it at speed.
-		const claim = 1 - moving * .62;
+		const claim = (1 - moving * .62) * settling;
 		pPitch = mix(pPitch, hinge * .34, claim); pYaw += (ballYaw * .45 + inFace * .30) * claim; pRoll = mix(pRoll, 0, claim);
 		cPitch = mix(cPitch, hinge, claim); cYaw += (ballYaw + inFace * .52) * claim; cRoll = mix(cRoll, 0, claim);
 		headLevel = mix(headLevel, mix(.58, .80, crouch), claim); headTip = mix(headTip, 0, claim); headTurn = mix(headTurn, 0, claim);
@@ -593,8 +649,10 @@ export function solvePose(input: PoseInput): Pose {
 	if (input.action === "block") {
 		// The engine gives a block .25 s. Every term has to be gone by then, or the
 		// athlete is handed back mid-pose and snaps into the ready stance: the head
-		// level in particular used to be set outright and never faded.
-		const load = 1 - M.smoothstep(input.actionTime ?? 0, .08, .25);
+		// level in particular used to be set outright and never faded. And every term
+		// has to arrive as well -- the crouch, the gaze and the arms are one movement,
+		// so they are all on the one curve that is zero at both ends of the window.
+		const load = contesting;
 		pelvis.y -= .050 * load; cPitch += .06 * load;
 		headLevel = mix(headLevel, .70, load); headTip = mix(headTip, .16, load); headTurn = mix(headTurn, 0, load);
 		// A block is a play on a particular ball. Turning the trunk into it and watching
@@ -705,7 +763,6 @@ export function solvePose(input: PoseInput): Pose {
 
 	// How much of a contest is still being held. Needed before the arms are built, because
 	// the shoulder girdle has to know an arm is going overhead before it places the joint.
-	const contesting = input.action === "block" ? 1 - M.smoothstep(input.actionTime ?? 0, 0, .25) : 0;
 	const hips: V[] = [], knees: V[] = [], ankles: V[] = [];
 	const shoulders: V[] = [], elbows: V[] = [], hands: V[] = [], handTargets: V[] = [], handCurl: number[] = [], handRoll: number[] = [];
 	for (let i = 0; i < 2; i++) {
@@ -832,7 +889,7 @@ export function solvePose(input: PoseInput): Pose {
 				lift = lift.lerp(input.contact, near);
 				liftPole = liftPole.lerp(axisOf(chestQuat, new V(sign * .78, -.52, .18)), near);
 			}
-			target = target.clone().lerp(lift, up); pole2 = pole2.clone().lerp(liftPole, up);
+			target = reachToward(shoulder, target, lift, up); pole2 = turnToward(pole2, liftPole, up);
 			// A ball is contested with the fingers, not with two fists.
 			curl = mix(curl, .06, up); roll = mix(roll, -sign * .22, up);
 		}
@@ -863,20 +920,20 @@ export function solvePose(input: PoseInput): Pose {
 				curl = mix(curl, mix(.86, .22, M.smoothstep(age, 0, .15)), holding);
 				roll = mix(roll, -sign * mix(1.05, .30, M.smoothstep(age, 0, .18)), holding);
 			}
-			pole2 = aimSide.clone().multiplyScalar(sign * (throwing ? .78 : .70))
+			const throwPole = aimSide.clone().multiplyScalar(sign * (throwing ? .78 : .70))
 				.addScaledVector(aimGround, throwing ? -.35 : .25)
-				.add(new V(0, throwing ? mix(.45, -.30, M.smoothstep(age, .02, .16)) : -.45, 0))
-				.lerp(pole2, Math.max(recovery, 1 - holding));
+				.add(new V(0, throwing ? mix(.45, -.30, M.smoothstep(age, .02, .16)) : -.45, 0));
+			pole2 = turnToward(throwPole, pole2, Math.max(recovery, 1 - holding));
 		} else if (reach && carry) {
 			// One hand keeps the ball at every speed; the other lets go of it as the
 			// athlete breaks into a run. Welding both hands to the possession point was
 			// what left a carrier sprinting with no arm swing whatsoever -- .001 m of
 			// hand travel over a full cycle at 7 m/s, against .908 m when running free.
-			const holding = sign === carry.side ? 1 : 1 - carry.tuck;
+			const holding = (sign === carry.side ? 1 : 1 - carry.tuck) * settling;
 			// The carrying elbow tucks in to the ribs as the cradle becomes a tuck.
 			const cradle = axisOf(chestQuat, new V(sign * mix(.62, .34, carry.tuck), mix(-.72, -.92, carry.tuck), mix(.42, .26, carry.tuck)));
-			target = target.clone().lerp(grip(reach, -.015), holding);
-			pole2 = pole2.clone().lerp(cradle, holding);
+			target = reachToward(shoulder, target, grip(reach, -.015), holding);
+			pole2 = turnToward(pole2, cradle, holding);
 			// Only as far as a ball allows: a hand on a ball is a wide grip, not a fist.
 			curl = mix(curl, .60, holding * carry.settle);
 		}

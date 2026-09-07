@@ -62,8 +62,11 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
  }
  if (clip.action === "block") {
   // A block is a play on a particular ball, so the lab has to show one. It crosses the
-  // athlete from their right, at the height the engine allows a contest.
-  ball = new Vector3(.28, 1.94, -.34).addScaledVector(new Vector3(-.62, -1.9, 1.7), time);
+  // athlete from their right at the height the engine allows a contest, and it arrives
+  // there at the top of the contest rather than at the frame the engine ruled it: the
+  // arms take the first half of the window to get up, so a ball that was already past
+  // by then is a clip of an athlete reaching for a ball that has gone.
+  ball = new Vector3(.28, 1.94, -.34).addScaledVector(new Vector3(-.62, -1.9, 1.7), time - .12);
   input.contact = ball;
  }
  if (["pass", "wallPass", "shot", "releaseRecover"].includes(clip.action)) {
