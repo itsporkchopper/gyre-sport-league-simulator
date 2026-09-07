@@ -845,7 +845,11 @@ export function solvePose(input: PoseInput): Pose {
 	// go back the other way on the next step is what the sinking buys. An athlete stood
 	// up in either of them is not defending, they are walking sideways. The base of a
 	// slide is wide enough that the legs would not otherwise reach the floor anyway.
-	const sink = (.17 * posture.sideways + .075 * posture.backward) * moving;
+	// Not gated on the instantaneous speed either, and for the same reason the guard is
+	// not: the whole value of a sunk stance is being able to go back the other way on the
+	// next step, and the frame a defender actually does that is the frame their speed is
+	// nought. An athlete who is simply standing has no sideways travel to settle from.
+	const sink = .17 * posture.sideways + .075 * posture.backward;
 	// And carries the hips lower. A tired athlete sits into the stride: less extension at
 	// the hip and the ankle, so the whole body rides a couple of centimetres down.
 	const onFoot = mix(RIG.standHip + settle * .008 - transfer * .012, mix(walkingHeight, runningHeight, run), moving)
@@ -1346,7 +1350,14 @@ export function solvePose(input: PoseInput): Pose {
 		// ball, the elbows stay off the ribs, and the drive all but goes: a defender
 		// holding an angle is not being carried by their arms, and a run's antiphase swing
 		// over a slide's legs is the loudest thing wrong with a run played sideways.
-		const guard = Math.max(posture.sideways, .45 * posture.backward) * moving;
+		// Not gated on how fast the athlete happens to be going. A defender who reverses a
+		// slide passes through nought on the way, and keyed on the instantaneous speed the
+		// guard came off and back on across that: a quarter of a metre of hand dropping and
+		// returning in a tenth of a second, at the exact moment a defender is most engaged.
+		// Whether this is a slide is a question about the GAIT, and `rig/motion.ts` settles
+		// that already -- an athlete who is simply standing has no sideways travel to settle
+		// from and reads zero here, as they always did.
+		const guard = Math.max(posture.sideways, .45 * posture.backward);
 		// A tired athlete stops driving the arms first. It is the earliest thing to go and
 		// the easiest to read at any distance a match is watched from, and it is the whole
 		// swing that shrinks -- the shoulder, the elbow and the cross together -- rather
