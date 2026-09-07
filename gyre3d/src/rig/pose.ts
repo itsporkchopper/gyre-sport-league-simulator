@@ -1225,9 +1225,16 @@ export function solvePose(input: PoseInput): Pose {
 		// runner's forward hand rises to the chest and stays close; the reach behind the
 		// hip -- which was already right -- is what carries the drive.
 		const flex = (drive > 0 ? drive * mix(.30, mix(.55, .62, sprint), run) : drive * mix(.50, mix(.72, 1.00, sprint), run)) * swagger;
-		const bend = M.clamp((mix(.52, mix(.60, mix(1.02, 1.36, sprint), run), moving)
-			+ mix(.24, mix(.63, .58, sprint), run) * Math.max(0, driveLag)
-			- mix(.14, mix(.28, .45, sprint), run) * Math.max(0, -driveLag)) * elbowRoom, .10, 2.4);
+		// A running elbow is carried more tightly than this used to allow and moves less.
+		// Measured, a four metre a second stride opened it to forty-two degrees of flexion
+		// at the back of the swing, which is very nearly a straight arm; a distance runner
+		// holds seventy there and about ninety at the front, and it is a SPRINT that swings
+		// the elbow through a wide range -- fifty at the back and a hundred and ten in front,
+		// which is where these already were. So the carriage is tighter and the swing about
+		// it narrower, and both open out again with the pace.
+		const bend = M.clamp((mix(.52, mix(.60, mix(1.35, 1.36, sprint), run), moving)
+			+ mix(.24, mix(.25, .58, sprint), run) * Math.max(0, driveLag)
+			- mix(.14, mix(.15, .45, sprint), run) * Math.max(0, -driveLag)) * elbowRoom, .10, 2.4);
 		// The forward swing comes across the body and the backswing opens away from it.
 		// Swung in the sagittal plane alone the forward hand finishes half a metre off the
 		// athlete's own line, out where nothing it could do with it is: a runner's forward
