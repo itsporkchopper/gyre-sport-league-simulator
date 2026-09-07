@@ -77,6 +77,10 @@ export interface Pose {
 	 * frame, which is what keeps the throw continuous with the carry it left.
 	 * See `carry.ts` for why this is not the engine's own point. */
 	carry: V | null;
+	/** Where the loose edge of the kit is carried, in the athlete's own frame. A hem
+	 * trails what the athlete is doing; a waistband does not. Zero standing still, so a
+	 * stopped athlete's kit hangs exactly where it always did. */
+	drape: V;
 	/** What to add to the engine's ball position to draw the ball in those hands. It
 	 * is the offset rather than the point because a ball in flight has left them: it
 	 * follows its own trajectory, shifted, until the shift has faded to nothing. */
@@ -833,7 +837,15 @@ export function solvePose(input: PoseInput): Pose {
 		shoulders.push(shoulder); elbows.push(elbow); hands.push(hand); handTargets.push(target);
 		handCurl.push(M.clamp(curl, 0, 1)); handRoll.push(roll);
 	}
-	return { pelvis, chest, head, hips, knees, ankles, feet, shoulders, elbows, hands, handTargets, handCurl, handRoll, contacts, footPitch, footYaw, footRoll, phase, pelvisQuat, chestQuat, headQuat,
+	// Cloth trails the body through the air and swings against a change of direction, and
+	// the second of those is the one the eye reads: a hem that answers a cut is most of
+	// what separates a kit from a paint job. Both are bounded -- a shirt is a shirt, not
+	// a cape -- and both are zero at a standstill.
+	const drape = direction.clone().multiplyScalar(-.0052 * input.speed)
+		.addScaledVector(accel, -.0028).addScaledVector(UP, -.004 * moving);
+	if (drape.lengthSq() > .030 * .030) drape.setLength(.030);
+
+	return { pelvis, chest, head, hips, knees, ankles, feet, drape, shoulders, elbows, hands, handTargets, handCurl, handRoll, contacts, footPitch, footYaw, footRoll, phase, pelvisQuat, chestQuat, headQuat,
 		carry: reach ?? null, ballShift: reach && held ? reach.clone().sub(held) : null };
 }
 

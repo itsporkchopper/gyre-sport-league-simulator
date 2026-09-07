@@ -38,6 +38,14 @@ export interface SkinOptions {
 	to?: number;
 	/** Close the ends. A limb that runs into a hand or a hip needs no lid. */
 	caps?: boolean;
+	/** `[t where the cloth is still held, t where it is entirely loose, and how much of
+	 * the drape the loose end takes]`. Kit is not painted on: a hem trails what the
+	 * athlete is doing and a waistband does not, and a body whose every surface moves as
+	 * one rigid piece is wearing a costume rather than a shirt. The share matters as much
+	 * as the band -- a jersey hem tucked over a waistband has three centimetres of
+	 * overlap to spend and cannot fly, while the hem of a pair of shorts is over nothing
+	 * but a thigh and can. Absent is cloth that never moves, which is all of the skin. */
+	drape?: readonly [held: number, loose: number, share?: number];
 	/** How far the bounding sphere reaches from the athlete's own origin. Every vertex
 	 * moves every frame, so the bounds are declared once rather than recomputed: culling
 	 * on a stale sphere is a body that vanishes at the edge of frame. */
@@ -54,6 +62,8 @@ export class Skin {
 	 * not move in the ring's own frame, so neither of these is ever recomputed. */
 	private readonly rest: Float32Array;
 	private readonly restNormal: Float32Array;
+	/** How loose each ring is, one per profile entry. */
+	private readonly loose: Float32Array;
 	private readonly point = new T.Vector3();
 	private readonly quat = new T.Quaternion();
 	private readonly scratch = new T.Vector3();
@@ -76,6 +86,14 @@ export class Skin {
 		this.restNormal = new Float32Array((side + caps) * 3);
 		const uv = closed ? null : new Float32Array(side * 2);
 		const flatten = (k: number) => profile[k]![2] ?? options.flatten ?? 1;
+		this.loose = new Float32Array(profile.length);
+		if (options.drape) {
+			const [held, edge, share = 1] = options.drape;
+			for (let k = 0; k < profile.length; k++) {
+				const u = Math.max(0, Math.min(1, (profile[k]![0] - held) / (edge - held)));
+				this.loose[k] = u * u * (3 - 2 * u) * share;
+			}
+		}
 		for (let k = 0; k < profile.length; k++) {
 			const r = profile[k]![1], f = flatten(k);
 			// Central differences along the profile give the meridian tangent; the ends take
@@ -119,12 +137,15 @@ export class Skin {
 		parent.add(this.mesh);
 	}
 
-	update(curve: Curve) {
+	/** `drape` is where the loose edge of this piece is being carried, in the athlete's
+	 * own frame; rings take it in proportion to how loose they are. */
+	update(curve: Curve, drape?: T.Vector3) {
 		const position = this.mesh.geometry.attributes.position as T.BufferAttribute;
 		const normal = this.mesh.geometry.attributes.normal as T.BufferAttribute;
 		const out = position.array as Float32Array, normals = normal.array as Float32Array;
 		for (let k = 0; k < this.rings.length; k++) {
 			curve.at(this.rings[k]![0], this.point, this.quat);
+			if (drape && this.loose[k]) this.point.addScaledVector(drape, this.loose[k]!);
 			for (let j = 0; j < this.across; j++) {
 				const at = (k * this.across + j) * 3;
 				this.scratch.set(this.rest[at]!, 0, this.rest[at + 2]!).applyQuaternion(this.quat);

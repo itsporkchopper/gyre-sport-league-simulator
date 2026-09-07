@@ -97,7 +97,8 @@ export class PlayerModel {
 		// `trunk.ts` for what the old waist did the moment the shoulders turned.
 		const print = new T.MeshBasicMaterial({ map: numberTexture(number), transparent: true });
 		this.trunkSkins.push(new Skin({ profile: SHORTS, radial: 26, flatten: .66 }, shorts, this.root));
-		this.trunkSkins.push(new Skin({ profile: JERSEY, radial: 30, flatten: .66 }, jersey, this.root));
+		// The jersey hem is loose and the waistband under it is not.
+		this.trunkSkins.push(new Skin({ profile: JERSEY, radial: 30, flatten: .66, drape: [.235, .020, .34] }, jersey, this.root));
 		this.trunkSkins.push(new Skin(numberPanel(true), print, this.root));
 		this.trunkSkins.push(new Skin(numberPanel(false), print, this.root));
 		// The neck spans collar to skull in world space: a stabilised head no longer
@@ -136,11 +137,11 @@ export class PlayerModel {
 			// cuff is the ring the arm comes out of.
 			this.legSkins.push([
 				new Skin({ profile: LEG, radial: 18, caps: false }, skin, this.root),
-				new Skin({ profile: SHORT_LEG, radial: 20, flatten: .90, caps: true }, shorts, this.root),
+				new Skin({ profile: SHORT_LEG, radial: 20, flatten: .90, caps: true, drape: [.230, .438] }, shorts, this.root),
 			]);
 			this.armSkins.push([
 				new Skin({ profile: ARM, radial: 16, caps: false }, skin, this.root),
-				new Skin({ profile: SLEEVE, radial: 20, flatten: .94, caps: true }, jersey, this.root),
+				new Skin({ profile: SLEEVE, radial: 20, flatten: .94, caps: true, drape: [.150, .352, .70] }, jersey, this.root),
 			]);
 			this.handSkins.push([
 				new Skin({ profile: HAND, radial: 14, caps: true }, skin, this.root),
@@ -161,7 +162,7 @@ export class PlayerModel {
 		const p = this.pose = solvePose(input);
 		const up = new T.Vector3(0, 1, 0);
 		this.spine.from(p);
-		for (const trunk of this.trunkSkins) trunk.update(this.spine);
+		for (const trunk of this.trunkSkins) trunk.update(this.spine, p.drape);
 		this.head.position.copy(p.head); this.head.quaternion.copy(p.headQuat);
 		const collar = p.chest.clone().addScaledVector(up.clone().applyQuaternion(p.chestQuat), -.048);
 		const skull = p.head.clone().addScaledVector(up.clone().applyQuaternion(p.headQuat), -.060);
@@ -177,10 +178,10 @@ export class PlayerModel {
 			// elbow points back along the chest.
 			const kneeward = this.scratch.set(0, 0, -1).applyAxisAngle(up, p.footYaw[i]!).add(new T.Vector3(sign * .05, 0, 0)).normalize();
 			this.legs[i]!.set(p.hips[i]!, p.knees[i]!, p.ankles[i]!, kneeward, LEG_SPLIT);
-			for (const layer of this.legSkins[i]!) layer.update(this.legs[i]!);
+			for (const layer of this.legSkins[i]!) layer.update(this.legs[i]!, p.drape);
 			const elbowward = new T.Vector3(0, 0, 1).applyQuaternion(p.chestQuat);
 			this.arms[i]!.set(p.shoulders[i]!, p.elbows[i]!, p.hands[i]!, elbowward, ARM_SPLIT);
-			for (const layer of this.armSkins[i]!) layer.update(this.arms[i]!);
+			for (const layer of this.armSkins[i]!) layer.update(this.arms[i]!, p.drape);
 			this.hand(i, p.handCurl[i]!, p.handRoll[i]!);
 			const pitch = p.footPitch[i]!, roll = p.footRoll[i]!;
 			this.shoes[i]!.rotation.set(pitch, p.footYaw[i]!, roll, "YXZ");
