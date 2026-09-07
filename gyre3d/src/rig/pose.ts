@@ -1,6 +1,6 @@
 import { RIG } from "./dimensions";
 import { Euler, MathUtils as M, Quaternion as Q, Vector3 as V } from "three";
-import { gaitProfile, phaseOffset, sampleFoot } from "./gait";
+import { footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, TAKEOFF_LIFT, traitOf } from "./gait";
 import { carryFrame } from "./carry";
 export { phaseOffset } from "./gait";
 import type { PlayerAction } from "../../../src/engine/live";
@@ -36,6 +36,22 @@ export interface PoseInput {
 	releaseOrigin?: V;
 	releaseDirection?: V;
 	moveDirection?: V;
+	/** How far the hips are off their standing height, m, and how fast, from
+	 * `rig/motion.ts`. Positive is a leap, negative the crouch that loads one and the
+	 * absorption that lands it. Absent is an athlete on the floor: every term keyed on
+	 * it is an exact no-op at zero, so a grounded pose is the pose it always was. */
+	lift?: number;
+	liftRate?: number;
+	/** Ground acceleration in athlete space, m/s^2. A body on the ground changes speed or
+	 * direction only by putting the ground reaction line outside its own centre of mass,
+	 * which is a lean; without it a runner rounds a bend bolt upright and stops dead
+	 * without ever sitting into the brake. `rig/motion.ts` measures it. */
+	accel?: V;
+	/** A point of interest in athlete space -- in a match, the ball. The head takes it
+	 * only when nothing nearer has claimed the gaze, so a carrier, a thrower and a
+	 * blocker keep their own looks and everyone else on the floor watches the play
+	 * instead of staring down their own heading. */
+	lookAt?: V;
 	/** The ball being contested, in athlete space, for a block. Absent means the
 	 * engine gave no touch to reach for and the athlete plays a generic guard. */
 	contact?: V;
@@ -60,14 +76,41 @@ export interface Pose {
 }
 const mix = M.lerp;
 const smooth = (x: number) => x * x * (3 - 2 * x);
-const UP = new V(0, 1, 0), FORWARD = new V(0, 0, -1);
+const UP = new V(0, 1, 0), FORWARD = new V(0, 0, -1), RIGHT = new V(1, 0, 0);
 /** Skull radius plus the ball's, with a little air. Anything closer is a collision. */
 const HEAD_CLEARANCE = .275;
+/** Lean angles are atan(a/g); this is the g. */
+const GRAVITY = 9.81;
 /** Pitch leans the segment forward, yaw carries the right side forward, roll lifts
  * the right side. Applied in that order so a yawed trunk still leans along its own
  * forward axis rather than along the athlete's heading. */
+const wrap = (x: number) => ((x % 1) + 1) % 1;
 const orient = (pitch: number, yaw: number, roll: number) => new Q().setFromEuler(new Euler(-pitch, yaw, roll, "YXZ"));
 const axisOf = (q: Q, local: V) => local.clone().applyQuaternion(q);
+
+/** How far the hip may be from the ankle. The two thousandths keep the solve off the
+ * singular fully-extended pose, where the knee's bend plane is undefined. */
+const LEG_REACH = RIG.thigh + RIG.shin - .002;
+/** What a leg in the air is allowed to spend. A swing leg is never locked -- a runner
+ * reaching for the floor still has a bend in the knee at the moment of contact -- so a
+ * foot that has to be lifted to be reachable is lifted to where the knee keeps it. */
+const SWING_REACH = LEG_REACH * .99;
+/** The most a swing foot is lifted to meet the leg: a stride's own arc is a third of
+ * this at a sprint, so anything past it is a target that is wrong rather than low. */
+const SWING_RISE = .12;
+/** How far the hips will sink to reach a planted foot the stride has left behind. */
+const HIP_GIVE = .02;
+/** Where the ankle sits, given where the shoe stands and how it is pitched. The ankle
+ * is a point on the shoe, so it is placed by the shoe's own transform: the origin
+ * rises over the sole's half-length as the foot pitches, and the ankle swings on its
+ * own offset from that origin. Exact at pitch zero, so a standing athlete is posed
+ * exactly as they were before this was written down. */
+const ankleTarget = (foot: V, pitch: number) => {
+	const cos = Math.cos(pitch), sin = Math.sin(pitch);
+	return foot.clone().add(new V(0,
+		RIG.soleDrop + RIG.soleHalf * Math.abs(sin) + RIG.ankleUp * cos - RIG.ankleBack * sin,
+		RIG.ankleUp * sin + RIG.ankleBack * cos));
+};
 
 /** A pole controls the anatomical bend; both segment lengths remain fixed. */
 export function twoBone(start: V, target: V, a: number, b: number, pole: V): [V, V] {
@@ -97,11 +140,42 @@ function armSwing(sign: number, chest: Q, shoulder: V, flex: number, abduct: num
 /** Stateless posing makes pause, rewind and different render rates identical. */
 export function solvePose(input: PoseInput): Pose {
 	const moving = M.smoothstep(input.speed, 0, .3);
-	const { stride, run, sprint, duty } = gaitProfile(input.speed);
-	const fullCycle = (input.cycle ?? input.distance / stride) + phaseOffset(input.id);
-	const phase = ((fullCycle % 1) + 1) % 1;
+	// How this particular athlete is built. Two independent draws off the id, so a
+	// squad stands in fourteen slightly different stances instead of one.
+	const build = traitOf(input.id, "stance"), carriage = traitOf(input.id, "carriage");
 	const direction = input.moveDirection?.clone().setY(0) ?? FORWARD.clone();
 	direction.lengthSq() > 1e-6 ? direction.normalize() : direction.copy(FORWARD);
+	// Which gait this is. Travel across the body is a slide and travel behind it is a
+	// backpedal, and neither is a run pointed somewhere other than forward: they have
+	// their own step length, their own support rhythm and -- because the line of travel
+	// is the line between the feet -- their own base. `sideways` and `backward` are both
+	// zero for an athlete running where they look, and every term below keyed on them
+	// is an exact no-op there.
+	const posture = postureOf(direction.x, direction.z);
+	const { stride, run, sprint, duty } = gaitProfile(input.speed, posture);
+	const fullCycle = (input.cycle ?? input.distance / stride) + phaseOffset(input.id);
+	const phase = ((fullCycle % 1) + 1) % 1;
+	// A leap, and the crouch and the absorption either side of it.
+	const lift = input.lift ?? 0, liftRate = input.liftRate ?? 0;
+	/** How much of the body has left the floor. Zero on the ground, so a grounded
+	 * athlete is posed exactly as they were before a leap was expressible at all. */
+	const aloft = M.smoothstep(lift, TAKEOFF_LIFT, TAKEOFF_LIFT + .11);
+	// Lean. Ground reaction is the only thing that can change a body's momentum, so an
+	// athlete speeding up, stopping or turning has to carry their mass off the line of
+	// their feet by exactly the angle the acceleration asks for. A runner rounding a
+	// bend at four metres a second covers ninety degrees in two -- three metres per
+	// second squared, seventeen degrees of bank -- and this rig used to take that bend
+	// bolt upright, and stop dead without ever sitting into the brake, because nothing
+	// upstream measured acceleration at all. The angles here are the real ones, only
+	// clamped: a lean is not a flourish to be tamed, and an unclamped one is a fall.
+	// Resolved in the athlete's own axes rather than the line of travel's. They are the
+	// same axes for a runner, and they are not for anyone else: a defender sliding right
+	// and braking is decelerating across their own chest, and reading that as a pitch
+	// would sit them down instead of banking them away from the stop.
+	const accel = input.accel?.clone().setY(0) ?? new V();
+	const leanPitch = M.clamp(Math.atan2(accel.dot(FORWARD), GRAVITY), -.30, .34) * moving;
+	/** Positive is an acceleration to the athlete's right, which drops the right side. */
+	const bank = M.clamp(Math.atan2(accel.dot(RIGHT), GRAVITY), -.34, .34) * moving;
 
 	const release = !input.ball && ["pass", "wallPass", "shot", "releaseRecover"].includes(input.action);
 	const age = M.clamp(input.actionTime ?? .12, 0, .35);
@@ -160,48 +234,154 @@ export function solvePose(input: PoseInput): Pose {
 	if (release) staggerDir.lerp(aimGround, launch);
 	else if (reach && Math.hypot(reach.x, reach.z) > .04) staggerDir.set(reach.x, 0, reach.z);
 	staggerDir.lengthSq() > 1e-6 ? staggerDir.normalize() : staggerDir.copy(FORWARD);
-	const stanceHalf = mix(RIG.standHalf + (reach ? .03 * carrying : 0), .09, moving), toeOut = mix(.17, .02, moving);
+	// A run keeps the feet a hand's width either side of the line it travels and swings
+	// them straight past each other. A slide cannot -- there the line of travel is the
+	// line between the feet -- so its base widens to hold them apart, which is why a
+	// defender sliding hard finishes wide and a slow one does not.
+	const stanceHalf = stanceHalfOf(input.speed, posture,
+		mix(RIG.standHalf * mix(.90, 1.13, build) + (reach ? .03 * carrying : 0), .09, moving));
+	// The feet of a slide and a backpedal stay pointed where the athlete is looking,
+	// turned a little further out for a base that has to hold against a cut.
+	const toeOut = mix(.17 * mix(.60, 1.36, build), .02, moving) + mix(.10, .06, run) * moving * Math.max(posture.sideways, posture.backward);
 	const feet: V[] = [], contacts: boolean[] = [], footPitch: number[] = [], footYaw: number[] = [];
 	for (let i = 0; i < 2; i++) {
 		const sign = i ? 1 : -1;
-		const f = sampleFoot((phase + i * .5) % 1, input.speed);
+		const f = sampleFoot((phase + i * .5) % 1, input.speed, posture);
 		feet.push(new V(sign * stanceHalf, f.lift, 0).addScaledVector(direction, f.travel)
 			.addScaledVector(staggerDir, -sign * stagger * grounded));
 		const target = input.footTargets?.[i];
 		if (target) feet[i]!.copy(target.point);
-		contacts.push(target?.contact ?? f.contact); footPitch.push(target?.pitch ?? f.pitch); footYaw.push(target?.yaw ?? -sign * toeOut);
+		contacts.push(target?.contact ?? f.contact);
+		footPitch.push(target?.pitch ?? f.pitch); footYaw.push(target?.yaw ?? -sign * toeOut);
+	}
+	// With no recorded footfalls the leap has to make its own. `rig/motion.ts` does this
+	// in the world, where it also has a take-off to hold the feet against; here there is
+	// only the arc, which is enough for a pose the planner never saw.
+	if (aloft > 1e-6 && !input.footTargets) {
+		const airborneFoot = leapFoot(lift, liftRate);
+		for (let i = 0; i < 2; i++) {
+			feet[i]!.y = mix(feet[i]!.y, airborneFoot.lift, aloft);
+			footPitch[i] = mix(footPitch[i]!, airborneFoot.pitch, aloft);
+			if (aloft > .5) contacts[i] = false;
+		}
 	}
 
 	// Standing still is a pose, not a freeze: breathe, settle and shift weight.
 	const life = 1 - moving, beat = phaseOffset(input.id) * Math.PI * 2, clock = input.time;
 	const breath = Math.sin(clock * 1.9 + beat) * life;
-	const sway = Math.sin(clock * .74 + beat * 1.7) * life;
 	const settle = Math.sin(clock * .51 + beat * .6) * life;
+	// A standing athlete does not hover between two evenly loaded legs: they park their
+	// weight on one hip, stay there, and swap. The old sway was a plain sine, which
+	// spends all of its time in transit and none of it standing on anything, and the
+	// stance it drove was symmetric to the millimetre -- two bent knees, two level hips,
+	// a mannequin. `s(1.5 - .5s^2)` is that same sine with its peaks flattened and its
+	// crossing steepened, so the weight dwells and then transfers, and it is smooth
+	// everywhere, so no frame of the transfer jumps.
+	const wave = Math.sin(clock * .74 + beat * 1.7);
+	const shift = wave * (1.5 - .5 * wave * wave) * life;
+	// A ready stance keeps both knees bent by design, so this is not the contrapposto of
+	// someone standing tall on a locked leg: what carries it is the hips arriving over
+	// the loaded foot, the pelvis listing that way with the shoulders answering the
+	// other, and the unloaded foot rolling onto its ball. `transfer` is the small dip
+	// the hips take as the weight crosses between them.
+	const transfer = (1 - Math.abs(shift)) * life;
+	// The leg that is not carrying the weight rests on the ball of the foot. It is a
+	// centimetre of heel, and it is the difference between standing and being placed.
+	// Recorded footfalls own their own pitch and are left alone.
+	if (!input.footTargets) for (let i = 0; i < 2; i++) footPitch[i]! -= Math.max(0, (i ? -1 : 1) * shift) * .11;
 
-	// Pelvis height. Walking rises over the support leg; running compresses into
-	// stance and rises into flight, so the two profiles cannot share one curve.
-	const step = (phase % .5) * 2;
-	const walkingHeight = .938 + .046 * Math.sin(Math.PI * step) ** 2;
-	const support = step / (duty * 2);
-	const runningHeight = support <= 1 ? .945 - .045 * Math.sin(Math.PI * support) : .945 + .055 * Math.sin(Math.PI * (step - duty * 2) / (1 - duty * 2));
-	const pelvis = new V(sway * .026, mix(RIG.standHip + settle * .008, mix(walkingHeight, runningHeight, run), moving), 0);
-	if (input.footTargets && run > .5) {
-		const nearGround = 1 - M.smoothstep(Math.min(...feet.map(f => f.y)), 0, .12);
-		pelvis.y = Math.min(pelvis.y, .945 + .055 * (1 - nearGround));
-	}
+	// Pelvis height, read off the feet rather than off the stride clock. It used to be a
+	// pair of curves in `phase`, and in the broadcast `phase` is not the phase the feet
+	// are actually in: the cycle counter starts wherever the athlete's id hashes to,
+	// while the step planner starts a runner on a binary lead-foot choice and retimes
+	// every step around turns, stops and overextension. The two clocks drifted about
+	// half a cycle apart, so the hips rose through a planted stance and sank through
+	// mid-flight -- the exact inverse of a footfall, and the reason a running athlete
+	// read as floating over the court rather than driving off it.
+	//
+	// Every term below is measured off the feet: stance from how far the planted foot
+	// has travelled through its own stance, flight from how far the foot about to land
+	// has run past its landing point. Both are zero at contact and at toe-off, so the
+	// two add rather than switch and meet without a seam whatever the planner does with
+	// the timing.
+	const ahead = stride * duty * footLead(run), span = stride * duty, airtime = Math.max(0, 1 - 2 * duty);
+	const planted = feet.filter((_, i) => contacts[i]).map(f => f.dot(direction));
+	// Running compresses onto the support leg: progress through that foot's own stance,
+	// which is zero at contact and zero again at toe-off.
+	const stance = planted.length ? M.clamp((ahead - Math.max(...planted)) / Math.max(.05, span), 0, 1) : 0;
+	// Walking vaults instead, and cannot use the same measure: the front-most planted
+	// foot changes identity at every heel strike, and a stance progress read off that
+	// identity drops four centimetres of hip in a single frame at every step. What a
+	// walk actually is, is a pair of compasses: the hips ride over a straight support
+	// leg, so they are tallest where the feet pass each other and lowest where the feet
+	// are furthest apart, and the spread between the feet says which -- one continuous
+	// quantity across the whole cycle, with no identity to change hands and no contact
+	// flag to consult. Read off the nearest foot instead, as it was, a walker whose
+	// planner had left a foot stranded half a step behind still stood at the top of the
+	// vault on the leg that happened to be under them, and the trailing leg was then
+	// asked to span a step from a hip at full height -- which no leg does, and which the
+	// solver used to answer by pulling that stranded foot forwards across the floor.
+	const spread = M.clamp(Math.abs(feet[0]!.dot(direction) - feet[1]!.dot(direction)) / Math.max(.05, stride / 2), 0, 1);
+	// The foot that is about to land runs past its own landing point while it is in the
+	// air and comes back to it, so how far past is a clock for the flight that is zero at
+	// both ends of it by construction -- which is what lets the two terms below simply
+	// add instead of switching, with no seam at either transition. The divisor is that
+	// overshoot's measured peak: it tracks the flight's share of the cycle at .38 of it
+	// from the jog to the sprint, so the arc reaches its height and goes no further.
+	// A gait with no flight phase gets no arc; without that gate the divisor collapses
+	// and a walker's swing foot buys the full flight rise on its way through.
+	const flight = M.clamp((Math.max(...feet.map(f => f.dot(direction))) - ahead)
+		/ Math.max(.02, span * .38 * airtime), 0, 1) * M.smoothstep(airtime, 0, .05);
+	// A walk vaults over a straight support leg and is tallest at mid-stance; a run
+	// compresses onto a bent one and is shortest there, and its absorption is faster
+	// than the extension that follows, so the low point sits before the middle.
+	// Both are written against the stance the athlete stands in rather than as absolute
+	// heights, so a change to the leg moves the whole gait with it instead of leaving
+	// the curves describing an anatomy that no longer exists.
+	const walkingHeight = RIG.standHip + .018 - .046 * spread * spread;
+	const runningHeight = RIG.standHip - .021 - mix(.045, .060, sprint) * Math.sin(Math.PI * stance ** .86) + .050 * flight;
+	// A slide and a backpedal are both played out of a sunk stance, and the ability to
+	// go back the other way on the next step is what the sinking buys. An athlete stood
+	// up in either of them is not defending, they are walking sideways. The base of a
+	// slide is wide enough that the legs would not otherwise reach the floor anyway.
+	const sink = (.13 * posture.sideways + .055 * posture.backward) * moving;
+	const onFoot = mix(RIG.standHip + settle * .008 - transfer * .012, mix(walkingHeight, runningHeight, run), moving) - sink;
+	// A leap leaves every one of those curves behind: they are all written against a
+	// stance the athlete no longer has, and the hips simply take the arc instead.
+	const pelvis = new V(shift * .076, mix(onFoot, RIG.standHip, aloft) + lift, 0);
+	// A lean is a displacement as well as a rotation. Left on a pelvis parked obediently
+	// between two planted feet, the trunk angle reads as a bow rather than as a body
+	// carrying its own momentum through a bend.
+	pelvis.addScaledVector(FORWARD, leanPitch * .10).addScaledVector(RIGHT, -bank * .11);
 
 	// Trunk rotation. The pelvis turns with the swinging leg and the shoulder girdle
 	// turns against it; without this pair the athlete scissors like a doll.
-	const lead = M.clamp((feet[0]!.dot(direction) - feet[1]!.dot(direction)) / Math.max(.14, stride * duty), -1, 1) * moving;
+	// A slide holds the shoulders square to what it is guarding: that is the whole point
+	// of not turning to run, and a trunk that counter-rotates through it is a run being
+	// played sideways. A backpedal keeps some of the rotation, but not a runner's.
+	const twist = mix(1, .12, posture.sideways) * mix(1, .55, posture.backward);
+	const lead = M.clamp((feet[0]!.dot(direction) - feet[1]!.dot(direction)) / Math.max(.14, stride * duty), -1, 1) * moving * twist;
 	const list = M.clamp((feet[1]!.y - feet[0]!.y) / .30, -1, 1) * moving;
-	let pPitch = mix(.02, mix(.09, .13, sprint), run) * moving;
-	let pYaw = -lead * mix(.05, mix(.13, .18, sprint), run);
-	let pRoll = -list * .07;
-	let cPitch = pPitch + mix(.035, mix(.07, mix(.16, .23, sprint), run), moving);
-	let cYaw = pYaw + lead * mix(.09, mix(.21, .27, sprint), run);
-	let cRoll = pRoll - list * .05 - sway * .020;
+	// The shoulder girdle does not turn with the pelvis, it turns after it. A thorax that
+	// counter-rotates on the same frame as the hips reads as one rigid scissor; the
+	// tenth of a cycle it really trails by is most of what makes a stride look jointed.
+	// Taken as the difference between the canonical gait now and a tenth of a cycle back,
+	// so recorded footfalls -- a turn, a stumble, a stop -- keep their own measured lead
+	// and gain only the delay.
+	const driveAt = (at: number) => -M.clamp(sampleFoot(wrap(at), input.speed, posture).travel / Math.max(.10, stride * duty / 2), -1, 1);
+	const leadAt = (at: number) => M.clamp((sampleFoot(wrap(at), input.speed, posture).travel - sampleFoot(wrap(at + .5), input.speed, posture).travel) / Math.max(.14, stride * duty), -1, 1);
+	const leadLag = lead + (leadAt(phase - mix(.05, mix(.09, .12, sprint), run)) - leadAt(phase)) * moving * twist;
+	let pPitch = mix(.02, mix(.09, .13, sprint), run) * moving + leanPitch * .58;
+	let pYaw = -lead * mix(.05, mix(.13, .18, sprint), run) + shift * .018;
+	let pRoll = -list * .07 - bank * .46 + shift * .076;
+	let cPitch = pPitch + mix(.035, mix(.07, mix(.16, .23, sprint), run), moving) + leanPitch * .30 - breath * .006;
+	let cYaw = pYaw + leadLag * mix(.09, mix(.21, .27, sprint), run) - shift * .030;
+	let cRoll = pRoll - list * .05 - shift * .112 - bank * .34;
 	// The head keeps its own level; a trunk that leans does not drag the eyes down.
-	let headLevel = mix(.45, .70, run), headTip = -mix(.02, .09, run) * moving, headTurn = 0;
+	let headLevel = mix(.45, .70, run), headTip = -mix(.02, .09, run) * moving,
+		// A head that never moves is the tell of a mannequin. This is the small, slow look
+		// a standing athlete makes; every action below claims the gaze outright instead.
+		headTurn = Math.sin(clock * .31 + beat * 2.3) * .16 * life;
 	// Where the eyes go, and how much of the head goes with them. Two weighted
 	// targets rather than one, because a release moves the gaze off the ball and on
 	// to the line of the throw, and interpolating the point instead of the look
@@ -210,6 +390,7 @@ export function solvePose(input: PoseInput): Pose {
 	let gazes: [V, number][] = [];
 
 	const freePelvis = pelvis.clone(), frees = [pPitch, pYaw, pRoll, cPitch, cYaw, cRoll] as const;
+	const freeHeadTurn = headTurn;
 
 	if (reach) {
 		// One solve covers every ball. A floor gather, a chest carry and a ball level
@@ -232,7 +413,7 @@ export function solvePose(input: PoseInput): Pose {
 		const far = M.smoothstep(radius, .15, 1.00);
 		// Carrying at pace cannot lay the trunk back as far as a standing hold does.
 		const inFace = (1 - M.smoothstep(radius, .10, .62)) * M.smoothstep(reach.y, 1.28, 1.60) * (1 - moving * .42);
-		pelvis.y = mix(pelvis.y, mix(.545, .475, far), crouch);
+		pelvis.y = mix(pelvis.y, mix(.545, .475, far) + lift, crouch);
 		const L = RIG.torso - RIG.shoulderDrop;
 		let hinge = crouch * mix(.50, 1.00, far) - high * .20;
 		let along = crouch * far * .12, want = 0;
@@ -267,7 +448,7 @@ export function solvePose(input: PoseInput): Pose {
 		const claim = 1 - moving * .62;
 		pPitch = mix(pPitch, hinge * .34, claim); pYaw += (ballYaw * .45 + inFace * .30) * claim; pRoll = mix(pRoll, 0, claim);
 		cPitch = mix(cPitch, hinge, claim); cYaw += (ballYaw + inFace * .52) * claim; cRoll = mix(cRoll, 0, claim);
-		headLevel = mix(headLevel, mix(.58, .80, crouch), claim); headTip = mix(headTip, 0, claim); headTurn = 0;
+		headLevel = mix(headLevel, mix(.58, .80, crouch), claim); headTip = mix(headTip, 0, claim); headTurn = mix(headTurn, 0, claim);
 		gazes = [[reach.clone(), .38 * claim]];
 	}
 	if (release) {
@@ -302,7 +483,7 @@ export function solvePose(input: PoseInput): Pose {
 		cPitch = mix(cPitch, -.12 * open + (shooting ? .24 : .46) * through, launch);
 		cYaw = mix(cYaw, aimYaw + (-.20 * open + .62 * through) * hand, launch);
 		cRoll = mix(cRoll, (.20 * open - .12 * through) * hand, launch);
-		headLevel = mix(headLevel, .74, launch); headTip = mix(headTip, .05 * through, launch); headTurn = 0;
+		headLevel = mix(headLevel, .74, launch); headTip = mix(headTip, .05 * through, launch); headTurn = mix(headTurn, 0, launch);
 		// The eyes leave the ball for the line of the throw as the ball leaves the hand.
 		// They start on the ball where it was carried, not on the engine's release point:
 		// those are the same place only for an athlete standing still, and a head that
@@ -317,7 +498,7 @@ export function solvePose(input: PoseInput): Pose {
 		pelvis.lerp(freePelvis, recovery);
 		pPitch = mix(pPitch, frees[0], recovery); pYaw = mix(pYaw, frees[1], recovery); pRoll = mix(pRoll, frees[2], recovery);
 		cPitch = mix(cPitch, frees[3], recovery); cYaw = mix(cYaw, frees[4], recovery); cRoll = mix(cRoll, frees[5], recovery);
-		headLevel = mix(headLevel, mix(.45, .70, run), recovery); headTip = mix(headTip, -mix(.02, .09, run) * moving, recovery);
+		headLevel = mix(headLevel, mix(.45, .70, run), recovery); headTip = mix(headTip, -mix(.02, .09, run) * moving, recovery); headTurn = mix(headTurn, freeHeadTurn, recovery);
 	}
 	if (input.action === "block") {
 		// The engine gives a block .25 s. Every term has to be gone by then, or the
@@ -325,7 +506,7 @@ export function solvePose(input: PoseInput): Pose {
 		// level in particular used to be set outright and never faded.
 		const load = 1 - M.smoothstep(input.actionTime ?? 0, .08, .25);
 		pelvis.y -= .050 * load; cPitch += .06 * load;
-		headLevel = mix(headLevel, .70, load); headTip = mix(headTip, .16, load); headTurn = 0;
+		headLevel = mix(headLevel, .70, load); headTip = mix(headTip, .16, load); headTurn = mix(headTurn, 0, load);
 		// A block is a play on a particular ball. Turning the trunk into it and watching
 		// it costs two rotations and is the difference between contesting a pass and
 		// standing up with both arms in the air regardless of where the ball went.
@@ -341,7 +522,56 @@ export function solvePose(input: PoseInput): Pose {
 		}
 	}
 
+	// Nothing nearer has claimed the gaze, so the athlete watches the play. Fourteen
+	// bodies whose heads all point down their own heading is the difference between a
+	// floor of athletes and a floor of markers, and it costs one clamped neck rotation.
+	// A runner gives the ball less of their head than someone standing does: they have
+	// somewhere to be, and the clamp in the look below turns the rest into a glance.
+	if (!gazes.length && input.lookAt) {
+		// A ball at the athlete's own feet has no bearing worth following: it sweeps the
+		// whole compass in a frame as it goes past, and a clamped neck answers that by
+		// flipping from one stop to the other. Below a third of a metre in plan the look
+		// is simply let go, the same way the reach solver stops steering off a bearing it
+		// can no longer resolve.
+		const near = M.smoothstep(Math.hypot(input.lookAt.x, input.lookAt.z), .35, 1.1);
+		if (near > 1e-6) gazes = [[input.lookAt.clone(), mix(.55, .30, run) * near]];
+	}
+
 	const pelvisQuat = orient(pPitch, pYaw, pRoll);
+	// Reconcile the hips with the feet. A leg is a fixed length, so a pose that puts the
+	// hips further from a foot than the leg can span is not a pose: something has to
+	// give, and until now it was the foot -- the solver pulled the target in along the
+	// leg, which moves a foot that is standing on the floor. A planted foot that slides
+	// is the one artefact a gait cannot survive, and it fired on a fifth of the frames
+	// of a run, because the height curves and the step planner were written against
+	// each other rather than against the leg between them.
+	//
+	// What actually gives is the hips: an athlete who takes a long stride carries them
+	// lower, which is why a sprinter sits and a walker does not. So the pelvis takes the
+	// lowest height any leg can still reach its own foot from, and the foot stays where
+	// the planner put it. `maxima` is a closed form -- the hip is a fixed offset off the
+	// pelvis and only its height is free, so the reach is a circle in that one variable.
+	// Only a planted foot buys this. A foot on the floor is the one thing in the pose
+	// that is not free to move, while what it costs to reach a foot in the air is a
+	// centimetre of swing height nobody can see -- so a swing foot rides up to the leg
+	// in the solve below and asks nothing of the hips.
+	let ceiling = Infinity;
+	for (let i = 0; i < 2; i++) {
+		if (!contacts[i]) continue;
+		const sign = i ? 1 : -1;
+		const anchor = ankleTarget(feet[i]!, footPitch[i]!).sub(axisOf(pelvisQuat, new V(sign * RIG.hipHalf, -.015, 0)));
+		const flat = Math.hypot(anchor.x - pelvis.x, anchor.z - pelvis.z);
+		// Further away in plan than the whole leg, and no height reaches it at all; the
+		// square root runs out rather than the term disappearing, so the answer stays
+		// continuous and the foot correction below takes what is left.
+		ceiling = Math.min(ceiling, anchor.y + Math.sqrt(Math.max(0, LEG_REACH ** 2 - flat * flat)));
+	}
+	// Bounded tightly. With the leg sized to the stride this is a centimetre or three on
+	// the extremes of a planned walk and nothing at all in every other gait, and holding
+	// it there is also what keeps it honest: a foot's claim on the hips ends the frame
+	// its contact flag clears, so the bound is the largest step that transition can put
+	// into the hips, and a body does not move its hips faster than this.
+	pelvis.y = Math.max(Math.min(pelvis.y, ceiling), pelvis.y - HIP_GIVE);
 	const chestQuat = orient(cPitch, cYaw, cRoll);
 	const chest = pelvis.clone().addScaledVector(axisOf(chestQuat, UP), RIG.torso);
 	// A stabilised head: it keeps the chest's turn but gives back most of its lean.
@@ -384,12 +614,29 @@ export function solvePose(input: PoseInput): Pose {
 	for (let i = 0; i < 2; i++) {
 		const sign = i ? 1 : -1;
 		const hip = pelvis.clone().addScaledVector(axisOf(pelvisQuat, new V(sign * RIG.hipHalf, -.015, 0)), 1);
-		const ankle = feet[i]!.clone().add(new V(0, RIG.ankle * Math.cos(footPitch[i]!) + .12 * Math.abs(Math.sin(footPitch[i]!)), .035));
-		// Correct unreachable targets at the foot, never by collapsing the torso or
-		// stretching a bone. This is a bounded reach correction for abrupt engine turns.
+		const ankle = ankleTarget(feet[i]!, footPitch[i]!);
+		// A swing foot that the leg cannot reach is a swing foot that is too low. This is
+		// what used to read as skating: the arch dropped the foot to the floor while it
+		// was still reaching past its landing point and the hips were still at the top of
+		// their flight, the leg could not span that, and the solver answered by hauling
+		// the foot backwards through the air -- so the foot arrived under the body having
+		// travelled the wrong way, on the frames the eye is most sure of what a stride
+		// does. The height of a foot in the air is free; it rides up to the leg instead.
+		const plan = ankle.clone().sub(hip), flat = Math.hypot(plan.x, plan.z);
+		if (!contacts[i] && plan.length() > SWING_REACH) {
+			// Bounded, and for the same reason the hips are: a foot the leg misses by an
+			// arm's length is a target no swing height answers, and hoisting it to the hip
+			// to satisfy the arithmetic would be a worse lie than the correction below.
+			const rise = Math.min(SWING_RISE, -Math.sqrt(Math.max(0, SWING_REACH ** 2 - flat * flat)) - plan.y);
+			feet[i]!.y += rise; ankle.y += rise;
+		}
+		// The hips have taken every centimetre of the rest they can (see `ceiling`) and a
+		// swing foot has come up to meet the leg, so what is left is a foot no height and
+		// no lift can reach: an abrupt engine turn, not a stride. Correct it at the foot,
+		// never by collapsing the torso or stretching a bone.
 		const delta = ankle.clone().sub(hip);
-		if (delta.length() > RIG.thigh + RIG.shin - .002) {
-			const corrected = hip.clone().addScaledVector(delta.normalize(), RIG.thigh + RIG.shin - .002);
+		if (delta.length() > LEG_REACH) {
+			const corrected = hip.clone().addScaledVector(delta.normalize(), LEG_REACH);
 			feet[i]!.add(corrected.clone().sub(ankle));
 			contacts[i] = contacts[i]! && feet[i]!.y < .0001;
 			ankle.copy(corrected);
@@ -409,7 +656,17 @@ export function solvePose(input: PoseInput): Pose {
 		// Normalised against contact excursion, not the swing's Hermite overshoot: the
 		// arm reaches full drive near the stride extremes and holds, as a runner's does.
 		const stridewise = M.clamp(feet[i]!.dot(direction) / Math.max(.10, stride * duty / 2), -1, 1);
-		const drive = -stridewise * moving;
+		// A slide does not pump its arms. The hands stay up and wide where they can play a
+		// ball, the elbows stay off the ribs, and the drive all but goes: a defender
+		// holding an angle is not being carried by their arms, and a run's antiphase swing
+		// over a slide's legs is the loudest thing wrong with a run played sideways.
+		const guard = Math.max(posture.sideways, .45 * posture.backward) * moving;
+		const drive = -stridewise * moving * mix(1, .18, guard);
+		// The forearm trails the upper arm. An elbow that closes on the same frame the
+		// shoulder swings makes the arm read as two welded sticks; a real elbow angle is
+		// still catching up a twentieth of a cycle later. Same construction as the
+		// shoulder girdle's delay above: the canonical lag, applied to the measured drive.
+		const driveLag = drive + (driveAt(phase + i * .5 - mix(.03, .06, run)) - driveAt(phase + i * .5)) * moving * mix(1, .18, guard);
 		// Forward flexion and forward elbow flexion are both raised against the earlier
 		// curves. With an eighteen-degree shoulder and a seventy-degree elbow the hand
 		// swung half a metre out in front at navel height, which is a speed-walker. A
@@ -417,12 +674,17 @@ export function solvePose(input: PoseInput): Pose {
 		// hip -- which was already right -- is what carries the drive.
 		const flex = drive > 0 ? drive * mix(.30, mix(.55, .62, sprint), run) : drive * mix(.50, mix(.72, 1.00, sprint), run);
 		const bend = M.clamp(mix(.36, mix(.60, mix(1.02, 1.36, sprint), run), moving)
-			+ mix(.24, mix(.63, .58, sprint), run) * Math.max(0, drive)
-			- mix(.14, mix(.28, .45, sprint), run) * Math.max(0, -drive), .10, 2.4);
+			+ mix(.24, mix(.63, .58, sprint), run) * Math.max(0, driveLag)
+			- mix(.14, mix(.28, .45, sprint), run) * Math.max(0, -driveLag), .10, 2.4);
 		// A standing athlete carries the elbows clear of the ribs and the hands ahead
 		// of the hip, or the forearms hang straight through the shorts.
-		const swing = armSwing(sign, chestQuat, shoulder, flex + mix(.07, 0, moving) + breath * .014,
-			mix(.205, mix(.165, .150, run), moving) + breath * .010, mix(.05, .24, run), bend);
+		// A leap takes both arms up with it: an athlete who left the floor with their hands
+		// by their hips did not leave it on purpose. A block or a throw claims them below,
+		// and this is what the rest of a leap does with them.
+		const swing = armSwing(sign, chestQuat, shoulder,
+			mix(flex + mix(.07, 0, moving), .34, guard) + mix(0, 1.72, aloft) + breath * .014,
+			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) + mix(0, .22, aloft) + breath * .010,
+			mix(.05, .24, run), mix(mix(bend, 1.30, guard), .52, aloft));
 		let target = swing.hand, pole2 = swing.elbow.clone().sub(shoulder);
 		const grip = (ball: V, lift: number) => ball.clone().addScaledVector(axisOf(chestQuat, new V(sign * .082, lift, 0)), 1);
 		if (input.action === "block") {

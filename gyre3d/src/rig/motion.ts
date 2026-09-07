@@ -1,12 +1,47 @@
 import { MathUtils as M, Vector3 as V } from "three";
-import { footLead, gaitProfile, phaseOffset, sampleFoot } from "./gait";
-interface TrackedPlayer { id: string; pos: { x: number; y: number }; visible: boolean; facing?: number; action?: string; vel?: { x: number; y: number } }
+import { footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, stepLimit, STEP_REACH, TAKEOFF_LIFT, type Posture } from "./gait";
+interface TrackedPlayer { id: string; pos: { x: number; y: number }; visible: boolean; facing?: number; action?: string; vel?: { x: number; y: number };
+ /** How far the athlete's hips are off their standing height, m: positive through a
+  * leap, negative through the crouch that loads it and the absorption that lands it.
+  * Absent is an athlete on the floor, and every term keyed on it is an exact no-op
+  * there. Upstream owns the curve; the track only keeps the feet honest under it. */
+ lift?: number }
 export interface TrackedFoot { point: [number,number,number]; contact: boolean; pitch: number; yaw: number; step: number }
-export interface MotionFrame { time: number; distance: number; cycle: number; facing: number; speed: number; feet: TrackedFoot[] }
+export interface MotionFrame { time: number; distance: number; cycle: number; facing: number; speed: number; feet: TrackedFoot[];
+ /** Hip height off the standing gait, m, and its rate. A leap is the one part of a
+  * body's path the gait curves cannot describe: they are all written against a hip
+  * that never leaves its own band, and a stride's flight phase is a consequence of
+  * the footfalls rather than a thing an athlete decides to do. */
+ lift: number; liftRate: number;
+ /** Both feet off the floor because the athlete jumped, which a stride's flight
+  * phase is not: there the feet are still running their cycle. */
+ airborne: boolean;
+ /** Where the travel goes against the way the athlete is facing. */
+ posture: Posture;
+ /** World-space ground velocity and acceleration, in the viewer's frame (z is -pitch y).
+  * The pose solver leans an athlete against its own acceleration -- forward into a
+  * sprint start, back into a stop, and into the inside of a turn -- which is the one
+  * thing a body on the ground cannot do without, and which nothing upstream carried. */
+ velocity: [number,number,number]; accel: [number,number,number] }
 export interface PlayerMotion extends MotionFrame { samples?: MotionFrame[] }
 export type MotionSample = Record<string,PlayerMotion>;
-interface StepPlan { foot: TrackedFoot; from: V; start: number; land: number; next: number; stride: number; duty: number; pace: number; yawFrom: number; target: V }
+interface StepPlan { foot: TrackedFoot; from: V; start: number; land: number; next: number; stride: number; duty: number; pace: number; yawFrom: number; target: V;
+ /** Where this foot and the hips were at the instant the athlete left the floor. A
+  * leaping foot has no gait to follow: it holds its place under the body and rides
+  * the leap, so it lands in the same relation to the hips it took off in. */
+ air: { foot: V; body: V; lift: number; t: number } | null }
 interface History { player: TrackedPlayer; frame: MotionFrame; plans: StepPlan[] }
+/** Acceleration is a difference of differences, so it is the noisiest thing the track
+ * publishes: at snapshot rate a single jittery position turns into a body that flinches.
+ * This is the time constant that settles it, short enough that a genuine cut still
+ * arrives inside a couple of frames. */
+const ACCEL_TAU=.13;
+/** No athlete accelerates harder than this. Anything above it is a teleport or a
+ * turnover of the tracked identity, and leaning into it would be a lurch. */
+const ACCEL_LIMIT=26;
+/** Lift is differentiated over a snapshot interval, so it carries the same noise the
+ * accelerometer does and is settled the same way. */
+const LIFT_TAU=.07;
 const up=new V(0,1,0);
 const delta=(a:number,b:number)=>((b-a+540)%360)-180;
 const cloneFoot=(f:TrackedFoot):TrackedFoot=>({...f,point:[...f.point]});
@@ -30,15 +65,47 @@ export class MotionTrack {
    let cycle=old?.frame.cycle??0,facing=continuous ? old.frame.facing:p.facing??0;
    const count=continuous ? Math.max(1,Math.ceil(dt*120)):1, subDt=continuous ? dt/count:0;
    const samples:MotionFrame[]=continuous ? [{...old.frame,feet:old.frame.feet.map(cloneFoot)}]:[];
+   // The engine's own velocity where it exists: differentiating position twice over a
+   // snapshot interval is a far worse estimate than differentiating an exact velocity once.
+   const worldVel=p.vel ? new V(p.vel.x,0,-p.vel.y):(continuous ? new V((p.pos.x-old!.player.pos.x)/dt,0,-(p.pos.y-old!.player.pos.y)/dt):new V());
+   const instant=continuous && dt>0 ? worldVel.clone().sub(new V(...old!.frame.velocity)).divideScalar(dt):new V();
+   if(instant.length()>ACCEL_LIMIT)instant.setLength(ACCEL_LIMIT);
+   const accel=continuous ? new V(...old!.frame.accel):new V();
+   const oldLift=continuous ? old.frame.lift:0, newLift=p.lift??0;
+   const liftInstant=continuous && dt>0 ? (newLift-oldLift)/dt:0;
+   let liftRate=continuous ? old.frame.liftRate:0;
    const plans:StepPlan[]=continuous ? old.plans:[];
    for(let j=1;j<=count;j++){
     const a=j/count,t=continuous ? this.time+dt*a:time;
     const pace=continuous ? M.lerp(old.frame.speed,speed,a):speed;
     const pos=new V(continuous ? M.lerp(old.player.pos.x,p.pos.x,a):p.pos.x,0,-(continuous ? M.lerp(old.player.pos.y,p.pos.y,a):p.pos.y));
     const velocity=continuous ? new V((p.pos.x-old.player.pos.x)/dt,0,-(p.pos.y-old.player.pos.y)/dt):new V(p.vel?.x??0,0,-(p.vel?.y??0));
-    if(continuous){facing+=M.clamp(delta(facing,p.facing??facing),-360*subDt,360*subDt);cycle+=(travel/count)/gaitProfile(pace).stride;}
-    const direction=velocity.lengthSq()>.001 ? velocity.clone().normalize():new V(0,0,-1).applyAxisAngle(up,-facing*Math.PI/180);
-    const profile=gaitProfile(pace),period=profile.stride/Math.max(.15,pace);
+    if(continuous)facing+=M.clamp(delta(facing,p.facing??facing),-360*subDt,360*subDt);
+    const yaw=-facing*Math.PI/180;
+    const forwardAxis=new V(0,0,-1).applyAxisAngle(up,yaw), rightAxis=new V(1,0,0).applyAxisAngle(up,yaw);
+    const direction=velocity.lengthSq()>.001 ? velocity.clone().normalize():forwardAxis.clone();
+    // Where the travel goes against the way the athlete is facing. A defender holding
+    // an angle travels sideways with the chest square, and the gait that answers that
+    // is a slide, not a run laid along the line of travel.
+    const posture=postureOf(direction.dot(rightAxis),-direction.dot(forwardAxis));
+    if(continuous)accel.lerp(instant,1-Math.exp(-subDt/ACCEL_TAU));
+    const lift=continuous ? M.lerp(oldLift,newLift,a):newLift;
+    if(continuous)liftRate+=(liftInstant-liftRate)*(1-Math.exp(-subDt/LIFT_TAU));
+    const aloft=lift>TAKEOFF_LIFT;
+    const profile=gaitProfile(pace,posture),period=profile.stride/Math.max(.15,pace);
+    // A slide holds the feet as far apart as one of them travels against the hips, so
+    // every distance the planner measures off the body has to widen with it: a foot
+    // parked at a slide's own base is not an overextended foot.
+    const half=stanceHalfOf(pace,posture,.09);
+    const reachCap=M.lerp(STEP_REACH,Math.max(STEP_REACH,half),posture.sideways);
+    // A slide's foot reaches the base plus its own excursion from the hips -- the base
+    // IS the excursion plus a margin -- so a foot at full stretch is twice the base
+    // out. Judged against a runner's .60 m it is overextended on nearly every frame,
+    // and the rule that exists to drag a stranded foot home instead pulls both feet up
+    // at once: a slide with no support phase, running a cadence a fifth too fast.
+    const limit=stepLimit(profile.run);
+    const overCap=M.lerp(limit,Math.max(limit,half*2+.02),posture.sideways);
+    if(continuous)cycle+=(travel/count)/profile.stride;
     // Planting both feet under the hips is not a phase of any running gait.
     // Below a half duty the trailing foot is dragged up by the overextension
     // rule before its scheduled lift, and because each foot then keeps its own
@@ -49,40 +116,76 @@ export class MotionTrack {
     // keeps the planted start, where both feet in contact is a real phase.
     if(!plans.length){
      const first=phaseOffset(p.id)>.5?1:0, running=profile.run>.5 && pace>.5;
+     // Two feet on the floor at once is a real phase of a walk and of a slide, but not
+     // the same phase for both. A walker's feet straddle the line of travel, so starting
+     // them abreast costs nothing; a slider's lie ON it, so starting them abreast starts
+     // the leading foot at the far end of a stance it then has to walk all the way back
+     // through, closing the two of them to a hand's width on the way. Seed each of them
+     // where its own stance has it, which for a walker is where they already were.
+     const stancePhase=(leading:boolean)=>leading ? Math.max(0,profile.duty-.06):.06;
      // Shared with the pose solver: a running foot is planted close to underneath.
-     const reach=Math.min(.48,profile.stride*profile.duty*footLead(profile.run));
+     const reach=Math.min(reachCap,profile.stride*profile.duty*footLead(profile.run,posture));
      for(let i=0;i<2;i++){
-      const lateral=new V(i ? .09:-.09,0,0).applyAxisAngle(up,-facing*Math.PI/180);
+      const lateral=rightAxis.clone().multiplyScalar(i ? half:-half);
       const leads=(i+first)%2===0;
       if(!running){
-       const point=lateral.clone().add(pos);
-       plans.push({foot:{point:point.toArray(),contact:true,pitch:0,yaw:facing,step:0},from:point,start:t,land:t,next:t+(leads?0:period*.5),stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target:point.clone()});
+       const point=lateral.clone().add(pos).addScaledVector(direction,sampleFoot(stancePhase(leads),pace,posture).travel*posture.sideways);
+       plans.push({foot:{point:point.toArray(),contact:true,pitch:0,yaw:facing,step:0},from:point,start:t,land:t,next:t+(leads?0:period*.5),stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target:point.clone(),air:null});
       }else if(leads){
        const point=pos.clone().add(lateral).addScaledVector(direction,-reach);
-       plans.push({foot:{point:point.toArray(),contact:true,pitch:sampleFoot(profile.duty,pace).pitch,yaw:facing,step:0},from:point.clone(),start:t,land:t,next:t,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target:point.clone()});
+       plans.push({foot:{point:point.toArray(),contact:true,pitch:sampleFoot(profile.duty,pace,posture).pitch,yaw:facing,step:0},from:point.clone(),start:t,land:t,next:t,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target:point.clone(),air:null});
       }else{
        // Half a period from its next lift, so it touches down in period*(.5-duty).
        const settle=period*(.5-profile.duty), u=M.clamp(.5/(1-profile.duty),0,1), phase=profile.duty+(1-profile.duty)*u;
+       const sampled=sampleFoot(phase,pace,posture);
        const from=pos.clone().add(lateral).addScaledVector(velocity,-period*.5).addScaledVector(direction,-reach);
        const target=pos.clone().add(lateral).addScaledVector(velocity,settle).addScaledVector(direction,reach);
        const point=from.clone().lerp(target,M.smoothstep(u,0,1));
-       point.y=sampleFoot(phase,pace).lift;
-       plans.push({foot:{point:point.toArray(),contact:false,pitch:sampleFoot(phase,pace).pitch,yaw:facing,step:0},from,start:t-period*.5,land:t+settle,next:t+period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target});
+       point.y=sampled.lift;
+       plans.push({foot:{point:point.toArray(),contact:false,pitch:sampled.pitch,yaw:facing,step:0},from,start:t-period*.5,land:t+settle,next:t+period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target,air:null});
       }
      }
     }
     for(let i=0;i<2;i++){
      const plan=plans[i]!,foot=plan.foot,other=plans[1-i]!;
-     const lateral=new V(i ? .09:-.09,0,0).applyAxisAngle(up,-facing*Math.PI/180);
-     const overextended=new V(...foot.point).distanceTo(pos)>.60;
+     const lateral=rightAxis.clone().multiplyScalar(i ? half:-half);
+     // A leap suspends the gait rather than bending it. There is no step to plan while
+     // the hips are off their band: both feet hold the place under the body they left
+     // the floor in, ride the arc, and land in that same relation to the hips -- which
+     // is what makes the landing a footfall the planner can carry on from rather than
+     // a pair of feet reappearing wherever a stride clock thought they should be.
+     if(aloft){
+      if(!plan.air)plan.air={foot:new V(...foot.point),body:pos.clone(),lift,t};
+      const airborneFoot=leapFoot(Math.max(0,lift-plan.air.lift),liftRate);
+      // A leap can begin on any frame of a stride, so a foot may be halfway through a
+      // swing and a third of a metre off the floor when it goes. It leaves from exactly
+      // where it was and gathers under the hips over the first tenth of the flight,
+      // which is both what a leaping athlete does with a trailing leg and what keeps
+      // the take-off frame continuous with the step it interrupted.
+      const gather=M.smoothstep(t-plan.air.t,0,.14);
+      const point=pos.clone().add(new V().lerpVectors(plan.air.foot.clone().sub(plan.air.body),lateral,gather));
+      point.y=plan.air.foot.y*(1-gather)+airborneFoot.lift;
+      foot.point=point.toArray();foot.contact=false;
+      foot.pitch=M.lerp(foot.pitch,airborneFoot.pitch,gather);foot.yaw=facing;
+      continue;
+     }
+     if(plan.air){
+      plan.air=null;foot.point[1]=0;foot.contact=true;foot.pitch=0;foot.yaw=facing;
+      // Land, then let the gait start again from the feet the landing actually left,
+      // half a support apart so the first step out of it is a step and not a hop.
+      plan.from.set(...foot.point);plan.target.set(...foot.point);plan.start=t;plan.land=t;plan.yawFrom=facing;
+      plan.stride=profile.stride;plan.duty=profile.duty;plan.pace=pace;
+      plan.next=t+(profile.stride/Math.max(.15,pace))*profile.duty*(i?1:.5);
+     }
+     const overextended=new V(...foot.point).distanceTo(pos)>overCap;
      if(foot.contact && ((pace>.12 && t>=plan.next) || overextended) && (profile.run>.5 || other.foot.contact || overextended)){
-      const recovering=pace<=.12,stepProfile=recovering ? gaitProfile(1):profile,stepPeriod=recovering ? .7:period;
-      plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=t+stepPeriod*(1-stepProfile.duty);plan.yawFrom=foot.yaw;foot.contact=false;foot.step++;plan.target=pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(.48,plan.stride*plan.duty*footLead(stepProfile.run))*M.smoothstep(pace,0,.3));
+      const recovering=pace<=.12,stepProfile=recovering ? gaitProfile(1,posture):profile,stepPeriod=recovering ? .7:period;
+      plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=t+stepPeriod*(1-stepProfile.duty);plan.yawFrom=foot.yaw;foot.contact=false;foot.step++;plan.target=pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(reachCap,plan.stride*plan.duty*footLead(stepProfile.run,posture))*M.smoothstep(pace,0,.3));
      }
      if(!foot.contact){
       const u=M.clamp((t-plan.start)/(plan.land-plan.start),0,1);
       const remaining=Math.max(0,plan.land-t);
-      const lead=Math.min(.48,plan.stride*plan.duty*footLead(gaitProfile(plan.pace).run))*M.smoothstep(pace,0,plan.pace);
+      const lead=Math.min(reachCap,plan.stride*plan.duty*footLead(gaitProfile(plan.pace,posture).run,posture))*M.smoothstep(pace,0,plan.pace);
       const desired=pos.clone().add(lateral).addScaledVector(velocity,remaining).addScaledVector(direction,lead);
       // Retarget early swing continuously; the final approach has a fixed endpoint.
       if(u<.8){const change=desired.sub(plan.target);const limit=subDt*5;if(change.length()>limit)change.setLength(limit);plan.target.add(change);}
@@ -90,22 +193,24 @@ export class MotionTrack {
       // into the support area before allowing contact, while retaining the foot's velocity bound.
       const landingRoot=pos.clone().addScaledVector(velocity,remaining);
       const relative=plan.target.clone().sub(landingRoot).sub(lateral);
-      if(relative.length()>.60 && u>.65)plan.target.copy(landingRoot).add(lateral).add(relative.setLength(.48));
+      if(relative.length()>overCap && u>.65)plan.target.copy(landingRoot).add(lateral).add(relative.setLength(reachCap));
       const target=plan.target;
       const blend=M.smoothstep(u,0,1),point=plan.from.clone().lerp(target,blend);
       const cyclePhase=plan.duty+(1-plan.duty)*u;
-      point.y=sampleFoot(cyclePhase,plan.pace).lift;
+      point.y=sampleFoot(cyclePhase,plan.pace,posture).lift;
       const movement=point.clone().sub(new V(...foot.point)),limit=subDt*Math.max(8,plan.pace*2.5+4);
       if(subDt && movement.length()>limit) point.copy(new V(...foot.point).add(movement.setLength(limit)));
-      foot.point=point.toArray();foot.pitch=sampleFoot(cyclePhase,plan.pace).pitch;
+      foot.point=point.toArray();foot.pitch=sampleFoot(cyclePhase,plan.pace,posture).pitch;
       foot.yaw=plan.yawFrom+delta(plan.yawFrom,facing)*blend;
       if(u===1 && point.distanceTo(target)<.00001){foot.contact=true;foot.point[1]=0;plan.next=t+(plan.stride/Math.max(.15,plan.pace))*plan.duty;}
      }else{
       const stance=M.clamp(1-(plan.next-t)/Math.max(.001,(plan.stride/Math.max(.15,plan.pace))*plan.duty),0,1);
-      foot.pitch=pace<.12 ? 0:sampleFoot(stance*plan.duty,plan.pace).pitch;
+      foot.pitch=pace<.12 ? 0:sampleFoot(stance*plan.duty,plan.pace,posture).pitch;
      }
     }
-    samples.push({time:t,distance:(old?.frame.distance??0)+(continuous?travel*a:0),cycle,facing,speed:pace,feet:plans.map(p=>cloneFoot(p.foot))});
+    samples.push({time:t,distance:(old?.frame.distance??0)+(continuous?travel*a:0),cycle,facing,speed:pace,feet:plans.map(p=>cloneFoot(p.foot)),
+     lift,liftRate,airborne:aloft,posture,
+     velocity:(continuous ? new V(...old!.frame.velocity).lerp(worldVel,a):worldVel).toArray(),accel:accel.toArray()});
    }
    const end=samples.at(-1)!;result[p.id]={...end,samples};this.previous.set(p.id,{player:{...p,pos:{...p.pos}},frame:end,plans});
   }
@@ -119,7 +224,14 @@ export class MotionTrack {
    const x=samples[Math.max(0,hi-1)]!,y=samples[Math.min(hi,samples.length-1)]!;
    const u=y.time>x.time ? M.clamp((time-x.time)/(y.time-x.time),0,1):0;
    const feet=x.feet.map((foot,i)=>{const after=y.feet[i]!;return{point:new V(...foot.point).lerp(new V(...after.point),u).toArray(),contact:foot.contact && after.contact,pitch:M.lerp(foot.pitch,after.pitch,u),yaw:foot.yaw+delta(foot.yaw,after.yaw)*u,step:u===1?after.step:foot.step};});
-   return[id,{time,distance:M.lerp(p.distance,next.distance,alpha),cycle:M.lerp(x.cycle,y.cycle,u),facing:x.facing+delta(x.facing,y.facing)*u,speed:M.lerp(x.speed,y.speed,u),feet}];
+   const pair=(a:[number,number,number],b:[number,number,number]):[number,number,number]=>[M.lerp(a[0],b[0],u),M.lerp(a[1],b[1],u),M.lerp(a[2],b[2],u)];
+   return[id,{time,distance:M.lerp(p.distance,next.distance,alpha),cycle:M.lerp(x.cycle,y.cycle,u),facing:x.facing+delta(x.facing,y.facing)*u,speed:M.lerp(x.speed,y.speed,u),feet,
+    lift:M.lerp(x.lift,y.lift,u),liftRate:M.lerp(x.liftRate,y.liftRate,u),
+    // Airborne is a fact about the feet, not a number to average: an athlete is off
+    // the floor only while both of the frames either side of this one say so.
+    airborne:x.airborne && y.airborne,
+    posture:{sideways:M.lerp(x.posture.sideways,y.posture.sideways,u),backward:M.lerp(x.posture.backward,y.posture.backward,u)},
+    velocity:pair(x.velocity,y.velocity),accel:pair(x.accel,y.accel)}];
   }));
  }
 }

@@ -35,11 +35,19 @@ export class Athlete {
   const releaseDirection = released && firstLeg ? new T.Vector3(firstLeg.to.x-firstLeg.from.x, firstLeg.endHeight-firstLeg.startHeight, -(firstLeg.to.y-firstLeg.from.y)).applyQuaternion(inverse).normalize() : undefined;
   const actionTime = p.action === "block" && flight?.touch ? flightTime-flight.touch.atT : released ? flightTime-flight!.releaseT : undefined;
   // A block is posed against the ball being contested, not as a generic raise.
+  // Where the play is. Every athlete with nothing nearer to look at watches it, which
+  // is what turns fourteen bodies pointed down their own headings into a floor of
+  // athletes; the pose solver clamps it to a neck's range and drops it at pace.
+  const watching = snapshot.ball.visible && snapshot.ball.pos ? new T.Vector3(...toWorld(snapshot.ball.pos, snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse) : undefined;
   const contact = p.action === "block" && snapshot.ball.pos ? new T.Vector3(...toWorld(snapshot.ball.pos, snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse) : undefined;
   const pose = this.model.update({ id: p.id, time: snapshot.elapsedSec, speed: motion?.speed ?? Math.hypot(p.vel.x, p.vel.y), action: p.action,
    distance: snapshot.motion?.[p.id]?.distance ?? 0, cycle: snapshot.motion?.[p.id]?.cycle, ball, actionTime, releaseOrigin, releaseDirection, contact,
    gather: gather && snapshot.ball.carrier === p.id ? (snapshot.t - gather.startedT) / gather.durationSec : undefined,
    moveDirection: new T.Vector3(p.vel.x, 0, -p.vel.y).applyQuaternion(inverse),
+   // A leap the engine ruled, drawn as one. The root stays on the floor and the pose
+   // carries the arc, so the athlete's own position record is never a lie about height.
+   lift: motion?.lift, liftRate: motion?.liftRate,
+   accel: motion ? new T.Vector3(...motion.accel).applyQuaternion(inverse) : undefined, lookAt: watching,
    footTargets: motion?.feet.map(foot=>({point:new T.Vector3(...foot.point).sub(this.root.position).applyQuaternion(inverse),contact:foot.contact,pitch:foot.pitch,yaw:(facing-foot.yaw)*Math.PI/180})),
   }, p.isWarden);
   // Where the drawn ball has to go to stay in the hands that hold it. The engine's own
