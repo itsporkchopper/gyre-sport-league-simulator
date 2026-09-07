@@ -332,8 +332,12 @@ export function solvePose(input: PoseInput): Pose {
 	// hips, rolled the trunk and, because it does all of that asymmetrically, left one
 	// arm folded at the head and the other stretched over it at the top of the arc.
 	const life = (1 - moving) * (1 - aloft), beat = phaseOffset(input.id) * Math.PI * 2, clock = input.time;
-	const breath = Math.sin(clock * 1.9 + beat) * life;
-	const settle = Math.sin(clock * .51 + beat * .6) * life;
+	// And at their own rate. A phase offset alone leaves fourteen athletes breathing at
+	// exactly one frequency, which on a stopped clock with the whole floor standing still
+	// is a chorus: they drift apart for a few seconds and then all agree again.
+	const tempo = mix(.86, 1.19, traitOf(input.id, "tempo"));
+	const breath = Math.sin(clock * 1.9 * tempo + beat) * life;
+	const settle = Math.sin(clock * .51 * tempo + beat * .6) * life;
 	// A standing athlete does not hover between two evenly loaded legs: they park their
 	// weight on one hip, stay there, and swap. The old sway was a plain sine, which
 	// spends all of its time in transit and none of it standing on anything, and the
@@ -341,7 +345,7 @@ export function solvePose(input: PoseInput): Pose {
 	// a mannequin. `s(1.5 - .5s^2)` is that same sine with its peaks flattened and its
 	// crossing steepened, so the weight dwells and then transfers, and it is smooth
 	// everywhere, so no frame of the transfer jumps.
-	const wave = Math.sin(clock * .74 + beat * 1.7);
+	const wave = Math.sin(clock * .74 * mix(.82, 1.21, traitOf(input.id, "sway")) + beat * 1.7);
 	const shift = wave * (1.5 - .5 * wave * wave) * life;
 	// A ready stance keeps both knees bent by design, so this is not the contrapposto of
 	// someone standing tall on a locked leg: what carries it is the hips arriving over
@@ -463,7 +467,7 @@ export function solvePose(input: PoseInput): Pose {
 	let headLevel = mix(.45, .70, run), headTip = -mix(.02, .09, run) * moving,
 		// A head that never moves is the tell of a mannequin. This is the small, slow look
 		// a standing athlete makes; every action below claims the gaze outright instead.
-		headTurn = Math.sin(clock * .31 + beat * 2.3) * .16 * life
+		headTurn = Math.sin(clock * .31 * mix(.74, 1.28, traitOf(input.id, "glance")) + beat * 2.3) * .16 * life
 			// An athlete looks into a turn before the body gets there. The head is the one
 			// segment that leads the bank instead of answering it, and a body that banks
 			// with the eyes still down the old heading reads as a car, not a runner.

@@ -3,9 +3,9 @@ import * as T from "three";
 import { material, mesh, palette } from "../arena";
 import { SpineCurve, solvePose } from "./pose";
 import type { Pose, PoseInput } from "./pose";
-import { JERSEY, numberPanel, SHORTS } from "./trunk";
+import { COLLAR, JERSEY, numberPanel, SHORTS } from "./trunk";
 import { Skin } from "./skin";
-import { ARM, HAND, LEG, LimbCurve, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
+import { ARM, CUFF, HAND, LEG, LimbCurve, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
 import { HAIRCUTS, NECK, SKULL, SKULL_LINE } from "./head";
 import { SHOE, SHOE_LINE, SOLE, SOLE_ARC } from "./foot";
 
@@ -87,11 +87,18 @@ export class PlayerModel {
 	private bands: Skin[] = [];
 	private scratch = new T.Vector3();
 	constructor(readonly side: "home" | "away", readonly number: number) {
-		const jersey = material(palette[side]), shorts = material(side === "home" ? 0x453437 : 0x233e51);
+		// Four surfaces, four roughnesses. Skin catches a highlight, a jersey is knitted
+		// cloth and catches almost none, a shoe upper is coated and catches more than
+		// either, and hair is somewhere between skin and cloth. One value for all of them
+		// is one material pretending to be four, and it is most of why a procedural body
+		// reads as plastic however good its silhouette is.
+		const jersey = material(palette[side], { roughness: .93 });
+		const shorts = material(side === "home" ? 0x453437 : 0x233e51, { roughness: .90 });
 		const [tone, hairTone] = complexion(side, number);
-		const skin = material(tone);
-		const sole = material(0xb7bcb9), shoe = material(0xf1f0e8), hair = material(hairTone);
-		const armband = material(0xffdc85);
+		const skin = material(tone, { roughness: .63 });
+		const sole = material(0xb7bcb9, { roughness: .86 }), shoe = material(0xf1f0e8, { roughness: .52 });
+		const hair = material(hairTone, { roughness: .74 });
+		const armband = material(0xffdc85, { roughness: .70 });
 		this.root.add(this.head);
 		// The kit is rings of one curve rather than three solids hung off one origin: see
 		// `trunk.ts` for what the old waist did the moment the shoulders turned.
@@ -99,6 +106,7 @@ export class PlayerModel {
 		this.trunkSkins.push(new Skin({ profile: SHORTS, radial: 26, flatten: .66 }, shorts, this.root));
 		// The jersey hem is loose and the waistband under it is not.
 		this.trunkSkins.push(new Skin({ profile: JERSEY, radial: 30, flatten: .66, drape: [.235, .020, .34] }, jersey, this.root));
+		this.trunkSkins.push(new Skin({ profile: COLLAR, radial: 26 }, shorts, this.root));
 		this.trunkSkins.push(new Skin(numberPanel(true), print, this.root));
 		this.trunkSkins.push(new Skin(numberPanel(false), print, this.root));
 		// The neck spans collar to skull in world space: a stabilised head no longer
@@ -147,6 +155,7 @@ export class PlayerModel {
 			this.armSkins.push([
 				new Skin({ profile: ARM, radial: 16, caps: false }, skin, this.root),
 				new Skin({ profile: SLEEVE, radial: 20, flatten: .94, caps: true, drape: [.150, .352, .70] }, jersey, this.root),
+				new Skin({ profile: CUFF, radial: 20, flatten: .94, caps: false, drape: [.150, .352, .70] }, shorts, this.root),
 			]);
 			this.handSkins.push([
 				new Skin({ profile: HAND, radial: 14, caps: true }, skin, this.root),

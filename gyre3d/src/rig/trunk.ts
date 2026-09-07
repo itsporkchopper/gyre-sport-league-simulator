@@ -32,6 +32,12 @@ export const SHORTS: Profile = [
 	[-.148, .2152, .600], [-.120, .2158, .620], [-.062, .2148, .648],
 	[-.014, .2094, .664], [.022, .1830, .666], [.046, .1660, .660], [.058, .1556, .654],
 ];
+/** The collar band: four millimetres proud of the jersey's own collar, in the colour of
+ * the shorts. A kit in one flat colour with a number on it is a training bib; the trim
+ * is what says it was made for the team wearing it, and it costs one ring apiece. */
+export const COLLAR: Profile = [
+	[.583, .1360, .555], [.591, .1160, .576], [.598, .0988, .605], [.6045, .0840, .632],
+];
 /** The panel a number is printed on, front and back. A flat plane floating a centimetre
  * off a curved chest is the oldest tell in the book; the print is a strip of the trunk
  * itself, four millimetres proud of the jersey it is printed on, so it wraps the ribs

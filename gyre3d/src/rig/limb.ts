@@ -150,6 +150,10 @@ export const SHORT_LEG: Profile = [
 	[.030, .0560], [.075, .0790], [.130, .0960], [.200, .1040], [.300, .1054],
 	[.380, .1048], [.424, .1060], [.438, .1018],
 ];
+/** The cuff band, on the same curve as the sleeve and four millimetres proud of it. */
+export const CUFF: Profile = [
+	[.298, .0730], [.320, .0738], [.340, .0738], [.352, .0714],
+];
 /** The hand: a palm that widens to the knuckles and fingers that taper off them, flat
  * front to back the whole way. A hand used to be a ball five centimetres across parked
  * at the IK target, which is neither the size nor the shape of one, and which is the
