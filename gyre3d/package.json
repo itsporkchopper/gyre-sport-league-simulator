@@ -14,7 +14,8 @@
 		"test:browser": "node tests/browser.mjs",
 		"test:franchise": "node tests/franchise-browser.mjs",
 		"look": "node tests/look.mjs",
-		"pose": "node tests/pose.mjs"
+		"pose": "node tests/pose.mjs",
+		"probe:motion": "vitest run --config vitest.probe.config.ts"
 	},
 	"dependencies": {
 		"three": "0.185.1"

@@ -206,7 +206,15 @@ describe("carrying", () => {
      const joints = (q: typeof p) => [q.head, q.chest, q.pelvis, ...q.hands, ...q.feet, q.carry!];
      const move = Math.max(...joints(p).map((j, i) => j.distanceTo(joints(previous!)[i]!)));
      expect(move, `${speed} m/s frame ${f}`).toBeLessThan(.10);
-     if (last) expect(move / Math.max(last, 1e-6), `${speed} m/s frame ${f} spike`).toBeLessThan(1.8);
+     // Against a floor as well as against the frame before. A ratio alone is not a
+     // measure of a spike anywhere near a turning point: every smooth curve passes
+     // through a frame where it has barely moved, and the frame after that one is a
+     // large multiple of nothing. A joint that moves eleven millimetres after six is a
+     // hip cresting its own flight arc, not a jump. The floor is what a swing foot
+     // covers in a frame at this pace -- three or four centimetres -- so nothing below
+     // it is a spike by any measure; eight centimetres after two still is, and that is
+     // what this catches, alongside the absolute bound above.
+     if (last) expect(move, `${speed} m/s frame ${f} spike`).toBeLessThan(Math.max(last * 1.8, .035));
      last = move;
     }
     previous = p;

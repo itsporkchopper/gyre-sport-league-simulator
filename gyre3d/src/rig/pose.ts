@@ -129,8 +129,39 @@ const SWING_REACH = LEG_REACH * .99;
 /** The most a swing foot is lifted to meet the leg: a stride's own arc is a third of
  * this at a sprint, so anything past it is a target that is wrong rather than low. */
 const SWING_RISE = .12;
-/** How far the hips will sink to reach a planted foot the stride has left behind. */
-const HIP_GIVE = .02;
+/** How much of the leg's length the swing fold is spread over. A limit reached rather
+ * than approached is a limit the body arrives at all at once: measured, a swing leg
+ * spent a fifth of every stride pinned at exactly its own length, and the correction
+ * that put it there was worth seven metres a second of foot on the frame it fired.
+ * Spread over this much of the leg, the same correction is a knee that starts folding
+ * before it has to -- which is what a leg does -- and no frame of it is a step. */
+const SWING_BAND = .07;
+/** How high the lower foot is when the hips have bought the whole of the flight arc.
+ * The lower foot's height is the flight's own clock -- exactly zero at both footfalls,
+ * largest between them -- and this is where it has finished paying out. */
+const FLIGHT_CLEAR = .050;
+/** How far the hips will sink to reach a planted foot the stride has left behind. It
+ * used to be .02, and .03 failed the "hips at a speed a body could" contract -- because
+ * a foot's claim on the hips ended the frame its contact flag cleared, so the bound was
+ * really the largest STEP that transition could put into them. The claim is eased on
+ * and off now (see `softCap` below and the ceiling itself), so what this bounds is a
+ * displacement rather than a jump, and the extra centimetre is what lets a stance leg
+ * keep a bend instead of running out straight at toe-off. */
+const HIP_GIVE = .03;
+/** A ceiling a quantity approaches instead of hitting.
+ *
+ * Below `cap - band` this is the identity, exactly; above it the value eases onto the
+ * cap and never reaches it. `u/sqrt(1+u^2)` is the whole reason for the shape: it
+ * matches the identity in value, slope AND curvature at the join, so the frame the
+ * limit engages costs no acceleration at all -- which an `exp` or a `smoothstep` blend
+ * would, and a `Math.min` costs the whole of. A body does not have a hard stop in it
+ * anywhere; every joint runs out of room gradually, and this is what that is. */
+const softCap = (x: number, cap: number, band: number) => {
+	const knee = cap - band;
+	if (x <= knee) return x;
+	const u = (x - knee) / band;
+	return knee + band * u / Math.sqrt(1 + u * u);
+};
 /** Where the ankle sits, given where the shoe stands and how it is pitched. The ankle
  * is a point on the shoe, so it is placed by the shoe's own transform: the origin
  * rises over the sole's half-length as the foot pitches, and the ankle swings on its
@@ -560,16 +591,23 @@ export function solvePose(input: PoseInput): Pose {
 	// asked to span a step from a hip at full height -- which no leg does, and which the
 	// solver used to answer by pulling that stranded foot forwards across the floor.
 	const spread = M.clamp(Math.abs(feet[0]!.dot(direction) - feet[1]!.dot(direction)) / Math.max(.05, stride / 2), 0, 1);
-	// The foot that is about to land runs past its own landing point while it is in the
-	// air and comes back to it, so how far past is a clock for the flight that is zero at
-	// both ends of it by construction -- which is what lets the two terms below simply
-	// add instead of switching, with no seam at either transition. The divisor is that
-	// overshoot's measured peak: it tracks the flight's share of the cycle at .38 of it
-	// from the jog to the sprint, so the arc reaches its height and goes no further.
-	// A gait with no flight phase gets no arc; without that gate the divisor collapses
-	// and a walker's swing foot buys the full flight rise on its way through.
-	const flight = M.clamp((Math.max(...feet.map(f => f.dot(direction))) - ahead)
-		/ Math.max(.02, span * .38 * airtime), 0, 1) * M.smoothstep(airtime, 0, .05);
+	// Flight is read off the LOWER of the two feet, which is the one quantity in the pose
+	// that is the athlete being off the floor: it is exactly zero whenever either foot is
+	// down, so the arc starts and ends at the footfalls by construction and the two terms
+	// simply add with no seam at either transition.
+	//
+	// It used to be read off how far the LEADING foot had run past its own landing point,
+	// which is a different thing and starts far too early: a swing foot passes its landing
+	// point well before the other one has finished pushing, so the hips took the whole
+	// five centimetres of flight rise while a foot was still on the floor. That foot then
+	// could not be reached -- the leg is a fixed length and the hips had just added the
+	// height it needed -- and the solver answered by hauling the planted foot up off the
+	// ground: a fifth of a metre of it by the end of a canonical stance at four metres a
+	// second, which is not a gait, it is a hop.
+	// A gait with no flight phase gets no arc; without that gate a walk, whose swing foot
+	// is off the floor for most of the cycle, would buy the rise on its way through.
+	const clearance = Math.min(feet[0]!.y, feet[1]!.y);
+	const flight = smooth(M.clamp(clearance / FLIGHT_CLEAR, 0, 1)) * M.smoothstep(airtime, 0, .05);
 	// A walk vaults over a straight support leg and is tallest at mid-stance; a run
 	// compresses onto a bent one and is shortest there, and its absorption is faster
 	// than the extension that follows, so the low point sits before the middle.
@@ -839,7 +877,16 @@ export function solvePose(input: PoseInput): Pose {
 	// that is not free to move, while what it costs to reach a foot in the air is a
 	// centimetre of swing height nobody can see -- so a swing foot rides up to the leg
 	// in the solve below and asks nothing of the hips.
-	let ceiling = Infinity;
+	//
+	// And it is the same limit a swing leg gets, which is the whole point. Given one leg
+	// length for a planted foot and a shorter one for a swinging foot, the frame between
+	// them is a step: measured, a stance leg ran out to within two millimetres of locked
+	// -- where the knee sits seven centimetres off the line between hip and ankle and a
+	// millimetre of leg is three of knee -- and then the swing's own limit pulled it back
+	// thirty-three millimetres on the next frame. The knee went forward sixty-five
+	// millimetres and back thirty-three, which is a snap, and it was the largest
+	// acceleration anywhere in the rig. One limit, approached from both sides.
+	let drop = 0;
 	for (let i = 0; i < 2; i++) {
 		if (!contacts[i]) continue;
 		const sign = i ? 1 : -1;
@@ -848,14 +895,15 @@ export function solvePose(input: PoseInput): Pose {
 		// Further away in plan than the whole leg, and no height reaches it at all; the
 		// square root runs out rather than the term disappearing, so the answer stays
 		// continuous and the foot correction below takes what is left.
-		ceiling = Math.min(ceiling, anchor.y + Math.sqrt(Math.max(0, LEG_REACH ** 2 - flat * flat)));
+		const want = softCap(Math.hypot(flat, pelvis.y - anchor.y), SWING_REACH, SWING_BAND);
+		const ceiling = anchor.y + Math.sqrt(Math.max(0, want * want - flat * flat));
+		drop = Math.max(drop, Math.max(0, pelvis.y - ceiling));
 	}
 	// Bounded tightly. With the leg sized to the stride this is a centimetre or three on
 	// the extremes of a planned walk and nothing at all in every other gait, and holding
-	// it there is also what keeps it honest: a foot's claim on the hips ends the frame
-	// its contact flag clears, so the bound is the largest step that transition can put
-	// into the hips, and a body does not move its hips faster than this.
-	pelvis.y = Math.max(Math.min(pelvis.y, ceiling), pelvis.y - HIP_GIVE);
+	// it there is also what keeps it honest: the bound is the largest step a footfall can
+	// put into the hips, and a body does not move its hips faster than this.
+	pelvis.y -= softCap(drop, HIP_GIVE, HIP_GIVE * .5);
 	const chestQuat = orient(cPitch, cYaw, cRoll);
 	const chest = pelvis.clone().addScaledVector(axisOf(chestQuat, UP), RIG.torso);
 	// A stabilised head: it keeps the chest's turn but gives back most of its lean.
@@ -941,12 +989,24 @@ export function solvePose(input: PoseInput): Pose {
 		// the foot backwards through the air -- so the foot arrived under the body having
 		// travelled the wrong way, on the frames the eye is most sure of what a stride
 		// does. The height of a foot in the air is free; it rides up to the leg instead.
+		// It is spread over the last `SWING_BAND` of the leg rather than applied at the
+		// end of it. Written as a threshold, the fold arrived in the frame the leg ran
+		// out: a fifth of every stride was spent pinned at exactly the leg's length --
+		// where the knee's bend plane is decided by rounding and jitters -- and the frame
+		// it engaged cost the foot seven metres a second of unplanned rise. Eased on, the
+		// knee starts folding a few centimetres before it has to and never locks.
 		const plan = ankle.clone().sub(hip), flat = Math.hypot(plan.x, plan.z);
-		if (!contacts[i] && plan.length() > SWING_REACH) {
+		if (!contacts[i]) {
+			// Which way the ankle has to move to shorten the leg: toward the hip's own
+			// height, whichever side of it the foot is on. A leaping athlete's feet fold up
+			// ABOVE the hips, and lifting those would be the correction running backwards.
+			const side = plan.y < 0 ? -1 : 1;
+			const want = softCap(plan.length(), SWING_REACH, SWING_BAND);
 			// Bounded, and for the same reason the hips are: a foot the leg misses by an
 			// arm's length is a target no swing height answers, and hoisting it to the hip
 			// to satisfy the arithmetic would be a worse lie than the correction below.
-			const rise = Math.min(SWING_RISE, -Math.sqrt(Math.max(0, SWING_REACH ** 2 - flat * flat)) - plan.y);
+			const asked = side * Math.sqrt(Math.max(0, want * want - flat * flat)) - plan.y;
+			const rise = Math.sign(asked) * softCap(Math.abs(asked), SWING_RISE, SWING_RISE * .45);
 			feet[i]!.y += rise; ankle.y += rise;
 		}
 		// The hips have taken every centimetre of the rest they can (see `ceiling`) and a

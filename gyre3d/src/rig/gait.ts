@@ -103,6 +103,32 @@ export function gaitProfile(speed: number, posture: Posture = ALIGNED) {
 }
 // Cubic Hermite preserves backward contact velocity into and out of swing.
 const hermite = (a: number, b: number, tangent: number, u: number) => (2*u**3-3*u*u+1)*a + (u**3-2*u*u+u)*tangent + (-2*u**3+3*u*u)*b + (u**3-u*u)*tangent;
+/** An ease whose FIRST AND SECOND derivatives are both zero at each end. A cubic
+ * smoothstep only flattens the slope; a curve joined to a flat one by a cubic still
+ * hands the body a step in acceleration at the join, and for a foot leaving the floor
+ * that step is a kick. */
+const ease = (t: number) => t*t*t*(t*(t*6-15)+10);
+/** The height a swing foot carries, as a fraction of its own arch's peak, against how
+ * far through the swing it is.
+ *
+ * It used to be a sine of `u^(1/k)`. A power below one has an unbounded slope at zero,
+ * so the arch went up like a struck match, and a gate over the first six per cent of
+ * the swing was there to cover for it. It did not cover for it: measured, a foot at
+ * four metres a second spent fifty-six per cent of the arch's height inside the first
+ * six per cent of the swing -- ten metres a second of foot and seventeen hundred metres
+ * per second squared of it, on the frames just after toe-off, where the knee above
+ * multiplies whatever the ankle does by three. At a sprint it was twenty-eight metres a
+ * second, which is not a stride, it is a flick.
+ *
+ * Two eases either side of the peak do the same job honestly: the same peak, in the
+ * same place, the same low foot before the landing, at a third of the speed and a
+ * twentieth of the acceleration. `peak` is where the arch tops out -- a walk carries
+ * the foot up late and a sprint early -- and `tail` is how long it spends coming down,
+ * which is what keeps a foot from hovering into its own footfall. */
+export const archOf = (u: number, run: number, sprint: number) => {
+ const peak = M.lerp(.44, M.lerp(.34, .29, sprint), run), tail = M.lerp(1.42, 1.45, run);
+ return u < peak ? ease(u/peak) : 1 - ease(((u-peak)/(1-peak)) ** tail);
+};
 /** How much of the stance lies ahead of the hips at contact. Splitting it evenly
  * plants a running foot forty centimetres out in front on a nearly straight leg,
  * which is an overstride: a walker does reach the heel out, but a runner lands much
@@ -127,8 +153,7 @@ export function sampleFoot(phase: number, speed: number, posture: Posture = ALIG
  // point. A symmetric arch instead holds the foot near its highest point while the
  // leg is already reaching forward, which is the silhouette of a marching step.
  // The peak moves earlier and the arch narrows with speed, as the swing shortens.
- const skew = u ** (1/M.lerp(1.18, M.lerp(1.62, 1.92, sprint), run));
- const recovery = Math.sin(Math.PI*skew)**.9 * M.smoothstep(u,0,.06) * (1-M.smoothstep(u,.78,.97));
+ const recovery = archOf(u, run, sprint);
  // A slid foot skims and a backpedalling one barely leaves the floor at all. Lifting
  // either of them to running height is the clearest tell that a defender is playing
  // a run animation sideways.

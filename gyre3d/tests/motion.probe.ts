@@ -1,0 +1,135 @@
+/**
+ * What the rig is actually doing, measured rather than looked at.
+ *
+ * `tests/pose.mjs` photographs the athlete and `tests/locomotion.test.ts` holds the
+ * contracts, but between them there was no way to answer "is this smooth?" -- and
+ * smoothness is not a pose, it is the second derivative of one. A single frame of a
+ * stride can be flawless while the frame either side of it costs the knee eleven
+ * metres a second of reversal, and nothing in the suite could see that.
+ *
+ * Four readings, all off the production path (recorded footfalls, not the canonical
+ * cycle), because that is the path the broadcast draws:
+ *
+ *  - CYCLE      joint angles against the running literature: knee flexion in swing and
+ *               stance, hip flexion, elbow. A stride with the right footfalls and the
+ *               wrong knee is still a marionette.
+ *  - CONTINUITY the worst per-joint speed and acceleration at 120 Hz, and where. This
+ *               is the one that says "smooth"; everything else says "correct".
+ *  - REACH      how much of a swing is spent pinned at the leg's own length. A leg at
+ *               full extension has a knee whose bend plane is decided by rounding, and
+ *               the correction that puts it there arrives in one frame.
+ *  - PLANT      how far the solver moves a foot the planner put on the floor.
+ *
+ * `node --run probe:motion` for the sheet; the numbers are written to
+ * `artifacts/motion-probe.txt` as well, so two runs can be diffed.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { it } from "vitest";
+import { Vector3 as V } from "three";
+import { solvePose, type Pose } from "../src/rig/pose";
+import { sampleScenario, SCENARIOS } from "../src/playerlab/scenarios";
+import { gaitProfile } from "../src/rig/gait";
+import { RIG } from "../src/rig/dimensions";
+
+const LEG = RIG.thigh + RIG.shin - .002, SWING_REACH = LEG * .99;
+const HZ = 120, START = 90, END = 8 * HZ;
+/** The speed each clip is meant to be played at; a slide at a run's pace is neither. */
+const SPEED: Record<string, number> = { steadyWalk: 1.4, steadyJog: 2.8, steadySprint: 7, strafeLeft: 1.4, strafeRight: 1.4, slideCut: 1.4, backpedal: 2.2, standingLeap: 0 };
+const paceOf = (clip: string) => SPEED[clip] ?? 4;
+
+const deg = (r: number) => r * 180 / Math.PI;
+/** Joint flexion in degrees; 0 is a straight limb. */
+const bend = (a: V, b: V, c: V) => deg(b.clone().sub(a).angleTo(c.clone().sub(b)));
+const SINGLE = ["pelvis", "chest", "head"] as const;
+const PAIRED = ["hips", "knees", "ankles", "feet", "shoulders", "elbows", "hands"] as const;
+const joints = (p: Pose) => {
+	const out: [string, V][] = [];
+	for (const j of SINGLE) out.push([j, p[j] as V]);
+	for (const j of PAIRED) for (let i = 0; i < 2; i++) out.push([`${j}${i}`, (p[j] as V[])[i]!]);
+	return out;
+};
+const pad = (s: string, n: number) => s.padEnd(n);
+
+it("motion probe", () => {
+	const lines: string[] = [];
+	const say = (s: string) => { lines.push(s); };
+
+	say("== CYCLE  joint flexion, degrees, recorded steadyRun ==");
+	say("speed  stride duty cadence | knee: swing peak / stance peak / stance floor / at contact | hip flex | elbow");
+	for (const speed of [1.4, 2.8, 4, 5.5, 7]) {
+		let kneeSwing = 0, kneeStance = 0, kneeFloor = 180, kneeContact = 0, hipFlex = -180, hipExt = 180;
+		let elbow: [number, number] = [180, 0];
+		let before = [false, false];
+		for (let f = START; f < END; f++) {
+			const p = solvePose(sampleScenario("steadyRun", f / HZ, speed, "cycle").input);
+			for (let i = 0; i < 2; i++) {
+				const k = bend(p.hips[i]!, p.knees[i]!, p.ankles[i]!);
+				if (p.contacts[i]) { kneeStance = Math.max(kneeStance, k); kneeFloor = Math.min(kneeFloor, k); if (!before[i]) kneeContact = k; }
+				else kneeSwing = Math.max(kneeSwing, k);
+				const thigh = p.knees[i]!.clone().sub(p.hips[i]!);
+				const flex = deg(Math.atan2(-thigh.z, -thigh.y));
+				hipFlex = Math.max(hipFlex, flex); hipExt = Math.min(hipExt, flex);
+				const e = bend(p.shoulders[i]!, p.elbows[i]!, p.hands[i]!);
+				elbow = [Math.min(elbow[0], e), Math.max(elbow[1], e)];
+			}
+			before = p.contacts.slice();
+		}
+		const g = gaitProfile(speed);
+		say(`${pad(speed.toFixed(1), 6)} ${g.stride.toFixed(2)}   ${g.duty.toFixed(2)} ${pad(g.cadence.toFixed(0), 7)} | ${pad(kneeSwing.toFixed(0), 4)} ${pad(kneeStance.toFixed(0), 4)} ${pad(kneeFloor.toFixed(0), 4)} ${pad(kneeContact.toFixed(0), 4)} | ${hipExt.toFixed(0)}..${hipFlex.toFixed(0)} | ${elbow[0].toFixed(0)}..${elbow[1].toFixed(0)}`);
+	}
+
+	say("");
+	say("== CONTINUITY  worst joint speed (m/s) and acceleration (m/s^2) at 120 Hz ==");
+	for (const clip of Object.keys(SCENARIOS)) {
+		const speed = paceOf(clip);
+		let prev: [string, V][] | null = null, prevVel: Map<string, V> | null = null;
+		const worstV = new Map<string, [number, number]>(), worstA = new Map<string, [number, number]>();
+		for (let f = START; f < END; f++) {
+			const t = f / HZ, pts = joints(solvePose(sampleScenario(clip, t, speed, "cont").input));
+			if (prev) {
+				const vel = new Map<string, V>();
+				for (let i = 0; i < pts.length; i++) {
+					const name = pts[i]![0], v = pts[i]![1].clone().sub(prev[i]![1]).multiplyScalar(HZ);
+					vel.set(name, v);
+					if (v.length() > (worstV.get(name)?.[0] ?? 0)) worstV.set(name, [v.length(), t]);
+					if (prevVel) {
+						const a = v.clone().sub(prevVel.get(name)!).length() * HZ;
+						if (a > (worstA.get(name)?.[0] ?? 0)) worstA.set(name, [a, t]);
+					}
+				}
+				prevVel = vel;
+			}
+			prev = pts;
+		}
+		const top = (m: Map<string, [number, number]>, dp: number) => [...m.entries()].sort((a, b) => b[1][0] - a[1][0]).slice(0, 3)
+			.map(([n, [s, t]]) => `${n} ${s.toFixed(dp)}@${t.toFixed(2)}`).join("  ");
+		say(`${pad(clip, 13)} @${pad(String(speed), 4)} vel ${top(worstV, 1)}`);
+		say(`${" ".repeat(19)}acc ${top(worstA, 0)}`);
+	}
+
+	say("");
+	say("== REACH  swing frames spent at the leg's own length, and the height that buys ==");
+	say("== PLANT  how far the solver moves a foot the planner put on the floor ==");
+	for (const clip of Object.keys(SCENARIOS)) {
+		const speed = paceOf(clip);
+		let swing = 0, saturated = 0, near = 0, rise = 0, planted = 0, moved = 0, slip = 0, slipAt = 0;
+		for (let f = START; f < END; f++) {
+			const t = f / HZ, input = sampleScenario(clip, t, speed, "reach").input, p = solvePose(input);
+			for (let i = 0; i < 2; i++) {
+				const want = input.footTargets![i]!, d = p.hips[i]!.distanceTo(p.ankles[i]!);
+				const off = p.feet[i]!.distanceTo(want.point);
+				if (want.contact) { planted++; if (off > .0005) moved++; if (off > slip) { slip = off; slipAt = t; } continue; }
+				swing++;
+				if (d > SWING_REACH - .0005) saturated++;
+				if (d > SWING_REACH - .05) near++;
+				rise = Math.max(rise, p.feet[i]!.y - want.point.y);
+			}
+		}
+		say(`${pad(clip, 13)} @${pad(String(speed), 4)} swing at limit ${pad((100 * saturated / Math.max(1, swing)).toFixed(1) + "%", 6)} within 5cm ${pad((100 * near / Math.max(1, swing)).toFixed(1) + "%", 6)} unplanned rise ${pad((rise * 1000).toFixed(0) + "mm", 6)} | plant moved ${pad((100 * moved / Math.max(1, planted)).toFixed(1) + "%", 6)} worst ${(slip * 1000).toFixed(1)}mm@${slipAt.toFixed(2)}`);
+	}
+
+	const text = lines.join("\n") + "\n";
+	mkdirSync(new URL("../artifacts/", import.meta.url), { recursive: true });
+	writeFileSync(new URL("../artifacts/motion-probe.txt", import.meta.url), text);
+	process.stdout.write("\n" + text);
+});

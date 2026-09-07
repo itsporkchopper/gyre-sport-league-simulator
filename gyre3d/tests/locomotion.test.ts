@@ -25,11 +25,14 @@ describe("locomotion contracts",()=>{
  it("keeps the swing foot low as it reaches the landing point",()=>{
   // A symmetric arch held the foot a quarter of a metre up while it was already
   // reaching forward, which is a marching step rather than a stride.
+  // The bound is inclusive because `archOf` is exactly normalised: the arch reaches its
+  // authored amplitude and no more, where the sine-of-a-power it replaced peaked a
+  // little under one and left the ceiling looking like slack it never had.
   for(const [speed,ceiling] of [[1.4,.18],[4,.34],[8,.42]] as const) {
    const {duty}=gaitProfile(speed);
    const at=(u:number)=>sampleFoot(duty+(1-duty)*u,speed).lift;
    const peak=Math.max(...Array.from({length:101},(_,i)=>at(i/100)));
-   expect(peak,`${speed} m/s peak`).toBeLessThan(ceiling);
+   expect(peak,`${speed} m/s peak`).toBeLessThanOrEqual(ceiling);
    expect(at(.85)/peak,`${speed} m/s late swing`).toBeLessThan(.36);
    expect(Math.max(...Array.from({length:35},(_,i)=>at(i/100)))).toBeGreaterThan(peak*.5);
   }
