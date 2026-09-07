@@ -138,8 +138,14 @@ const SWING_RISE = .12;
 const SWING_BAND = .07;
 /** How high the lower foot is when the hips have bought the whole of the flight arc.
  * The lower foot's height is the flight's own clock -- exactly zero at both footfalls,
- * largest between them -- and this is where it has finished paying out. */
-const FLIGHT_CLEAR = .050;
+ * largest between them -- and this is where it has finished paying out. Near the
+ * measured peak of that clearance at a run, so the arc is a hump rather than a plateau
+ * with a ramp at each end, and the hips never have to cover it faster than a body can.*/
+const FLIGHT_CLEAR = .07;
+/** How far the hips sit into the end of their own push. A leg half a metre behind the
+ * body and up on its toe is the least reachable a planted foot ever is, and it is also
+ * the one phase both hip curves call zero. */
+const HIP_EXTEND = .028;
 /** How far the hips will sink to reach a planted foot the stride has left behind. It
  * used to be .02, and .03 failed the "hips at a speed a body could" contract -- because
  * a foot's claim on the hips ended the frame its contact flag cleared, so the bound was
@@ -625,7 +631,11 @@ export function solvePose(input: PoseInput): Pose {
 	// than the extension that follows, so the low point sits before the middle.
 	// Both are written against the stance the athlete stands in rather than as absolute
 	// heights, so a change to the leg moves the whole gait with it instead of leaving
-	// the curves describing an anatomy that no longer exists.
+	// the curves describing an anatomy that no longer exists. The compression is deeper
+	// than it was: a running knee flexes forty degrees under the middle of a stance, and
+	// with the hips now sitting into the end of their own push as well, three centimetres
+	// left the pelvis with half the vertical excursion a running pelvis is measured to
+	// have.
 	// Both sit lower than they did, and the drop is not a taste. The solver used to place
 	// the ankle a flat `soleDrop` above the floor whatever the foot was doing, while the
 	// mesh levered the shoe over the sole it is standing on; at a toe-off of fifty degrees
@@ -635,7 +645,22 @@ export function solvePose(input: PoseInput): Pose {
 	// planner's foot is dragged off the floor at the end of every stance. A run is two
 	// centimetres lower and a walk one; the leg pays for the truth about the shoe.
 	const walkingHeight = RIG.standHip + .008 - .046 * spread * spread;
-	const runningHeight = RIG.standHip - .040 - mix(.030, .044, sprint) * Math.sin(Math.PI * stance ** .86) + .050 * flight;
+	// And a third term, for the one part of a stance the two above cannot describe: the
+	// end of it. Both are zero at toe-off by construction, so the curve puts the hips at
+	// their full standing height there -- and a foot half a metre behind, up on its toe,
+	// is exactly where a leg is least able to reach one. The hips were paying for that out
+	// of `drop` below, three centimetres of it, and handing all three back on the single
+	// frame the contact flag cleared: six centimetres of shoulder in one frame, sixteen
+	// metres a second of hand on a running leap, none of it about the leap.
+	//
+	// `sunk` is how far behind the athlete the REARMOST foot is, whether it is down or
+	// not, so it keeps rising through the last of the stance and falls away as the swing
+	// brings that foot home -- one continuous quantity across the toe-off, where the
+	// contact flag is a step. The hips sit into the end of their own push and come back up
+	// with the flight, and `drop` goes back to being the safety net it is written as.
+	const sunk = M.clamp((ahead - Math.min(feet[0]!.dot(direction), feet[1]!.dot(direction))) / Math.max(.05, span), 0, 1);
+	const runningHeight = RIG.standHip - .040 - mix(.038, .052, sprint) * Math.sin(Math.PI * stance ** .86)
+		- HIP_EXTEND * smooth(M.smoothstep(sunk, .70, 1)) * (1 - flight) + .050 * flight;
 	// A slide and a backpedal are both played out of a sunk stance, and the ability to
 	// go back the other way on the next step is what the sinking buys. An athlete stood
 	// up in either of them is not defending, they are walking sideways. The base of a
@@ -657,7 +682,13 @@ export function solvePose(input: PoseInput): Pose {
 	// played sideways. A backpedal keeps some of the rotation, but not a runner's.
 	const twist = mix(1, .12, posture.sideways) * mix(1, .55, posture.backward);
 	const lead = M.clamp((feet[0]!.dot(direction) - feet[1]!.dot(direction)) / Math.max(.14, stride * duty), -1, 1) * moving * twist;
-	const list = M.clamp((feet[1]!.y - feet[0]!.y) / .30, -1, 1) * moving;
+	// Against the arc this gait actually swings its feet through, not against a run's.
+	// A fixed thirty centimetres is a run's own peak, so a run and a sprint both pinned
+	// this at its clamp -- one obliquity for every pace above a jog -- while a walk, whose
+	// foot never leaves the floor by more than eleven centimetres, could only ever reach a
+	// third of it. A walking pelvis drops about as far as a running one; what changes with
+	// pace is how sharply, and that is the arch's own shape rather than its height.
+	const list = M.clamp((feet[1]!.y - feet[0]!.y) / mix(.115, mix(.30, .42, sprint), run), -1, 1) * moving;
 	// The shoulder girdle does not turn with the pelvis, it turns after it. A thorax that
 	// counter-rotates on the same frame as the hips reads as one rigid scissor; the
 	// tenth of a cycle it really trails by is most of what makes a stride look jointed.
@@ -674,10 +705,24 @@ export function solvePose(input: PoseInput): Pose {
 	// The forward lean of a running trunk, which is five to ten degrees at a jog and
 	// ten to fourteen at top speed -- not the twenty a drive phase has. Acceleration
 	// adds its own on top, and that is what a start is for.
-	let pPitch = mix(.02, mix(.075, .105, sprint), run) * moving + leanPitch * .58 + upright;
+	// And it is not one angle held for the whole stride. Measured, the trunk's forward
+	// lean did not move by a hundredth of a degree from one end of a steady run to the
+	// other: every other axis of the trunk was doing its work and this one was a strut.
+	// A running trunk flexes as it takes the weight and gives it back through the drive,
+	// three or four degrees of it, on the same clock the hips are compressing on -- so it
+	// is zero at both footfalls, largest under the middle of a stance, and shared between
+	// the ribs and the waist the way a bend up a spine is. The pelvis carries less of it
+	// than the chest, which is what makes it a trunk folding rather than a body tipping.
+	// Gated on the gait and on the floor. A slide is not a stride taking weight -- it has
+	// its own support rhythm and its own stance clock, and the two disagree most exactly
+	// where a defender is turning to run -- and an athlete in the air is not taking weight
+	// at all. Both are exact no-ops for a runner on the ground.
+	const absorb = Math.sin(Math.PI * stance ** .86) * moving * run * (1 - aloft)
+		* (1 - Math.max(posture.sideways, posture.backward));
+	let pPitch = mix(.02, mix(.075, .105, sprint), run) * moving + absorb * .018 + leanPitch * .58 + upright;
 	let pYaw = (-lead * mix(.10, mix(.13, .18, sprint), run)) * separation + shift * .018 - bank * .11 * moving;
 	let pRoll = -list * mix(.07, .085, run) - bank * .46 + shift * .076;
-	let cPitch = pPitch + mix(.035, mix(.06, mix(.13, .17, sprint), run), moving) + leanPitch * .30 - breath * .006;
+	let cPitch = pPitch + mix(.035, mix(.06, mix(.13, .17, sprint), run), moving) + absorb * mix(.030, .046, sprint) + leanPitch * .30 - breath * .006;
 	// The shoulder girdle turns against the pelvis, and the amplitude does not keep
 	// growing with pace: a run carries the shoulders through about nineteen degrees
 	// against the pelvis' thirteen, and a sprint through twenty-six against eighteen.
@@ -690,7 +735,11 @@ export function solvePose(input: PoseInput): Pose {
 	// hips may go is not a taste -- past about five degrees the stance hip rises far
 	// enough over the planted foot that the leg runs out of length at the extremes of a
 	// stride, and the reach correction starts dragging feet.
-	let cRoll = pRoll - list * mix(.05, .040, run) - shift * .112 - bank * .34;
+	// The walk's share of it is smaller than it was. With the obliquity now measured
+	// against the gait's own foot arc rather than a run's, a walking pelvis lists as far
+	// as a running one, and the extra the ribs used to add on top of a third of a list
+	// became seven degrees of trunk on top of a full one -- a stroll with a sway in it.
+	let cRoll = pRoll - list * mix(.022, .040, run) - shift * .112 - bank * .34;
 	// The head keeps its own level; a trunk that leans does not drag the eyes down.
 	let headLevel = mix(.45, .70, run), headTip = -mix(.02, .09, run) * moving,
 		// A head that never moves is the tell of a mannequin. This is the small, slow look
