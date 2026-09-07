@@ -25,6 +25,29 @@ describe("visual match snapshots", () => {
 		expect(actor.facing).toBe(90);
 	});
 
+	it("keeps a marker's eyes on his man while he travels somewhere else", () => {
+		// Facing used to be the bearing of the velocity, always, so every athlete on the
+		// floor ran where they looked. A defender does not: holding an angle means
+		// travelling across the chest with the eyes still on the man, and the rig reads
+		// the travel against the facing to know which gait that is.
+		const state = stateForFilm();
+		const defence = state.possession.side === "home" ? "away" : "home";
+		const marker = [...state.players.values()].find((p) => p.onPitch && p.side === defence && !p.isWarden && p.slot)!;
+		const mark = [...state.players.values()].find((p) => p.onPitch && p.side !== defence && !p.isWarden)!;
+		state.teams[defence].marks = { ...state.teams[defence].marks, [marker.slot!]: mark.id };
+		marker.pos = { x: 0, y: 8 };
+		mark.pos = { x: 4, y: 8 };
+		marker.mode = "formation";
+		// Sliding: travelling square to the man, slowly enough to hold the angle.
+		marker.vel = { x: 0, y: 1 };
+		const sliding = snapshotOf(state).players.find((x) => x.id === marker.id)!;
+		expect(sliding.facing).toBeCloseTo(90, 5);
+		// Beaten for pace: the angle is gone and the athlete turns and races for the ground.
+		marker.vel = { x: 0, y: 6 };
+		const running = snapshotOf(state).players.find((x) => x.id === marker.id)!;
+		expect(Math.abs(running.facing - 0)).toBeLessThan(20);
+	});
+
 	it("provides an elapsed timeline and physical ball state without exposing mutable state", () => {
 		const state = createMatchState(fixtureRequest(), resolveRuleset(), new Rng("visual-contract"));
 		const frame = snapshotOf(state);

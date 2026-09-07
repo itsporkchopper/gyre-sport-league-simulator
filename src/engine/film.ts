@@ -56,6 +56,10 @@ export const sampleMatchFilm = (film: Pick<MatchFilm, "frames">, elapsedSec: num
 			p.pos = mixVec(p.pos, next.pos, alpha);
 			p.vel = mixVec(p.vel, next.vel, alpha);
 			p.facing = mixAngle(p.facing, next.facing, alpha);
+			// A leap is half a second long against a tick of a fiftieth, so an athlete
+			// crosses fifteen film samples between the floor and the top of one. Left
+			// unsampled the arc would step, and every renderer downstream reads this.
+			p.lift = lerp(p.lift, next.lift, alpha);
 		}
 	}
 	const flight = a.ball.flight;
