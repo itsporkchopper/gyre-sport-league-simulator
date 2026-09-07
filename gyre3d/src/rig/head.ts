@@ -89,3 +89,14 @@ export const NECK: Profile = [
 	[-.20, .0880, .86], [.00, .0800, .88], [.24, .0680, .90],
 	[.52, .0618, .93], [.78, .0596, .96], [1.00, .0620, .98],
 ];
+
+/** A beard, on the same rings as the skull and two and a half millimetres proud of it.
+ * The jaw and the chin only. A ring is level, so a beard built out of rings has a flat
+ * cheek line however far up it is taken -- and a flat line across the cheekbones is a
+ * balaclava. Kept to the jaw, where the line really is roughly level, and stopping
+ * short of the ears, where the hair's own fall comes down to meet it. */
+export const BEARD: Profile = [
+	[-.1130, .0207, .96], [-.1040, .0315, .93], [-.0900, .0458, .97],
+	[-.0730, .0600, 1.02], [-.0560, .0709, 1.05], [-.0450, .0769, 1.06],
+];
+export const BEARD_ARC = { from: Math.PI - 1.15, to: Math.PI + 1.15 };
