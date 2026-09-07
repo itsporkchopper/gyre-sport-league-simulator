@@ -119,6 +119,9 @@ const HAND_CLEARANCE = .168;
 const NECK_FOLLOW = .35;
 /** How far a neck turns the head off the chest, in any direction. */
 const NECK_RANGE = .30;
+/** How far the head follows a bearing before the shoulders have to help. A neck turns
+ * seventy or eighty degrees; past that a body turns, and the chest goes first. */
+const NECK_TURN = .80;
 /** Lean angles are atan(a/g); this is the g. */
 const GRAVITY = 9.81;
 /** Pitch leans the segment forward, yaw carries the right side forward, roll lifts
@@ -1088,7 +1091,29 @@ export function solvePose(input: PoseInput): Pose {
 		// is simply let go, the same way the reach solver stops steering off a bearing it
 		// can no longer resolve.
 		const near = M.smoothstep(Math.hypot(input.lookAt.x, input.lookAt.z), .35, 1.1);
-		if (near > 1e-6) gazes = [[input.lookAt.clone(), mix(.55, .30, run) * near]];
+		if (near > 1e-6) {
+			// More of the head than it used to be. The look reaches `weight` of the way to a
+			// clamp at forty-six degrees, so at .55 a standing athlete gave a ball anywhere
+			// on the floor twenty-five degrees of head -- which is not watching the play,
+			// it is noticing it. A neck turns seventy or eighty; a standing athlete spends
+			// most of that on the ball, and a runner still gives it much less, because they
+			// have somewhere to be.
+			gazes = [[input.lookAt.clone(), mix(.82, .34, run) * near]];
+			// And past what a neck covers, the shoulders go too. Nobody tracks a ball behind
+			// their own shoulder with their neck alone: they open the chest onto it, and the
+			// hips follow a little. It is the whole difference between an athlete watching a
+			// play and an athlete facing away from one with their head turned, and it costs
+			// two rotations. Only what the neck could not do, only for an athlete who is not
+			// already going somewhere, and clamped: this is a look, not a turn.
+			// Let go the same way at a half turn, and for the same reason. Which shoulder
+			// to open onto something square behind you is a coin toss, and a coin toss
+			// between two frames is a body spinning fifty degrees on the spot.
+			const bearing = Math.atan2(-input.lookAt.x, -input.lookAt.z);
+			const beyond = Math.sign(bearing) * Math.max(0, Math.abs(bearing) - NECK_TURN);
+			const open = M.clamp(beyond, -.85, .85) * near * (1 - moving * .78)
+				* (1 - M.smoothstep(Math.abs(bearing), 1.9, 3.10));
+			pYaw += open * .22; cYaw += open * .52;
+		}
 	}
 
 	const pelvisQuat = orient(pPitch, pYaw, pRoll);
@@ -1157,7 +1182,14 @@ export function solvePose(input: PoseInput): Pose {
 		// the head keeps the chest's, and the tip takes it up to the ball, which is what
 		// looking straight up is.
 		const to = gaze.clone().sub(head).applyQuaternion(chestQuat.clone().invert());
-		const turn = M.clamp(Math.atan2(-to.x, -to.z), -.80, .80) * M.smoothstep(Math.hypot(to.x, to.z), .05, .18);
+		// A bearing wraps at a half turn, and a clamped look answers that by flipping from
+		// one stop to the other: a ball passing directly behind an athlete swung the head
+		// ninety-two degrees between two frames. Which way to turn for something square
+		// behind you is not a question with an answer, so the look is let go there and the
+		// head comes back to centre, which is what losing sight of something looks like.
+		const bearing = Math.atan2(-to.x, -to.z);
+		const kept = 1 - M.smoothstep(Math.abs(bearing), 1.9, 3.10);
+		const turn = M.clamp(bearing, -.80, .80) * kept * M.smoothstep(Math.hypot(to.x, to.z), .05, .18);
 		const tip = M.clamp(Math.atan2(to.y, Math.hypot(to.x, to.z)), -.50, .45);
 		// And a ball already at the face is not tracked by the neck. Close in, a hand's
 		// width of ball travel is tens of degrees of elevation, and the head chased a high
