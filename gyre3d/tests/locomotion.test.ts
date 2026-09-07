@@ -436,6 +436,13 @@ describe("the body does not pass through itself",()=>{
    expect(buried(p,p.elbows[i]!.clone().lerp(p.hands[i]!,u)),`${tag} forearm ${i} at ${u}`).toBeLessThan(0);
   // Two shoes are twelve centimetres wide. Feet both on the floor may not share ground,
   // and a foot swinging over another has to clear it rather than pass through it.
+  // And no arm may pass through the athlete's own skull. Pushing the HAND out of it is
+  // not enough on its own: the arm behind the hand cuts the corner, and a release point
+  // level with the head is exactly where a throw sends both. The bound is the skull's
+  // core rather than its surface -- a forearm brushing the widest point of the head is
+  // a graze, and a shot used to put one four centimetres from the centre of it.
+  for(let i=0;i<2;i++) for(const u of [.4,.6,.8,1])
+   expect(p.elbows[i]!.clone().lerp(p.hands[i]!,u).distanceTo(p.head),`${tag} forearm ${i} to the head at ${u}`).toBeGreaterThan(.13);
   const plan=Math.hypot(p.feet[0]!.x-p.feet[1]!.x,p.feet[0]!.z-p.feet[1]!.z);
   if(p.contacts[0] && p.contacts[1]) expect(plan,`${tag} planted feet`).toBeGreaterThan(.14);
   expect(plan+Math.abs(p.feet[0]!.y-p.feet[1]!.y),`${tag} shoes`).toBeGreaterThan(.06);

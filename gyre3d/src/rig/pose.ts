@@ -996,19 +996,26 @@ export function solvePose(input: PoseInput): Pose {
 			// The throwing hand goes beside the release point, not onto it. The engine's
 			// release origin is a possession record on the athlete's own vertical axis at
 			// hand height -- the same point `carry.ts` exists because a held ball cannot
-			// sit on -- and it is exactly where the head is: a hand sent there takes the
-			// forearm across the face. The ball is drawn where the hand is over the launch
-			// window and is back on its own flight by the end of it, so it never notices.
+			// sit on -- and it is exactly where the head is. A hand sent there takes the
+			// forearm across the face, and pushing the HAND out of the skull is not enough
+			// on its own: the arm behind it cuts the corner. A third of a metre to the throwing side
+			// clears the forearm as well as the hand, for every athlete: at twenty
+			// centimetres one build in sixty still put a forearm through its own skull. The ball is drawn where the hand is
+			// over the launch window and is back on its own flight by the end of it, so it
+			// never notices.
 			from = reachToward(shoulder, from, throwing
-				? releaseOrigin.clone().addScaledVector(aimSide, sign * .14).addScaledVector(aimGround, .05).add(new V(0, -.03, 0))
+				? releaseOrigin.clone().addScaledVector(aimSide, sign * .34).addScaledVector(aimGround, .05).add(new V(0, -.03, 0))
 				: shoulder.clone().addScaledVector(freeGround, .28).addScaledVector(freeSide, sign * .10).add(new V(0, .10, 0)), launch);
 			// A pass finishes across the body and DOWN. The engine's release point is at
 			// 1.70 m, which is above the shoulder, so a third of a metre off it still
 			// leaves the hand at collarbone height and the forearm lying flat across the
 			// chest -- which is not a follow-through, it is a body being folded. A pass
 			// finishes at the far hip; a shot is the one that holds the wrist up and over.
-			const follow = throwing ? releaseOrigin.clone().addScaledVector(aimVec, shooting ? .34 : .70)
-				.addScaledVector(aimSide, -sign * .16).add(new V(0, shooting ? -.18 : -.60, 0))
+			// A shot goes up and out along its own line rather than across the body: taken
+			// across, at a release point level with the head, the follow-through runs the
+			// forearm straight through the skull -- four centimetres from its centre.
+			const follow = throwing ? releaseOrigin.clone().addScaledVector(aimVec, shooting ? .58 : .70)
+				.addScaledVector(aimSide, -sign * (shooting ? .03 : .16)).add(new V(0, shooting ? -.14 : -.60, 0))
 				: shoulder.clone().addScaledVector(freeGround, -.06).addScaledVector(freeSide, sign * .22).add(new V(0, -.36, 0));
 			from = reachToward(shoulder, from, follow, M.smoothstep(age, 0, .28));
 			target = reachToward(shoulder, from, target, recovery);
