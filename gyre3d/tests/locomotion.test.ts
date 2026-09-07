@@ -431,6 +431,17 @@ describe("the body does not pass through itself",()=>{
  };
  const SPEED: Record<string,number> = { steadyWalk:1.4, steadyJog:2.8, steadySprint:7, strafeLeft:1.3,
   strafeRight:1.3, slideCut:1.4, backpedal:2.2, openUp:2.6, standingLeap:0 };
+ /** The closest the two segments come, which for two limbs at different angles is not
+  * at the same height on each of them. */
+ const clamp=(x:number)=>Math.max(0,Math.min(1,x));
+ const between=(a0:Vector3,a1:Vector3,b0:Vector3,b1:Vector3)=>{
+  const u=a1.clone().sub(a0), v=b1.clone().sub(b0), w=a0.clone().sub(b0);
+  const a=u.dot(u), b=u.dot(v), c=v.dot(v), d=u.dot(w), e=v.dot(w), det=a*c-b*b;
+  let s=det>1e-12 ? clamp((b*e-c*d)/det):0;
+  let t=(b*s+e)/c;
+  if(t<0){t=0;s=clamp(-d/a);}else if(t>1){t=1;s=clamp((b-d)/a);}
+  return a0.clone().addScaledVector(u,s).distanceTo(b0.clone().addScaledVector(v,t));
+ };
  const audit=(p:ReturnType<typeof solvePose>,tag:string)=>{
   for(let i=0;i<2;i++) for(const u of [0,.25,.5,.75,1])
    expect(buried(p,p.elbows[i]!.clone().lerp(p.hands[i]!,u)),`${tag} forearm ${i} at ${u}`).toBeLessThan(0);
@@ -447,12 +458,15 @@ describe("the body does not pass through itself",()=>{
   if(p.contacts[0] && p.contacts[1]) expect(plan,`${tag} planted feet`).toBeGreaterThan(.14);
   expect(plan+Math.abs(p.feet[0]!.y-p.feet[1]!.y),`${tag} shoes`).toBeGreaterThan(.06);
   // Nor may the legs above them meet. Clearing the shoes says nothing about the shins:
-  // a slide that reverses trades which foot leads, and the foot coming across used to
-  // pass its shin through the standing one to within three millimetres while the shoes
-  // themselves stayed a comfortable twelve centimetres apart.
-  for(const u of [0,.25,.5,.75,1])
-   expect(p.knees[0]!.clone().lerp(p.ankles[0]!,u).distanceTo(p.knees[1]!.clone().lerp(p.ankles[1]!,u)),
-    `${tag} shins at ${u}`).toBeGreaterThan(.055);
+  // a slide that reversed used to put its step down across the standing foot and finish
+  // the cut with the legs crossed, two shins two millimetres apart, while the shoes
+  // themselves stayed a comfortable twelve centimetres apart and said nothing about it.
+  // The measure is the true distance between the two segments and not the distance
+  // between points at the same height on each -- legs at different angles are nearest
+  // each other at different heights, and sampling both at one height reported five
+  // centimetres of daylight through a pair of shins that were touching.
+  expect(between(p.knees[0]!,p.ankles[0]!,p.knees[1]!,p.ankles[1]!),`${tag} shins`).toBeGreaterThan(.10);
+  expect(between(p.hips[0]!,p.knees[0]!,p.hips[1]!,p.knees[1]!),`${tag} thighs`).toBeGreaterThan(.10);
  };
  it.each(Object.keys(SCENARIOS))("keeps %s out of itself",clip=>{
   for(const who of ['solid','p-2','p-5'])

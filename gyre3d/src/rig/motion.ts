@@ -200,6 +200,18 @@ export class MotionTrack {
       const away=target.clone().sub(new V(...other.foot.point));away.y=0;
       const gap=away.length();
       if(gap>1e-4 && gap<.20)target.add(away.setLength(.20-gap));
+      // Nor onto the far side of it. A slide's feet lie on the line of travel, so a
+      // reversal aims the swinging foot at where the body is going -- which is past the
+      // foot already standing there. The step landed across it, and the athlete finished
+      // the cut standing with its legs crossed: two shins two millimetres apart, held for
+      // a tenth of a second, while the shoes themselves stayed a comfortable twelve
+      // centimetres apart and said nothing about it. A reversal does not trade the feet
+      // over; it trades which of them leads. The left one stays left of the right one,
+      // and only a slide is held to it -- a stride's feet straddle the line of travel and
+      // are never asked.
+      const keep=.12*posture.sideways;
+      const across=target.clone().sub(new V(...other.foot.point)).dot(rightAxis)*(i ? 1:-1);
+      if(across<keep)target.addScaledVector(rightAxis,(i ? 1:-1)*(keep-across));
       return target;
      };
      const overextended=new V(...foot.point).distanceTo(pos)>overCap;
@@ -223,30 +235,12 @@ export class MotionTrack {
       const blend=M.smoothstep(u,0,1),point=plan.from.clone().lerp(target,blend);
       const cyclePhase=plan.duty+(1-plan.duty)*u;
       point.y=sampleFoot(cyclePhase,plan.pace,posture).lift;
-      // A swing foot crossing the other one has to go over it. A slide that reverses
-      // swaps which foot leads, so the two have to trade sides -- and at the centimetre
-      // and a half a slow skim gives them, they trade by passing through each other:
-      // two shoes twelve centimetres wide, fully interpenetrated, for a tenth of a
-      // second in the middle of every cut. A stride never comes close enough to buy any
-      // of this, because its feet straddle the line of travel rather than lying on it.
+      // A swing foot passing close to the other one goes over it rather than through it.
+      // What a slide leaves for it to pass is a centimetre and a half of skim, and two
+      // shoes are twelve centimetres wide; a stride's feet straddle the line of travel
+      // and never come near enough to need it.
       const beside=Math.hypot(point.x-other.foot.point[0],point.z-other.foot.point[2]);
       point.y=Math.max(point.y,.075*(1-M.smoothstep(beside,.06,.19)));
-      // Over is not enough on its own. Seven centimetres clears two shoes, and the shoes
-      // were never the problem: the shins meet in the middle, where a foot lifted that
-      // far has barely moved its knee, and a reversal put them through each other to
-      // within three millimetres. A crossover step goes BEHIND the standing leg, which
-      // is what a defender reversing a slide does with the trailing foot, and it is the
-      // only direction with room -- in front is where the athlete is going. It holds
-      // over a wider band than the lift, because the shins are still close when the feet
-      // are a third of a metre apart; the lift keeps its own, because it is applied to a
-      // foot on its way to the floor and a step that has to come down cannot be held up
-      // at a stance's width. And it is a detour, not a destination: it opens after the
-      // foot has left the floor and is spent before it touches down, so the step still
-      // lands where the planner put it. One still open at contact is a foot planted
-      // behind the athlete that the leg cannot span, which the pose solver then drags
-      // back -- six centimetres of skid, which is what this exists to avoid.
-      point.addScaledVector(forwardAxis,-.26*(1-M.smoothstep(beside,.06,.34))*posture.sideways
-       *M.smoothstep(u,0,.18)*(1-M.smoothstep(u,.70,1)));
       const movement=point.clone().sub(new V(...foot.point)),limit=subDt*Math.max(8,plan.pace*2.5+4);
       if(subDt && movement.length()>limit) point.copy(new V(...foot.point).add(movement.setLength(limit)));
       // The arc is the one the step was launched with -- a speed change may not turn an

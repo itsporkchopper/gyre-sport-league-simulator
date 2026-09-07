@@ -144,6 +144,25 @@ const ankleTarget = (foot: V, pitch: number, roll: number) => {
 		RIG.ankleUp * Math.cos(roll) * sin + RIG.ankleBack * cos));
 };
 
+/** The closest two segments come, and the vector from the second to the first there.
+ * Two limbs at different angles are nearest each other at different heights, so
+ * comparing points at the same height on each reports five centimetres of daylight
+ * through a pair of shins that are touching. `at` is where on the first segment it
+ * happens, 0 at its start and 1 at its end. */
+const nearest = (a0: V, a1: V, b0: V, b1: V) => {
+	const u = a1.clone().sub(a0), v = b1.clone().sub(b0), w = a0.clone().sub(b0);
+	const a = u.dot(u), b = u.dot(v), c = v.dot(v), d = u.dot(w), e = v.dot(w), det = a * c - b * b;
+	let s = det > 1e-12 ? M.clamp((b * e - c * d) / det, 0, 1) : 0;
+	let t = c > 1e-12 ? (b * s + e) / c : 0;
+	if (t < 0) { t = 0; s = a > 1e-12 ? M.clamp(-d / a, 0, 1) : 0; }
+	else if (t > 1) { t = 1; s = a > 1e-12 ? M.clamp((b - d) / a, 0, 1) : 0; }
+	const away = a0.clone().addScaledVector(u, s).sub(b0.clone().addScaledVector(v, t));
+	return { at: s, gap: away.length(), away };
+};
+/** How wide a berth one leg gives the other. A shin is eleven centimetres across, so
+ * anything closer than this between their axes is one passing through the other. */
+const LEG_ROOM = .155;
+
 /** Take a direction toward another by rotating it, never by averaging it: two
  * directions pointing opposite ways average to nothing, and nothing has no bearing.
  * Used by `reachToward` below; a pole has its own version, because a pole additionally
@@ -871,7 +890,7 @@ export function solvePose(input: PoseInput): Pose {
 
 	// How much of a contest is still being held. Needed before the arms are built, because
 	// the shoulder girdle has to know an arm is going overhead before it places the joint.
-	const hips: V[] = [], knees: V[] = [], ankles: V[] = [];
+	const hips: V[] = [], knees: V[] = [], ankles: V[] = [], poles: V[] = [];
 	const shoulders: V[] = [], elbows: V[] = [], hands: V[] = [], handTargets: V[] = [], handCurl: number[] = [], handRoll: number[] = [];
 	for (let i = 0; i < 2; i++) {
 		const sign = i ? 1 : -1;
@@ -912,7 +931,7 @@ export function solvePose(input: PoseInput): Pose {
 		const pole = FORWARD.clone().applyAxisAngle(UP, footYaw[i]!).add(new V(sign * (.05 + .30 * standWide), 0, 0));
 		const [knee, solvedAnkle] = twoBone(hip, ankle, RIG.thigh, RIG.shin, pole);
 		ankle.copy(solvedAnkle);
-		hips.push(hip); knees.push(knee); ankles.push(ankle);
+		hips.push(hip); knees.push(knee); ankles.push(ankle); poles.push(pole);
 
 		// Arm swing opposes the same-side leg; the amplitudes are asymmetric because
 		// a runner drives further behind the hip than in front of the chest.
@@ -1053,7 +1072,21 @@ export function solvePose(input: PoseInput): Pose {
 			const follow = throwing ? releaseOrigin.clone().addScaledVector(aimVec, shooting ? .58 : .70)
 				.addScaledVector(aimSide, -sign * (shooting ? .03 : .16)).add(new V(0, shooting ? -.14 : -.60, 0))
 				: shoulder.clone().addScaledVector(freeGround, -.06).addScaledVector(freeSide, sign * .22).add(new V(0, -.36, 0));
-			from = reachToward(shoulder, from, follow, M.smoothstep(age, 0, .28));
+			// A throwing arm is straight a twentieth of a second after the ball has gone --
+			// the extension is what threw it, and it does not stop at the release. Spread
+			// over a third of a second, the hand instead spent the whole first fifth of one
+			// folded at thirty centimetres from its own shoulder with the elbow out, which
+			// is a body that has let go of a ball rather than one that has thrown it. Only
+			// the throwing arm is in a hurry: the other one is falling to the hip, which is
+			// a third of a second of arm however fast the ball went.
+			// A throw the body could not turn onto is not whipped through: it is placed,
+			// across the chest or over the shoulder, and the hand takes the long way round
+			// with the shoulders still where the clamped turn left them. Hurrying that arc
+			// is how a hand sent a hundred and forty degrees behind the athlete covered
+			// two thirds of a metre in one frame.
+			const placed = M.smoothstep(Math.abs(aimYaw), 1.15, 2.40);
+			from = reachToward(shoulder, from, follow,
+				M.smoothstep(age, 0, throwing ? mix(.19, .34, placed) : .28));
 			target = reachToward(shoulder, from, target, recovery);
 			// The throwing hand has the ball right up to the release and opens through the
 			// follow-through; the free hand never had it, so it keeps the carriage it had.
@@ -1064,13 +1097,19 @@ export function solvePose(input: PoseInput): Pose {
 			// The throwing elbow starts high and outboard of the aim and drops through it.
 			// Each arm's pole in its own frame: the throwing one on the bearing the ball
 			// left along, the free one on the turn the body actually took.
-			const throwPole = (throwing ? aimSide : freeSide).clone().multiplyScalar(sign * (throwing ? .78 : .70))
-				.addScaledVector(throwing ? aimGround : freeGround, throwing ? -.35 : .25)
+			// The free arm's own pole used to point outboard, forward and a little down --
+			// which is very nearly along the arm itself, because that is where the hand is
+			// going. A pole parallel to the arm is a pole the solver has almost nothing
+			// perpendicular of to use, so the elbow's azimuth came out of the rounding: an
+			// upper arm abducted ninety degrees and held level with the shoulder, all the
+			// way through the throw. A guide arm drops its elbow and trails it.
+			const throwPole = (throwing ? aimSide : freeSide).clone().multiplyScalar(sign * (throwing ? .78 : .42))
+				.addScaledVector(throwing ? aimGround : freeGround, throwing ? -.35 : -.34)
 				// And it finishes pointing down. A pole that only levels off leaves the elbow
 				// above an arm that has crossed the chest, because outboard of a line that
 				// crosses the body is up: a follow-through with the elbow at the shoulder
 				// and the forearm flat across the collarbones, which is not a throw.
-				.add(new V(0, throwing ? mix(.45, -.48, M.smoothstep(age, .02, .26)) : -.45, 0));
+				.add(new V(0, throwing ? mix(.45, -.48, M.smoothstep(age, .02, .26)) : -.86, 0));
 			pole2 = poleToward(target.clone().sub(shoulder), throwPole, pole2, Math.max(recovery, 1 - holding), outboard);
 		} else if (reach && carry) {
 			// One hand keeps the ball at every speed; the other lets go of it as the
@@ -1095,6 +1134,40 @@ export function solvePose(input: PoseInput): Pose {
 		const [elbow, hand] = twoBone(shoulder, target, RIG.upperArm, RIG.forearm, pole2);
 		shoulders.push(shoulder); elbows.push(elbow); hands.push(hand); handTargets.push(target);
 		handCurl.push(M.clamp(curl, 0, 1)); handRoll.push(roll);
+	}
+	// A swing leg goes around the standing one rather than through it. A step is planned
+	// in plan view and the path to it is a straight line there; in a turn its two ends sit
+	// on opposite sides of the body, so that line runs through the leg standing between
+	// them, and a hard cut passed two shins within two centimetres of each other. It is
+	// corrected at the foot, which is where every other leg correction is made, and only
+	// ever on a foot already in the air. Both ends of a step are planned clear of the
+	// other foot, so what this adds is a bow in the middle of the swing and nothing at
+	// either end of it. Twice, because moving one leg can bring it nearer the other.
+	for (let pass = 0; pass < 2; pass++) for (let i = 0; i < 2; i++) {
+		if (contacts[i]) continue;
+		const hit = nearest(knees[i]!, ankles[i]!, knees[1 - i]!, ankles[1 - i]!);
+		if (hit.gap >= LEG_ROOM) continue;
+		// The direction is the leg's own outboard axis and not the line between the two
+		// nearest points: that line swings through a half-turn as one leg passes the other,
+		// and a correction that follows it hands the foot a twenty-two metre a second
+		// reversal in the middle of the stride it was supposed to be tidying. A swing leg
+		// too close to the standing one is a leg that has come too far inboard, and out is
+		// where the room is. How much of it applies fades with how much of the separation
+		// that direction actually buys, so the correction leaves smoothly rather than being
+		// switched off. Height is the gait's to own -- a swing foot's arc is the readable
+		// part of a stride -- so this is a correction in plan alone.
+		const away = axisOf(pelvisQuat, new V(i ? 1 : -1, 0, 0)); away.y = 0;
+		if (away.lengthSq() < 1e-8) continue;
+		away.normalize();
+		const helps = Math.max(0, away.dot(hit.away) / Math.max(hit.gap, 1e-6));
+		if (helps < 1e-4) continue;
+		away.multiplyScalar((LEG_ROOM - hit.gap) * helps);
+		feet[i]!.add(away);
+		const hip = hips[i]!, ankle = ankleTarget(feet[i]!, footPitch[i]!, footRoll[i]!);
+		const delta = ankle.clone().sub(hip);
+		if (delta.length() > LEG_REACH) ankle.copy(hip.clone().addScaledVector(delta.normalize(), LEG_REACH));
+		const [knee, solved] = twoBone(hip, ankle, RIG.thigh, RIG.shin, poles[i]!);
+		knees[i]!.copy(knee); ankles[i]!.copy(solved);
 	}
 	// Cloth trails the body through the air and swings against a change of direction, and
 	// the second of those is the one the eye reads: a hem that answers a cut is most of

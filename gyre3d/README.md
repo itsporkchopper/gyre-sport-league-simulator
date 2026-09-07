@@ -118,7 +118,10 @@ assertion in it -- all three of those were found this way. Two contracts now hol
 what the pictures found: `nothing moves faster than a body can` bounds how far
 any joint may travel between two frames, measured against the athlete's own
 pelvis; `the body does not pass through itself` puts every point of both forearms
-against the trunk's own rings and the skull, and both shoes against each other.
+against the trunk's own rings and the skull, both shoes against each other, and
+each leg against the other -- as the true distance between the two segments, not
+between points at the same height on each, which reported five centimetres of
+daylight through a pair of shins that were touching.
 
 ## Verification
 
