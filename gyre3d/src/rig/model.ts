@@ -94,6 +94,10 @@ export class PlayerModel {
 	private handSkins: Skin[][] = [];
 	private bands: Skin[] = [];
 	private scratch = new T.Vector3();
+	/** Eyes and irises, for the one thing on a body that moves while the body does not. */
+	private eyes: T.Mesh[] = [];
+	private blinkAt = 0;
+	private blinkEvery = 4;
 	constructor(readonly side: "home" | "away", readonly number: number) {
 		// Four surfaces, four roughnesses. Skin catches a highlight, a jersey is knitted
 		// cloth and catches almost none, a shoe upper is coated and catches more than
@@ -153,7 +157,9 @@ export class PlayerModel {
 			ear.scale.set(.38, 1.00, .56); ear.rotation.set(.10, 0, -sign * .17);
 			const eye = mesh(new T.SphereGeometry(.0100, 12, 10), sclera, this.head, [sign * .0291, .0100, -.0865]);
 			eye.scale.set(1.12, .74, .52);
-			mesh(new T.SphereGeometry(.0054, 10, 8), iris, this.head, [sign * .0296, .0094, -.0917]).scale.set(1, 1, .6);
+			const pupil = mesh(new T.SphereGeometry(.0054, 10, 8), iris, this.head, [sign * .0296, .0094, -.0917]);
+			pupil.scale.set(1, 1, .6);
+			this.eyes.push(eye, pupil);
 			const brow = mesh(new T.SphereGeometry(.0196, 10, 8), hair, this.head, [sign * .0310, .0262, -.0847]);
 			brow.scale.set(1.00, .22, .30); brow.rotation.z = -sign * .12;
 		}
@@ -185,6 +191,12 @@ export class PlayerModel {
 			// be under the sleeve, which is a band nobody can see.
 			this.bands.push(new Skin({ profile: [[.560, .0524], [.575, .0538], [.625, .0532], [.640, .0512]], radial: 16, caps: false }, armband, this.root));
 		}
+		// A blink is the one thing on a body that moves while the body does not, and at
+		// courtside range an athlete standing through a stoppage without one is a
+		// waxwork. Every athlete has their own rate and their own offset in it, so a
+		// stopped clock is not fourteen people blinking in time.
+		this.blinkEvery = 3.4 + (number * 7 % 11) / 11 * 3.6;
+		this.blinkAt = (number * 5 % 13) / 13 * this.blinkEvery;
 		this.update({ id: String(number), time: 0, speed: 0, distance: 0, action: "idle" });
 	}
 	update(input: PoseInput, warden = false): Pose {
@@ -193,6 +205,10 @@ export class PlayerModel {
 		this.spine.from(p);
 		for (const trunk of this.trunkSkins) trunk.update(this.spine, p.drape);
 		this.head.position.copy(p.head); this.head.quaternion.copy(p.headQuat);
+		// 120 ms, closing faster than it opens, and nothing at all for the rest of it.
+		const since = ((input.time - this.blinkAt) % this.blinkEvery + this.blinkEvery) % this.blinkEvery;
+		const shut = since < .12 ? Math.sin(Math.PI * since / .12) ** .55 : 0;
+		for (const [i, eye] of this.eyes.entries()) eye.scale.y = (i % 2 ? 1 : .74) * (1 - .94 * shut);
 		const collar = p.chest.clone().addScaledVector(up.clone().applyQuaternion(p.chestQuat), -.048);
 		const skull = p.head.clone().addScaledVector(up.clone().applyQuaternion(p.headQuat), -.060);
 		// A neck leans out of the collar and back in under the jaw rather than running
