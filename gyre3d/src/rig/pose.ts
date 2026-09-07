@@ -139,15 +139,10 @@ const ankleTarget = (foot: V, pitch: number, roll: number) => {
 		RIG.ankleUp * Math.cos(roll) * sin + RIG.ankleBack * cos));
 };
 
-/** Take a direction toward another by rotating it, never by averaging it.
- *
- * A pole is a direction, and two directions pointing opposite ways average to nothing.
- * Fading an arm from a contest overhead back to a hanging swing crosses exactly that:
- * the raised pole points up and out and the hanging one points down, so somewhere in
- * the middle their weighted sum is a vector of almost no length and the solver picks the
- * bend plane off whatever is left of it. That is an elbow that flips from in front of
- * the arm to round behind it between two frames -- forty metres a second of elbow on a
- * body whose hand is barely moving. */
+/** Take a direction toward another by rotating it, never by averaging it: two
+ * directions pointing opposite ways average to nothing, and nothing has no bearing.
+ * Used by `reachToward` below; a pole has its own version, because a pole additionally
+ * has to stay out of the axis the elbow turns about. */
 const turnToward = (from: V, to: V, t: number) => {
 	const a = from.clone().normalize(), b = to.clone().normalize();
 	const dot = M.clamp(a.dot(b), -1, 1);
