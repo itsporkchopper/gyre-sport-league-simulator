@@ -156,6 +156,10 @@ const SIT_CLEAR = .038;
 /** Over how much daylight the lesser of the two feet' heights is rounded where they
  * cross. See `softMin`; in mid-flight the two feet cross by construction. */
 const FLIGHT_BAND = .032;
+/** Over how much of a lift a foot stops bearing the athlete's weight. Wider than the
+ * band a footfall's claim on the hips fades over, because what this scales is a whole
+ * stance's worth of knee, and it only ever fires where a stance was cut short. */
+const FOOT_BEAR = .10;
 /** How far the hips sit into the end of their own push. A leg half a metre behind the
  * body and up on its toe is the least reachable a planted foot ever is, and it is also
  * the one phase both hip curves call zero. */
@@ -616,6 +620,24 @@ export function solvePose(input: PoseInput): Pose {
 	// Running compresses onto the support leg: progress through that foot's own stance,
 	// which is zero at contact and zero again at toe-off.
 	const stance = planted.length ? M.clamp((ahead - Math.max(...planted)) / Math.max(.05, span), 0, 1) : 0;
+	// And the compression that goes with it, which needs no contact flag at all.
+	//
+	// `stance` is zero when nothing is planted, and in an ordinary stride that costs
+	// nothing, because it is also one at toe-off, where the curve below is zero from the
+	// other side. A stance CUT SHORT is the case that matters: an athlete who leaps out of
+	// the middle of one had four and a half centimetres of compression on the frame before
+	// and none on the frame after, and the pelvis went up six centimetres in a single
+	// frame -- seven metres a second, most of it nothing to do with the leap.
+	//
+	// Each foot carries its own stance clock and its own share of the athlete's weight,
+	// which is how much floor it still has rather than what its flag says, and the
+	// compression is whichever of the two is deeper. A foot on the floor weighs exactly
+	// one and a foot at the top of its arc exactly nothing, so an ordinary stride is
+	// posed to the millimetre as it was; a stance that ends early now fades over the first
+	// ten centimetres of the lift that ended it.
+	const compress = Math.max(...feet.map(f =>
+		(1 - M.smoothstep(f.y, 0, FOOT_BEAR))
+		* Math.sin(Math.PI * M.clamp((ahead - f.dot(direction)) / Math.max(.05, span), 0, 1) ** .86)));
 	// Walking vaults instead, and cannot use the same measure: the front-most planted
 	// foot changes identity at every heel strike, and a stance progress read off that
 	// identity drops four centimetres of hip in a single frame at every step. What a
@@ -650,7 +672,14 @@ export function solvePose(input: PoseInput): Pose {
 	// three frames at the top of every stride, which is a bump, and the knee below reads
 	// a millimetre of hip as three of its own. Rounded over a band, the same clock has the
 	// same value everywhere the feet are not level and no corner where they are.
-	const clearance = softMin(feet[0]!.y, feet[1]!.y, FLIGHT_BAND);
+	// Measured against the hips rather than against the floor. A leaping athlete's feet
+	// come up because the HIPS did -- they fold under the body and ride the arc -- so read
+	// off the floor they say the athlete is in the flight phase of a stride, and the hips
+	// were paid the stride's arc a second time on top of the leap's own: eighty-six
+	// millimetres of pelvis in one frame at a take-off, ten metres a second. A leap has
+	// its own height and does not need a gait's. Exactly the height off the floor for
+	// anyone who is not leaping, because `lift` is zero for them.
+	const clearance = Math.max(0, softMin(feet[0]!.y, feet[1]!.y, FLIGHT_BAND) - Math.max(0, lift));
 	// ...and the arc is proportional to it rather than a ramp between two plateaus. Put
 	// through a clamp, the clock spent most of every flight pinned at one end or the
 	// other and covered the whole of the distance between them in four frames: thirty-
@@ -700,7 +729,7 @@ export function solvePose(input: PoseInput): Pose {
 	// anything. Ungated, a defender's hips bobbed five centimetres to a clock that meant
 	// nothing, and a single frame with both feet up read as a whole stance ending. A slide
 	// and a backpedal are played out of `sink` instead, which is a crouch and not a cycle.
-	const runningHeight = RIG.standHip - .040 - mix(.046, .060, sprint) * Math.sin(Math.PI * stance ** .86)
+	const runningHeight = RIG.standHip - .040 - mix(.046, .060, sprint) * compress
 		* (1 - Math.max(posture.sideways, posture.backward))
 		- HIP_EXTEND * smooth(M.smoothstep(sunk, .70, 1)) * (1 - M.smoothstep(clearance, 0, SIT_CLEAR)) + flight;
 	// A slide and a backpedal are both played out of a sunk stance, and the ability to
@@ -759,7 +788,7 @@ export function solvePose(input: PoseInput): Pose {
 	// its own support rhythm and its own stance clock, and the two disagree most exactly
 	// where a defender is turning to run -- and an athlete in the air is not taking weight
 	// at all. Both are exact no-ops for a runner on the ground.
-	const absorb = Math.sin(Math.PI * stance ** .86) * moving * run * (1 - aloft)
+	const absorb = compress * moving * run * (1 - aloft)
 		* (1 - Math.max(posture.sideways, posture.backward));
 	let pPitch = mix(.02, mix(.075, .105, sprint), run) * moving + absorb * .018 + leanPitch * .58 + upright;
 	let pYaw = (-lead * mix(.10, mix(.13, .18, sprint), run)) * separation + shift * .018 - bank * .11 * moving;
