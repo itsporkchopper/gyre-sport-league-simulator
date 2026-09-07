@@ -176,6 +176,4 @@ export class Skin {
 		}
 		position.needsUpdate = true; normal.needsUpdate = true;
 	}
-
-	dispose() { this.mesh.geometry.dispose(); this.mesh.removeFromParent(); }
 }

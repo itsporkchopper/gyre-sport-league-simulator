@@ -14,7 +14,7 @@ export class Athlete {
  ballShift: T.Vector3 | null = null;
  constructor(readonly id: string, side: "home" | "away", number: number) {
   this.model = new PlayerModel(side, number); this.root.add(this.model.root);
-  this.number = label(String(number), side === "home" ? "#ffc4b2" : "#b9e9ff", .95); this.number.position.y = 2.28; this.root.add(this.number);
+  this.number = label(String(number), side === "home" ? "#ffc4b2" : "#b9e9ff", .95); this.number.position.y = 2.22; this.root.add(this.number);
   this.marker = mesh(new T.RingGeometry(.38, .44, 40), new T.MeshBasicMaterial({ color: 0xffe49d, side: T.DoubleSide }), this.root, [0, .04, 0]); this.marker.rotation.x = -Math.PI / 2;
   this.root.userData.playerId = id;
  }
