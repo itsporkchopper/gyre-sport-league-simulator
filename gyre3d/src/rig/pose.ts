@@ -168,21 +168,32 @@ const turnToward = (from: V, to: V, t: number) => {
 const poleToward = (arm: V, from: V, to: V, t: number, aside: V) => {
 	const axis = arm.lengthSq() > 1e-12 ? arm.clone().normalize() : FORWARD.clone();
 	const flat = (v: V) => {
-		const out = v.clone().normalize();
+		const out = v.lengthSq() > 1e-12 ? v.clone().normalize() : v.clone();
 		return out.addScaledVector(axis, -out.dot(axis));
 	};
 	// A stable direction in the same plane, to lean on wherever the poles do not pick one
 	// out: the athlete's own outboard, and failing that their up. Each is filled in by
 	// the next in proportion to how little of it survived the projection, so the choice
 	// is continuous rather than a threshold the arm can cross between two frames.
-	const detour = flat(aside);
+	const side = aside.clone().normalize();
+	const detour = flat(side);
 	detour.addScaledVector(flat(UP), Math.max(0, 1 - detour.length()));
 	detour.lengthSq() > 1e-12 ? detour.normalize() : detour.copy(RIGHT);
 	// A pole nearly along the arm has almost nothing of it left in the plane, and what is
 	// left is rounding error: normalising that is a bend plane that spins. Top each pole
 	// up with the detour by exactly what the projection took off it, then normalise.
+	// An elbow is outboard of the arm; it is never inboard through the athlete's own
+	// chest. A throw builds its pole off the aim, and `aimSide` for a pass thrown behind
+	// the athlete points the opposite way to their own lateral -- so the throw's pole and
+	// the swing's end up on opposite sides, which is the one arrangement where the
+	// rotation between them is a half turn and its direction a coin toss. Each pole is
+	// pushed out of the inboard half-space by exactly as far as it went into it, which is
+	// continuous, and after it no two poles here can be opposed.
 	const lean = (v: V) => {
-		const out = flat(v);
+		const outward = v.clone().normalize();
+		const into = outward.dot(side);
+		if (into < 0) outward.addScaledVector(side, -into);
+		const out = flat(outward);
 		out.addScaledVector(detour, Math.max(0, 1 - out.length()));
 		return out.lengthSq() > 1e-12 ? out.normalize() : detour.clone();
 	};
@@ -208,10 +219,17 @@ const reachToward = (shoulder: V, from: V, to: V, t: number) => {
 	// And with the elbow folding on the way. An arm swept from the hip to overhead at a
 	// constant radius takes the long way round -- half a circle, nearly two metres of
 	// hand -- when what an arm actually does is bend as it passes the shoulder and put
-	// the hand through a much shorter path. Only a wide swing folds; a small correction
-	// travels the way it always did.
-	const fold = 1 - .30 * Math.sin(Math.PI * t) * M.smoothstep(turn, .9, 2.4);
-	return shoulder.clone().addScaledVector(turnToward(a, b, t), mix(a.length(), b.length(), t) * fold);
+	// the hand through a much shorter path. Only a wide swing of an extended arm folds:
+	// a small correction travels the way it always did, and an arm that is already folded
+	// has nothing left to give. Folding one that has is how a hand ends up seventeen
+	// centimetres from its own shoulder, where the elbow's circle about the arm is a
+	// third of a metre across and the smallest change of axis whips it round.
+	const reach = mix(a.length(), b.length(), t);
+	const fold = 1 - .30 * Math.sin(Math.PI * t) * M.smoothstep(turn, .9, 2.4) * M.smoothstep(reach, .30, .58);
+	// An elbow does not close past about a hundred and fifty degrees: the forearm meets
+	// the bicep long before the hand meets the shoulder, and a hand any closer than this
+	// is a configuration the arm does not have.
+	return shoulder.clone().addScaledVector(turnToward(a, b, t), Math.max(.26, reach * fold));
 };
 
 /** A pole controls the anatomical bend; both segment lengths remain fixed. */
@@ -338,6 +356,20 @@ export function solvePose(input: PoseInput): Pose {
 	aimGround.lengthSq() > 1e-6 ? aimGround.normalize() : aimGround.copy(FORWARD);
 	const aimSide = new V(-aimGround.z, 0, aimGround.x);
 	const aimYaw = Math.atan2(-aimGround.x, -aimGround.z);
+	// How far the trunk turns onto that aim. The engine's release direction is a world
+	// bearing and an athlete throws in every one of them, so a pass sent behind is a yaw
+	// of a hundred and eighty degrees -- and a pelvis does not turn through that over two
+	// stationary feet in a tenth of a second. A throw the body is not square to is thrown
+	// across it or over the shoulder, which is what a clamped turn poses. The arm still
+	// goes where the ball went: `aimVec` and `aimGround` are untouched.
+	const aimTurn = M.clamp(aimYaw, -1.15, 1.15);
+	// And the frame the free arm plays in, which is that turn rather than the bearing.
+	// A pass sent behind is thrown across the body, so the arm that did not throw stays
+	// in front of the athlete: swung round to follow the bearing it would have to pass
+	// through the shoulder it hangs from, and a hand seventeen centimetres from its own
+	// shoulder sits on an elbow circle a third of a metre across.
+	const freeGround = FORWARD.clone().applyAxisAngle(UP, aimTurn);
+	const freeSide = new V(-freeGround.z, 0, freeGround.x);
 	const effort = input.action === "releaseRecover" ? .45 : 1;
 	const open = release ? (1 - M.smoothstep(age, 0, .16)) * effort : 0;
 	const through = release ? M.smoothstep(age, .04, .22) * (1 - recovery) * effort : 0;
@@ -661,12 +693,12 @@ export function solvePose(input: PoseInput): Pose {
 		drivePelvis.addScaledVector(aimGround, .06 * through - .05 * open);
 		pelvis.lerp(drivePelvis, launch);
 		pPitch = mix(pPitch, .05 * open + .22 * through, launch);
-		pYaw = mix(pYaw, aimYaw + (.26 * open + .20 * through) * hand, launch);
+		pYaw = mix(pYaw, aimTurn + (.26 * open + .20 * through) * hand, launch);
 		pRoll = mix(pRoll, (-.04 * open + .06 * through) * hand, launch);
 		// A shot finishes taller than a pass: the trunk extends up through the ball
 		// rather than folding over it.
 		cPitch = mix(cPitch, -.12 * open + (shooting ? .24 : .46) * through, launch);
-		cYaw = mix(cYaw, aimYaw + (-.20 * open + .62 * through) * hand, launch);
+		cYaw = mix(cYaw, aimTurn + (-.20 * open + .62 * through) * hand, launch);
 		cRoll = mix(cRoll, (.20 * open - .12 * through) * hand, launch);
 		headLevel = mix(headLevel, .74, launch); headTip = mix(headTip, .05 * through, launch); headTurn = mix(headTurn, 0, launch);
 		// The eyes leave the ball for the line of the throw as the ball leaves the hand.
@@ -956,12 +988,16 @@ export function solvePose(input: PoseInput): Pose {
 			// swing it comes from and returns to hangs directly below it.
 			let from = reachToward(shoulder, target, grip(reach ?? releaseOrigin, -.015), holding);
 			from = reachToward(shoulder, from, throwing ? releaseOrigin.clone().addScaledVector(aimGround, .04).add(new V(0, -.02, 0))
-				: shoulder.clone().addScaledVector(aimGround, .28).addScaledVector(aimSide, sign * .10).add(new V(0, .10, 0)), launch);
-			// A pass finishes across the body and down; a shot holds the wrist up and over.
+				: shoulder.clone().addScaledVector(freeGround, .28).addScaledVector(freeSide, sign * .10).add(new V(0, .10, 0)), launch);
+			// A pass finishes across the body and DOWN. The engine's release point is at
+			// 1.70 m, which is above the shoulder, so a third of a metre off it still
+			// leaves the hand at collarbone height and the forearm lying flat across the
+			// chest -- which is not a follow-through, it is a body being folded. A pass
+			// finishes at the far hip; a shot is the one that holds the wrist up and over.
 			const follow = throwing ? releaseOrigin.clone().addScaledVector(aimVec, shooting ? .34 : .40)
-				.addScaledVector(aimSide, -sign * .12).add(new V(0, shooting ? -.08 : -.34, 0))
-				: shoulder.clone().addScaledVector(aimGround, -.06).addScaledVector(aimSide, sign * .22).add(new V(0, -.36, 0));
-			from = reachToward(shoulder, from, follow, M.smoothstep(age, 0, .20));
+				.addScaledVector(aimSide, -sign * .16).add(new V(0, shooting ? -.18 : -.60, 0))
+				: shoulder.clone().addScaledVector(freeGround, -.06).addScaledVector(freeSide, sign * .22).add(new V(0, -.36, 0));
+			from = reachToward(shoulder, from, follow, M.smoothstep(age, 0, .28));
 			target = reachToward(shoulder, from, target, recovery);
 			// The throwing hand has the ball right up to the release and opens through the
 			// follow-through; the free hand never had it, so it keeps the carriage it had.
@@ -970,9 +1006,15 @@ export function solvePose(input: PoseInput): Pose {
 				roll = mix(roll, -sign * mix(1.05, .30, M.smoothstep(age, 0, .18)), holding);
 			}
 			// The throwing elbow starts high and outboard of the aim and drops through it.
-			const throwPole = aimSide.clone().multiplyScalar(sign * (throwing ? .78 : .70))
-				.addScaledVector(aimGround, throwing ? -.35 : .25)
-				.add(new V(0, throwing ? mix(.45, -.30, M.smoothstep(age, .02, .16)) : -.45, 0));
+			// Each arm's pole in its own frame: the throwing one on the bearing the ball
+			// left along, the free one on the turn the body actually took.
+			const throwPole = (throwing ? aimSide : freeSide).clone().multiplyScalar(sign * (throwing ? .78 : .70))
+				.addScaledVector(throwing ? aimGround : freeGround, throwing ? -.35 : .25)
+				// And it finishes pointing down. A pole that only levels off leaves the elbow
+				// above an arm that has crossed the chest, because outboard of a line that
+				// crosses the body is up: a follow-through with the elbow at the shoulder
+				// and the forearm flat across the collarbones, which is not a throw.
+				.add(new V(0, throwing ? mix(.45, -.48, M.smoothstep(age, .02, .26)) : -.45, 0));
 			pole2 = poleToward(target.clone().sub(shoulder), throwPole, pole2, Math.max(recovery, 1 - holding), outboard);
 		} else if (reach && carry) {
 			// One hand keeps the ball at every speed; the other lets go of it as the

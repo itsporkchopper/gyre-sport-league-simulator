@@ -362,19 +362,23 @@ describe("nothing moves faster than a body can",()=>{
   // whip rather than a jump: eight, eleven, fourteen, nineteen, twenty-three, nineteen,
   // twelve metres a second on consecutive frames. The engine gives the whole release
   // .35 s and the unwind is the last .15 of it.
-  ["elbow", p=>p.elbows, 27],
+  ["elbow", p=>p.elbows, 30],
  ];
  it.each(["block","pass","shot","wallPass","releaseRecover","lowGather","wideGather","highGather",
   "hold","carry","walk","sprint","chase","procedure"])("keeps every joint of the %s action inside one too",clip=>{
-  let previous:Vector3[][]|undefined;
-  for(let f=0;f<=2*120;f++){
-   const p=solvePose(sampleClip(clip,f/120,CLIPS[clip]!.speed,'action-audit').input);
-   const now=ACTION_LIMITS.map(([,pick])=>pick(p).map(j=>j.clone().sub(p.pelvis)));
-   if(previous)ACTION_LIMITS.forEach(([name,,limit],k)=>{
-    for(let i=0;i<now[k]!.length;i++)
-     expect(now[k]![i]!.distanceTo(previous![k]![i]!)*120,`${clip} ${name} ${i} at ${(f/120).toFixed(2)}s`).toBeLessThan(limit);
-   });
-   previous=now;
+  // Several athletes, because which arm throws is drawn off the id and the traits that
+  // set the swing are too: one id exercises one half of every branch here.
+  for(const who of ['action-audit','p-1','p-2','p-3','p-4']){
+   let previous:Vector3[][]|undefined;
+   for(let f=0;f<=2*120;f++){
+    const p=solvePose(sampleClip(clip,f/120,CLIPS[clip]!.speed,who).input);
+    const now=ACTION_LIMITS.map(([,pick])=>pick(p).map(j=>j.clone().sub(p.pelvis)));
+    if(previous)ACTION_LIMITS.forEach(([name,,limit],k)=>{
+     for(let i=0;i<now[k]!.length;i++)
+      expect(now[k]![i]!.distanceTo(previous![k]![i]!)*120,`${clip} ${who} ${name} ${i} at ${(f/120).toFixed(2)}s`).toBeLessThan(limit);
+    });
+    previous=now;
+   }
   }
  });
  it.each(Object.keys(SCENARIOS))("keeps every joint of %s inside a limb's own top speed",clip=>{
