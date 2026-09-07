@@ -275,3 +275,73 @@ every knee wobbles for the whole stride. Thirty millimetres of foot is the bette
 and it is what the rig does. Undoing it properly needs state -- the relief the hips were
 giving at the instant of release, carried forward and faded -- which `solvePose` does not
 have and should not grow for this.
+
+## Fifth correction pass: reacting to a ball that has not arrived (2026-09-07)
+
+Every pass before this one asked what the body does. This one asks what it does
+*because of something that has not happened yet* -- and the answer turned out not to
+need any invention at all.
+
+Nobody on the floor reacted to a ball in flight. The contest pose is keyed on the touch
+the engine rules, and a touch is ruled at the instant the hand meets the ball, so the
+arms went up over the tenth of a second AFTER the contact -- an athlete reaching for a
+ball that had already gone -- and every other athlete the ball flew past stood with
+their hands by their hips. The third pass wrote "there is no exposed pre-release
+intention to animate honestly", and for a *release* that is still true. For a ball
+already in the air it is not: `FlightState.trajectory` is analytic, authoritative and
+published, so the presentation can read where the ball will be exactly as the engine
+reads it, with the engine's own sampler, and `flight.hands` carries each athlete's own
+reaction time -- when the engine says their hand may start moving.
+
+`rig/contest.ts` is that reader. What it returns is a reaction, not a play: the path is
+untouched, no contact is claimed, and an athlete who reaches and misses is drawn
+reaching and missing, which is what the engine said happened. Measured over a full
+match: 883 flights, 78% of them now drawing a reach from somebody, on half a per cent
+of athlete-ticks. That is the difference between a floor that reacts and a floor that
+waves.
+
+Two engine quantities were published to make it possible, both read-only and both
+alongside `lift`, which is the other engine number the rig exists to draw:
+`players[].fatigue` and `ball.flight.hands`.
+
+**Fatigue.** The engine has always known how tired every athlete is and it reached the
+picture only through the speed cap. A tired body does not simply move slower: it carries
+itself lower, leans further over the work, stops driving the arms and breathes harder,
+and nothing in a velocity says any of that. Measured across a full match, fatigue sits
+around a tenth and reaches about a third in the last minutes of a Turn, so that band is
+what the curves are written against rather than the nominal nought-to-one.
+
+| fatigue | trunk lean | hip height | hand travel | shoulder rise |
+| --- | --- | --- | --- | --- |
+| 0.00 | 12.0..17.8 | .888..0.975 | 0.794 m | -50.5 mm |
+| 0.20 | 13.7..19.9 | .877..0.964 | 0.721 m | -46.0 mm |
+| 0.35 | 15.4..22.1 | .866..0.953 | 0.631 m | -40.8 mm |
+
+**What the reach exposed.** Every seam below was already in the rig; a ball arriving at
+an athlete is simply the first thing that drove them hard enough to see.
+
+| Defect | Measurement | Correction |
+| --- | --- | --- |
+| A bearing wraps at a half turn and a clamped look answers by flipping between its stops | A ball passing directly behind an athlete swung the head ninety-two degrees between two frames, and the trunk fourteen each way on alternate frames | Both are let go at a half turn. Which way to turn for something square behind you is not a question with an answer, and the head coming back to centre is what losing sight of something looks like |
+| The gaze reached .55 of the way to a forty-six-degree clamp | Twenty-five degrees of head for a ball anywhere on the floor. That is not watching the play, it is noticing it | A neck turns seventy or eighty. Standing, the head now reaches 61 degrees at a ball 120 degrees off, and the shoulders take what the neck cannot -- but only for a ball far enough away to have a bearing, because something two metres off sweeps ten radians a second going past |
+| Which arm is the near one was a step on the sign of the ball's lateral position | A catch arrives on the athlete's own axis by definition, so the lead handed from one arm to the other between two frames: half a metre of hand | A band, and inside a hand's width of the midline both arms go, which is what two hands to a ball at the chest is |
+| The contest and the carry each decided separately which hand was on the ball | An athlete catches with whichever hand the ball came in on and carries on their own side; keyed separately, the catching hand let go and the carrying hand jumped on inside one frame | One `committed`, read by both. A hand on the ball stays on it; one that was not comes onto it over the gather, which is a transfer, and a gather is exactly long enough for one |
+| A far contest arm parked in a raised guard has to leave it the moment the ball is caught, into a carry pulling the other way | Four hundred millimetres of hand in one frame, in the middle of a gather | Both arms go to the same place and differ in how far they get |
+| Two elbow poles aimed at different places, blended one after the other | A folded arm's elbow sits on a circle wide enough that a hand moving four millimetres took the elbow three hundred and fifty | A contest about to become a carry aims the elbow where the carry wants it |
+| A hand reached at the ball's centre | Eight centimetres to travel sideways on the frame a catch landed, because that is where a carry puts it | Beside the ball, which is also where a hand goes |
+| A gather began from nothing whatever the athlete had been doing | Eight hundred millimetres of hand and elbow on the frame a catch landed | `contest` fades on the mirror of the curve that brings the carry in, so the two sum to exactly one across it. 796 mm -> 289 mm |
+
+The whole of the arm work also turned up the counterpart of the leg's own singularity: a
+straight arm puts the elbow ON the line between shoulder and hand, where the direction
+it leaves that line in is not a direction at all. A floor gather held the arm dead
+straight for the first half of the engine's quarter second and the frame it began to
+bend cost eighty-one millimetres of elbow. Both limbs are now held just off full
+extension, and every arm in the solver goes through one `stablePole` -- because two paths
+to the same pose have to agree at the pose, and the end of a throw is a place where they
+did not: the hand matched to two millimetres and the elbow jumped ninety-three.
+
+**Not addressed.** A contest that becomes a carry still costs about two hundred and
+ninety millimetres of elbow on its worst frame, and it is a folded arm's bend plane
+rather than any of the blends above. Anchoring a folded arm's pole to the athlete's own
+outboard fixes it and costs the throw and the sprint their elbow arcs, so it is not the
+answer either.
