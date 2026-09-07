@@ -1,7 +1,7 @@
 import { RIG, soleLift } from "./dimensions";
 import { Euler, MathUtils as M, Quaternion as Q, Vector3 as V } from "three";
 import { footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, TAKEOFF_LIFT, traitOf } from "./gait";
-import { carryFrame } from "./carry";
+import { carryFrame, carrySide } from "./carry";
 export { phaseOffset } from "./gait";
 import type { PlayerAction } from "../../../src/engine/live";
 
@@ -310,8 +310,13 @@ export function solvePose(input: PoseInput): Pose {
 		}
 	}
 
-	// Standing still is a pose, not a freeze: breathe, settle and shift weight.
-	const life = 1 - moving, beat = phaseOffset(input.id) * Math.PI * 2, clock = input.time;
+	// Standing still is a pose, not a freeze: breathe, settle and shift weight. None of
+	// which an athlete in the air is doing -- and a leap is a standstill by the only
+	// measure this has, because ground speed says nothing about a body off the ground.
+	// Left ungated, the idle's weight transfer ran through every leap: it swayed the
+	// hips, rolled the trunk and, because it does all of that asymmetrically, left one
+	// arm folded at the head and the other stretched over it at the top of the arc.
+	const life = (1 - moving) * (1 - aloft), beat = phaseOffset(input.id) * Math.PI * 2, clock = input.time;
 	const breath = Math.sin(clock * 1.9 + beat) * life;
 	const settle = Math.sin(clock * .51 + beat * .6) * life;
 	// A standing athlete does not hover between two evenly loaded legs: they park their
@@ -769,10 +774,19 @@ export function solvePose(input: PoseInput): Pose {
 			+ Math.max(0, flex) * .022 + mix(0, .009, sprint) * moving;
 		const shoulder = chest.clone().addScaledVector(axisOf(chestQuat,
 			new V(sign * (RIG.shoulderHalf + raise * .30), raise - RIG.shoulderDrop, -raise * .22)), 1);
+		// An athlete leaves the floor with one arm ahead of the other -- the lead arm goes
+		// up first and the other follows it -- and which one is the hand they carry with.
+		//
+		// The angle is measured from a hanging arm, so a hundred and eighty degrees is
+		// straight up and ninety is straight out in front. A leap used to ask for
+		// ninety-eight, which is not an athlete going up for a ball, it is an athlete
+		// reaching for a door handle, and it is eight degrees above the horizontal that
+		// the whole leap was built on.
+		const leading = sign === carrySide(input.id);
 		const swing = armSwing(sign, chestQuat, shoulder,
-			mix(flex + mix(.07, 0, moving), .34, guard) + mix(0, 1.72, aloft) + breath * .014,
-			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) - cross + mix(0, .22, aloft) + breath * .010,
-			mix(.05, .24, run), mix(mix(bend, 1.30, guard), .52, aloft));
+			mix(flex + mix(.07, 0, moving), .34, guard) + mix(0, leading ? 2.58 : 2.26, aloft) + breath * .014,
+			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) - cross + mix(0, .15, aloft) + breath * .010,
+			mix(.05, .24, run), mix(mix(bend, 1.30, guard), leading ? .30 : .46, aloft));
 		let target = swing.hand, pole2 = swing.elbow.clone().sub(shoulder);
 		// A runner's hands are not open and not clenched: they close a little as the pace
 		// rises and the arms start to drive, and a guard's stay readier than either.

@@ -38,7 +38,9 @@ const shots = clip
 	? times.map(t => [clip, camera ?? "quarter", Number(t), Number(process.env.SPEED ?? 4)])
 	: SHEET;
 const output = new URL("../artifacts/pose/", import.meta.url);
-await rm(output, { recursive: true, force: true });
+// The whole sheet replaces the whole sheet; a named shot is a second look at one pose
+// and must not take the frames it is being compared against with it.
+if (!clip) await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4178", "--strictPort"], { stdio: "pipe" });
 let log = "";
