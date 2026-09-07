@@ -55,6 +55,14 @@ export interface PoseInput {
 	/** The ball being contested, in athlete space, for a block. Absent means the
 	 * engine gave no touch to reach for and the athlete plays a generic guard. */
 	contact?: V;
+	/** How tired the athlete is, 0 fresh and 1 spent, from the engine. It already reaches
+	 * the picture indirectly -- the fatigue speed cap slows a tired athlete and the rig
+	 * draws the slower gait -- but a tired body does not simply move slower: it carries
+	 * itself lower, leans further, drives the arms less and breathes harder, and nothing
+	 * in a velocity says any of that. Absent is a fresh athlete and every term keyed on
+	 * it is an exact no-op there. A real match runs a median around .1 and tops out near
+	 * .35 in the last minutes of a Turn, which is the band these curves are written to. */
+	fatigue?: number;
 	/** Which way the travel goes against the facing, as `rig/motion.ts` settled it.
 	 * Absent, it is read off `moveDirection` -- which is a direction, and a velocity
 	 * passing through zero has none: a slide that reverses does exactly that, and read
@@ -435,12 +443,19 @@ export function solvePose(input: PoseInput): Pose {
 	// the Player Lab's cycle clips are exactly four strides long and a carriage on a wall
 	// clock does not come back to itself at the wrap. The phase is the athlete's own, so a
 	// squad never wanders together, and every term is zero for anyone standing still.
+	// How tired, as the body shows it. Measured across a full match, fatigue sits around
+	// a tenth and reaches about a third in the last minutes of a Turn, so that is the band
+	// rather than the nominal nought-to-one: written to the whole range, nothing in a real
+	// match would ever show.
+	const tired = M.smoothstep(input.fatigue ?? 0, .05, .35);
 	const wander = (salt: string, strides: number) =>
 		Math.sin(Math.PI * 2 * (fullCycle / strides + traitOf(input.id, salt))) * moving;
 	const swagger = mix(.86, 1.16, traitOf(input.id, "swagger")) * (1 + .050 * wander("swing", 4));
-	const elbowRoom = mix(.88, 1.13, traitOf(input.id, "elbow")) * (1 + .034 * wander("fold", 2));
+	const elbowRoom = mix(.88, 1.13, traitOf(input.id, "elbow")) * (1 + .034 * wander("fold", 2)) * mix(1, .90, tired);
 	const separation = mix(.84, 1.20, traitOf(input.id, "shoulders")) * (1 + .044 * wander("square", 4));
-	const upright = mix(-.028, .030, traitOf(input.id, "upright")) + .008 * wander("carriage", 2);
+	// And leans further over it, which is the other half of the same picture: the trunk
+	// takes over the work the arms have stopped doing.
+	const upright = mix(-.028, .030, traitOf(input.id, "upright")) + .008 * wander("carriage", 2) + .068 * tired;
 	// A leap, and the crouch and the absorption either side of it.
 	const lift = input.lift ?? 0, liftRate = input.liftRate ?? 0;
 	/** How much of the body has left the floor. Zero on the ground, so a grounded
@@ -658,7 +673,7 @@ export function solvePose(input: PoseInput): Pose {
 	// falls into -- so this is the one oscillator here that is keyed on the gait, and it
 	// is the reason a running cycle no longer closes on itself: two strides to a breath
 	// means the second stride is not the first. Zero standing still and zero in the air.
-	const heave = Math.sin(Math.PI * fullCycle + beat) * moving * run * (1 - aloft);
+	const heave = Math.sin(Math.PI * fullCycle + beat) * moving * run * (1 - aloft) * mix(1, 1.75, tired);
 	const settle = Math.sin(clock * .51 * tempo + beat * .6) * life;
 	// A standing athlete does not hover between two evenly loaded legs: they park their
 	// weight on one hip, stay there, and swap. The old sway was a plain sine, which
@@ -816,7 +831,10 @@ export function solvePose(input: PoseInput): Pose {
 	// up in either of them is not defending, they are walking sideways. The base of a
 	// slide is wide enough that the legs would not otherwise reach the floor anyway.
 	const sink = (.17 * posture.sideways + .075 * posture.backward) * moving;
-	const onFoot = mix(RIG.standHip + settle * .008 - transfer * .012, mix(walkingHeight, runningHeight, run), moving) - sink;
+	// And carries the hips lower. A tired athlete sits into the stride: less extension at
+	// the hip and the ankle, so the whole body rides a couple of centimetres down.
+	const onFoot = mix(RIG.standHip + settle * .008 - transfer * .012, mix(walkingHeight, runningHeight, run), moving)
+		- sink - .022 * tired * moving;
 	// A leap leaves every one of those curves behind: they are all written against a
 	// stance the athlete no longer has, and the hips simply take the arc instead.
 	const pelvis = new V(shift * .076, mix(onFoot, RIG.standHip, aloft) + lift, 0);
@@ -891,7 +909,10 @@ export function solvePose(input: PoseInput): Pose {
 	// became seven degrees of trunk on top of a full one -- a stroll with a sway in it.
 	let cRoll = pRoll - list * mix(.022, .040, run) - shift * .112 - bank * .34;
 	// The head keeps its own level; a trunk that leans does not drag the eyes down.
-	let headLevel = mix(.45, .70, run), headTip = -mix(.02, .09, run) * moving,
+	// The head goes with it: a tired athlete's gaze drops off the play and onto the floor
+	// a few metres ahead, which is the last thing a coach shouts about and the first thing
+	// a crowd sees.
+	let headLevel = mix(.45, .70, run), headTip = -mix(.02, .09, run) * moving - .055 * tired * moving,
 		// A head that never moves is the tell of a mannequin. This is the small, slow look
 		// a standing athlete makes; every action below claims the gaze outright instead.
 		headTurn = Math.sin(clock * .31 * mix(.74, 1.28, traitOf(input.id, "glance")) + beat * 2.3) * .16 * life
@@ -1255,12 +1276,17 @@ export function solvePose(input: PoseInput): Pose {
 		// holding an angle is not being carried by their arms, and a run's antiphase swing
 		// over a slide's legs is the loudest thing wrong with a run played sideways.
 		const guard = Math.max(posture.sideways, .45 * posture.backward) * moving;
-		const drive = -stridewise * moving * mix(1, .18, guard);
+		// A tired athlete stops driving the arms first. It is the earliest thing to go and
+		// the easiest to read at any distance a match is watched from, and it is the whole
+		// swing that shrinks -- the shoulder, the elbow and the cross together -- rather
+		// than the shoulder alone, so it is applied here and not to `swagger`.
+		const drive = -stridewise * moving * mix(1, .18, guard) * mix(1, .66, tired);
 		// The forearm trails the upper arm. An elbow that closes on the same frame the
 		// shoulder swings makes the arm read as two welded sticks; a real elbow angle is
 		// still catching up a twentieth of a cycle later. Same construction as the
 		// shoulder girdle's delay above: the canonical lag, applied to the measured drive.
-		const driveLag = drive + (driveAt(phase + i * .5 - mix(.03, .06, run)) - driveAt(phase + i * .5)) * moving * mix(1, .18, guard);
+		const driveLag = drive + (driveAt(phase + i * .5 - mix(.03, .06, run)) - driveAt(phase + i * .5))
+			* moving * mix(1, .18, guard) * mix(1, .66, tired);
 		// Forward flexion and forward elbow flexion are both raised against the earlier
 		// curves. With an eighteen-degree shoulder and a seventy-degree elbow the hand
 		// swung half a metre out in front at navel height, which is a speed-walker. A
@@ -1303,7 +1329,7 @@ export function solvePose(input: PoseInput): Pose {
 		// collarbones with it, and at pace that is most of what breathing looks like from
 		// any distance a match is watched from.
 		const raise = mix(0, .034, aloft) + contesting * .030
-			+ Math.max(0, flex) * .022 + mix(0, .009, sprint) * moving + heave * .007;
+			+ Math.max(0, flex) * .022 + mix(0, .009, sprint) * moving + heave * .007 + .009 * tired * moving;
 		const shoulder = chest.clone().addScaledVector(axisOf(chestQuat,
 			new V(sign * (RIG.shoulderHalf + raise * .30), raise - RIG.shoulderDrop, -raise * .22)), 1);
 		// An athlete leaves the floor with one arm ahead of the other -- the lead arm goes

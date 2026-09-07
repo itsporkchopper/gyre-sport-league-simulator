@@ -1,4 +1,4 @@
-import { SCENARIOS, sampleScenario } from "./scenarios";
+import { labFatigue, SCENARIOS, sampleScenario } from "./scenarios";
 import { Vector3 } from "three";
 import type { PlayerAction } from "../../../src/engine/live";
 import { gaitProfile, phaseOffset } from "../rig/gait";
@@ -49,7 +49,7 @@ export const CLIPS: Record<string, Clip> = {
 export function sampleClip(clipId: string, time: number, speed: number, id: string): { input: PoseInput; ball?: Vector3; held: boolean; position?: Vector3; heading?: number } {
  if(clipId in SCENARIOS)return sampleScenario(clipId,time,speed,id);
  const clip = CLIPS[clipId] ?? CLIPS.idle!;
- const input: PoseInput = { id, time, speed, distance: speed * time, action: clip.action, actionTime: time };
+ const input: PoseInput = { id, time, speed, distance: speed * time, action: clip.action, actionTime: time, fatigue: labFatigue() };
  let ball: Vector3 | undefined;
  let held = ["carry", "hold"].includes(clip.action);
  if (held) ball = new Vector3(0, 1.7, 0);

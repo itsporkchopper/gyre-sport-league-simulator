@@ -2,6 +2,7 @@ import { MathUtils as M, Quaternion, Vector3 as V } from "three";
 import { MotionTrack } from "../rig/motion";
 import type { MotionSample } from "../rig/motion";
 import type { PoseInput } from "../rig/pose";
+
 export const SCENARIOS = {
  steadyWalk:"Match walk",steadyJog:"Match jog",steadyRun:"Match run",steadySprint:"Match sprint",
  accelerate: "Accelerate", brake: "Brake to a stop", startStop: "Start / cruise / stop",
@@ -10,6 +11,16 @@ export const SCENARIOS = {
  backpedal: "Backpedal", openUp: "Slide, then open up and run",
  leap: "Leap out of a run", standingLeap: "Standing leap",
 } as const;
+/** How tired the lab poses its athlete, from `?fatigue=`. The engine supplies this in a
+ * match; the lab has no match, and a carriage that only shows in the last minutes of a
+ * Turn is one nobody can inspect. Read off the query string rather than threaded through
+ * the lab's own state because it is an inspection knob and nothing else: undefined, and
+ * therefore an exact no-op, everywhere a query string does not say otherwise. */
+export const labFatigue = (): number | undefined => {
+ if (typeof location === "undefined") return undefined;
+ const raw = Number(new URLSearchParams(location.search).get("fatigue"));
+ return Number.isFinite(raw) && raw > 0 ? Math.min(1, raw) : undefined;
+};
 interface Frame {time:number;pos:V;motion:MotionSample}
 const cache=new Map<string,{track:MotionTrack;frames:Frame[]}>();
 const duration=8, hz=60;
@@ -78,7 +89,7 @@ export function sampleScenario(clip:string,time:number,speed:number,id:string):{
  return{position,heading:motion.facing,ball,held,input:{id,time:t,speed:motion.speed,distance:motion.distance,cycle:motion.cycle,action:held?'carry':'run',ball,
   lift:motion.lift,liftRate:motion.liftRate,
   moveDirection:movement(clip,t,speed).velocity.applyQuaternion(inverse),
-  accel:new V(...motion.accel).applyQuaternion(inverse),posture:motion.posture,
+  accel:new V(...motion.accel).applyQuaternion(inverse),posture:motion.posture,fatigue:labFatigue(),
   footTargets:motion.feet.map(f=>({point:new V(...f.point).sub(position).applyQuaternion(inverse),pitch:f.pitch,roll:f.roll,yaw:(motion.facing-f.yaw)*Math.PI/180,contact:f.contact})),
  }};
 }

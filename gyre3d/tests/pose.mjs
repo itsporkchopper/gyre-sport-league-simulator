@@ -68,6 +68,10 @@ try {
 	for (const [name, view, time, speed] of shots) {
 		const query = new URLSearchParams({ clip: name, camera: view, time: String(time), paused: "1", contacts: "0", treadmill: "0",
 			side: process.env.SIDE ?? "home", number: process.env.NUMBER ?? "7" });
+		// `FATIGUE` poses the athlete as tired as the engine ever reports one: the carriage
+		// only shows in the last minutes of a Turn, and a sheet that cannot photograph it
+		// cannot review it. See `labFatigue` in `src/playerlab/scenarios.ts`.
+		if (process.env.FATIGUE) query.set("fatigue", process.env.FATIGUE);
 		if (speed !== undefined) query.set("speed", String(speed));
 		await page.goto(`http://127.0.0.1:4178/playerlab.html?${query}`);
 		// The lab paints once the first pose is solved; the readout is the signal.

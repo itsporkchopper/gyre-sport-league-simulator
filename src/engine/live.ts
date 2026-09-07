@@ -34,7 +34,13 @@ export interface MatchSnapshot {
 	players: { id: string; side: Side; pos: Vec2; vel: Vec2; onPitch: boolean; visible: boolean; isWarden: boolean; mode: PlayerMode; facing: number; action: PlayerAction;
 		/** How far this athlete's hips are off the floor, m (6.5). Zero for anyone on it,
 		 * which is almost everyone on almost every tick; the rig reads it as the arc. */
-		lift: number }[];
+		lift: number;
+		/** How tired this athlete is, 0 fresh and 1 spent. It already reaches the picture
+		 * indirectly -- the speed cap slows a tired athlete and the rig draws the slower
+		 * gait -- but a tired body does not simply move slower, it carries itself
+		 * differently: lower hips, more trunk, less arm. Nothing in a velocity says that,
+		 * and this is the only number that does. */
+		fatigue: number }[];
 }
 
 export interface LiveMatchFrame {
@@ -170,6 +176,7 @@ export const snapshotOf = (s: MatchState): MatchSnapshot => {
 			facing: facingOf(s, p, sampled.pos),
 			action: actionOf(s, p),
 			lift: leapHeightAt(p, s.t),
+			fatigue: p.fatigue,
 		})),
 	};
 };

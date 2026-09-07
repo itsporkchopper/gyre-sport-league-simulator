@@ -162,6 +162,29 @@ it("motion probe", () => {
 		say(`${" ".repeat(22)}acc ${top(worstA, 0)}`);
 	}
 
+	say("");
+	say("== FATIGUE  what a tired carriage costs, measured off a steady run at 4 m/s ==");
+	// The engine has always known how tired an athlete is; nothing in the picture did.
+	// A real match runs a median fatigue near .1 and tops out around .35 in the last
+	// minutes of a Turn, so those are the rows worth having.
+	say("fatigue | trunk lean deg | hip height m | hand travel m | head above hip m | shoulder rise mm");
+	for (const fatigue of [0, .1, .2, .35, .6]) {
+		let lean: [number, number] = [180, -180], hip: [number, number] = [9, -9], hand = 0, head = 0;
+		const arc: ReturnType<typeof solvePose>[] = [];
+		for (let f = 120; f < 4 * HZ; f++) {
+			const input = sampleScenario("steadyRun", f / HZ, 4, "tired").input;
+			const p = solvePose({ ...input, fatigue });
+			arc.push(p);
+			const angle = deg(Math.atan2(-(p.chest.z - p.pelvis.z), p.chest.y - p.pelvis.y));
+			lean = [Math.min(lean[0], angle), Math.max(lean[1], angle)];
+			hip = [Math.min(hip[0], p.pelvis.y), Math.max(hip[1], p.pelvis.y)];
+			head = Math.max(head, p.head.y - p.pelvis.y);
+		}
+		for (let i = 0; i < 2; i++) for (const a of arc) for (const b of arc) hand = Math.max(hand, a.hands[i]!.distanceTo(b.hands[i]!));
+		const rise = Math.max(...arc.map(p => p.shoulders[1]!.y - p.chest.y));
+		say(`${pad(fatigue.toFixed(2), 7)} | ${lean[0].toFixed(1)}..${lean[1].toFixed(1)} | ${hip[0].toFixed(3)}..${hip[1].toFixed(3)} | ${hand.toFixed(3)} | ${head.toFixed(3)} | ${(rise * 1000).toFixed(1)}`);
+	}
+
 	const text = lines.join("\n") + "\n";
 	mkdirSync(new URL("../artifacts/", import.meta.url), { recursive: true });
 	writeFileSync(new URL("../artifacts/motion-probe.txt", import.meta.url), text);
