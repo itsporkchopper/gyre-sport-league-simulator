@@ -155,8 +155,15 @@ const SWING_RISE = .26;
  * spent a fifth of every stride pinned at exactly its own length, and the correction
  * that put it there was worth seven metres a second of foot on the frame it fired.
  * Spread over this much of the leg, the same correction is a knee that starts folding
- * before it has to -- which is what a leg does -- and no frame of it is a step. */
-const SWING_BAND = .07;
+ * before it has to -- which is what a leg does -- and no frame of it is a step.
+ *
+ * It is also what the frame a foot leaves the floor costs. A planted leg's relief comes
+ * from the hips and is bounded by `HIP_GIVE`; a swing leg's comes from the foot and is
+ * not, so the wider this band is, the further apart the two answers are on the frame
+ * between them. .07 asked a walk's foot for sixty-six millimetres of rise there; .045
+ * asks for about half of that, and still leaves the fold four and a half centimetres of
+ * leg to arrive over. */
+const SWING_BAND = .045;
 /** What share of the lower foot's clearance the hips ride, and the most they may ever
  * take from it. A body in flight is ballistic and its hips are the only part of it not
  * doing anything else, so the arc is theirs; a gain rather than a clock is what keeps
