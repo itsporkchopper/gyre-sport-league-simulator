@@ -512,7 +512,7 @@ export function solvePose(input: PoseInput): Pose {
 	// go back the other way on the next step is what the sinking buys. An athlete stood
 	// up in either of them is not defending, they are walking sideways. The base of a
 	// slide is wide enough that the legs would not otherwise reach the floor anyway.
-	const sink = (.13 * posture.sideways + .055 * posture.backward) * moving;
+	const sink = (.17 * posture.sideways + .075 * posture.backward) * moving;
 	const onFoot = mix(RIG.standHip + settle * .008 - transfer * .012, mix(walkingHeight, runningHeight, run), moving) - sink;
 	// A leap leaves every one of those curves behind: they are all written against a
 	// stance the athlete no longer has, and the hips simply take the arc instead.
@@ -876,6 +876,9 @@ export function solvePose(input: PoseInput): Pose {
 		// same curve the rest of the swing is on rather than a second clock.
 		const cross = (Math.max(0, driveLag) * mix(.07, mix(.16, .21, sprint), run)
 			- Math.max(0, -driveLag) * mix(.02, .06, run)) * moving * mix(1, .10, guard);
+		// A defender carries the hands up and in front where they can play a ball, not out
+		// at the hips: the whole reason for not turning and running is being able to do
+		// something about the ball, and hands by the pockets cannot.
 		// A standing athlete carries the elbows clear of the ribs and the hands ahead of
 		// the hip, or the forearms hang straight through the shorts. And a standing
 		// ATHLETE stands ready: thirty degrees of elbow and the hands a little in front,
@@ -901,8 +904,8 @@ export function solvePose(input: PoseInput): Pose {
 		// the whole leap was built on.
 		const leading = sign === carrySide(input.id);
 		const swing = armSwing(sign, chestQuat, shoulder,
-			mix(flex + mix(.12, 0, moving), .34, guard) + mix(0, leading ? 2.58 : 2.26, reachUp) + breath * .014,
-			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) - cross + mix(0, .15, reachUp) + breath * .010,
+			mix(flex + mix(.12, 0, moving), .60, guard) + mix(0, leading ? 2.58 : 2.26, reachUp) + breath * .014,
+			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .56, guard) - cross + mix(0, .15, reachUp) + breath * .010,
 			mix(.05, .24, run), mix(mix(bend, 1.30, guard), leading ? .30 : .46, reachUp));
 		let target = swing.hand, pole2 = swing.elbow.clone().sub(shoulder);
 		// Which way is out, for the pole solver to lean on. See `poleToward`.
