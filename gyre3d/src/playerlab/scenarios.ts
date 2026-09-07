@@ -78,7 +78,7 @@ export function sampleScenario(clip:string,time:number,speed:number,id:string):{
  return{position,heading:motion.facing,ball,held,input:{id,time:t,speed:motion.speed,distance:motion.distance,cycle:motion.cycle,action:held?'carry':'run',ball,
   lift:motion.lift,liftRate:motion.liftRate,
   moveDirection:movement(clip,t,speed).velocity.applyQuaternion(inverse),
-  accel:new V(...motion.accel).applyQuaternion(inverse),
+  accel:new V(...motion.accel).applyQuaternion(inverse),posture:motion.posture,
   footTargets:motion.feet.map(f=>({point:new V(...f.point).sub(position).applyQuaternion(inverse),pitch:f.pitch,roll:f.roll,yaw:(motion.facing-f.yaw)*Math.PI/180,contact:f.contact})),
  }};
 }

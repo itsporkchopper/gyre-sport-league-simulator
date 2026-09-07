@@ -4,6 +4,7 @@ import { toWorld } from "./playback";
 import type { MatchSnapshot } from "./match";
 import type { MotionSample } from "./rig/motion";
 import { PlayerModel } from "./rig/model";
+import type { Kit } from "./kit";
 
 export class Athlete {
  root = new T.Group();
@@ -12,9 +13,11 @@ export class Athlete {
  private marker: T.Mesh;
  /** World-space offset from the engine's ball point to where this athlete holds it. */
  ballShift: T.Vector3 | null = null;
- constructor(readonly id: string, side: "home" | "away", number: number) {
-  this.model = new PlayerModel(side, number); this.root.add(this.model.root);
-  this.number = label(String(number), side === "home" ? "#ffc4b2" : "#b9e9ff", .95); this.number.position.y = 2.22; this.root.add(this.number);
+ constructor(readonly id: string, kit: Kit, number: number) {
+  this.model = new PlayerModel(kit, number); this.root.add(this.model.root);
+  // The floating number is the club's, not the side's: two salmon-and-blue sprites
+  // told a viewer which end the athlete defended and nothing about who they play for.
+  this.number = label(String(number), kit.label, .95); this.number.position.y = 2.22; this.root.add(this.number);
   this.marker = mesh(new T.RingGeometry(.38, .44, 40), new T.MeshBasicMaterial({ color: 0xffe49d, side: T.DoubleSide }), this.root, [0, .04, 0]); this.marker.rotation.x = -Math.PI / 2;
   this.root.userData.playerId = id;
  }
@@ -48,6 +51,9 @@ export class Athlete {
    // carries the arc, so the athlete's own position record is never a lie about height.
    lift: motion?.lift, liftRate: motion?.liftRate,
    accel: motion ? new T.Vector3(...motion.accel).applyQuaternion(inverse) : undefined, lookAt: watching,
+   // Which gait this is, settled: the raw velocity has no direction at all on the frame
+   // it passes through zero, which is exactly what a hard cut does. See `rig/motion.ts`.
+   posture: motion?.posture,
    footTargets: motion?.feet.map(foot=>({point:new T.Vector3(...foot.point).sub(this.root.position).applyQuaternion(inverse),contact:foot.contact,pitch:foot.pitch,roll:foot.roll,yaw:(facing-foot.yaw)*Math.PI/180})),
   }, p.isWarden);
   // Where the drawn ball has to go to stay in the hands that hold it. The engine's own

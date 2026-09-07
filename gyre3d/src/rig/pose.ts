@@ -1,6 +1,6 @@
 import { RIG, soleLift } from "./dimensions";
 import { Euler, MathUtils as M, Quaternion as Q, Vector3 as V } from "three";
-import { footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, TAKEOFF_LIFT, traitOf } from "./gait";
+import { footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, TAKEOFF_LIFT, traitOf, type Posture } from "./gait";
 import { carryFrame, carrySide } from "./carry";
 export { phaseOffset } from "./gait";
 import type { PlayerAction } from "../../../src/engine/live";
@@ -55,6 +55,12 @@ export interface PoseInput {
 	/** The ball being contested, in athlete space, for a block. Absent means the
 	 * engine gave no touch to reach for and the athlete plays a generic guard. */
 	contact?: V;
+	/** Which way the travel goes against the facing, as `rig/motion.ts` settled it.
+	 * Absent, it is read off `moveDirection` -- which is a direction, and a velocity
+	 * passing through zero has none: a slide that reverses does exactly that, and read
+	 * frame by frame the athlete squares up and pumps their arms for two frames in the
+	 * middle of the one movement a slide exists to make. */
+	posture?: Posture;
 	/** Recorded foot targets, in athlete space. */
 	footTargets?: { point: V; pitch: number; yaw: number; roll?: number; contact: boolean }[];
 }
@@ -357,7 +363,7 @@ export function solvePose(input: PoseInput): Pose {
 	// is the line between the feet -- their own base. `sideways` and `backward` are both
 	// zero for an athlete running where they look, and every term below keyed on them
 	// is an exact no-op there.
-	const posture = postureOf(direction.x, direction.z);
+	const posture = input.posture ?? postureOf(direction.x, direction.z);
 	const { stride, run, sprint, duty } = gaitProfile(input.speed, posture);
 	const fullCycle = (input.cycle ?? input.distance / stride) + phaseOffset(input.id);
 	const phase = ((fullCycle % 1) + 1) % 1;
@@ -688,7 +694,14 @@ export function solvePose(input: PoseInput): Pose {
 	// contact flag is a step. The hips sit into the end of their own push and come back up
 	// with the flight, and `drop` goes back to being the safety net it is written as.
 	const sunk = M.clamp((ahead - Math.min(feet[0]!.dot(direction), feet[1]!.dot(direction))) / Math.max(.05, span), 0, 1);
+	// The compression is a RUNNING stance's, and `stance` is a running clock: it is read
+	// off how far a planted foot has travelled along the line of travel, and for a slide
+	// that line is the line between the feet, so the number it returns is not a phase of
+	// anything. Ungated, a defender's hips bobbed five centimetres to a clock that meant
+	// nothing, and a single frame with both feet up read as a whole stance ending. A slide
+	// and a backpedal are played out of `sink` instead, which is a crouch and not a cycle.
 	const runningHeight = RIG.standHip - .040 - mix(.046, .060, sprint) * Math.sin(Math.PI * stance ** .86)
+		* (1 - Math.max(posture.sideways, posture.backward))
 		- HIP_EXTEND * smooth(M.smoothstep(sunk, .70, 1)) * (1 - M.smoothstep(clearance, 0, SIT_CLEAR)) + flight;
 	// A slide and a backpedal are both played out of a sunk stance, and the ability to
 	// go back the other way on the next step is what the sinking buys. An athlete stood

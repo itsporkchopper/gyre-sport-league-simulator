@@ -1,5 +1,5 @@
 import { MathUtils as M, Vector3 as V } from "three";
-import { footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, stepLimit, STEP_REACH, TAKEOFF_LIFT, type Posture } from "./gait";
+import { ALIGNED, footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, stepLimit, STEP_REACH, TAKEOFF_LIFT, type Posture } from "./gait";
 interface TrackedPlayer { id: string; pos: { x: number; y: number }; visible: boolean; facing?: number; action?: string; vel?: { x: number; y: number };
  /** How far the athlete's hips are off their standing height, m: positive through a
   * leap, negative through the crouch that loads it and the absorption that lands it.
@@ -54,6 +54,16 @@ const LIFT_TAU=.07;
  * second carrying it -- which is long enough to throw an arm, because the pose keys the
  * leap's arms on this rate as well as on the height. */
 const LIFT_LIMIT=6;
+/** Which way an athlete is travelling relative to their facing is a direction, and a
+ * direction is exactly what a velocity does not have when it passes through zero -- and
+ * a slide that reverses passes through zero by definition. Read frame by frame,
+ * `sideways` went 1, 0, 1 across a hard cut, and the pose answered by dropping a
+ * defender's guard and pumping their arms for two frames: nine and a half metres a
+ * second of hand, the largest thing in the clip. The gait a body is IN does not change
+ * because its velocity crossed the origin, so the posture is settled over about a tenth
+ * of a second, which is short enough that opening the hips out of a slide still lands
+ * inside a couple of frames. */
+const POSTURE_TAU=.10;
 const up=new V(0,1,0);
 const delta=(a:number,b:number)=>((b-a+540)%360)-180;
 const cloneFoot=(f:TrackedFoot):TrackedFoot=>({...f,point:[...f.point]});
@@ -75,6 +85,7 @@ export class MotionTrack {
    const continuous=!!old && dt>0 && dt<2 && turn===this.turn && p.visible && old.player.visible && travel<=Math.max(.5,dt*12);
    const speed=continuous ? travel/dt:Math.hypot(p.vel?.x??0,p.vel?.y??0);
    let cycle=old?.frame.cycle??0,facing=continuous ? old.frame.facing:p.facing??0;
+   let posture:Posture=continuous ? old.frame.posture:ALIGNED;
    const count=continuous ? Math.max(1,Math.ceil(dt*120)):1, subDt=continuous ? dt/count:0;
    const samples:MotionFrame[]=continuous ? [{...old.frame,feet:old.frame.feet.map(cloneFoot)}]:[];
    // The engine's own velocity where it exists: differentiating position twice over a
@@ -99,7 +110,10 @@ export class MotionTrack {
     // Where the travel goes against the way the athlete is facing. A defender holding
     // an angle travels sideways with the chest square, and the gait that answers that
     // is a slide, not a run laid along the line of travel.
-    const posture=postureOf(direction.dot(rightAxis),-direction.dot(forwardAxis));
+    const instantPosture=postureOf(direction.dot(rightAxis),-direction.dot(forwardAxis));
+    const settle=continuous ? 1-Math.exp(-subDt/POSTURE_TAU):1;
+    posture={sideways:M.lerp(posture.sideways,instantPosture.sideways,settle),
+     backward:M.lerp(posture.backward,instantPosture.backward,settle)};
     if(continuous)accel.lerp(instant,1-Math.exp(-subDt/ACCEL_TAU));
     const lift=continuous ? M.lerp(oldLift,newLift,a):newLift;
     if(continuous)liftRate+=(liftInstant-liftRate)*(1-Math.exp(-subDt/LIFT_TAU));
@@ -222,7 +236,13 @@ export class MotionTrack {
       return target;
      };
      const overextended=new V(...foot.point).distanceTo(pos)>overCap;
-     if(foot.contact && ((pace>.12 && t>=plan.next) || overextended) && (profile.run>.5 || other.foot.contact || overextended)){
+     // A foot may leave before its partner is down only if this gait HAS a flight phase.
+     // Keyed on `run` instead, a slide -- whose duty cycle leaves no airtime at all --
+     // was allowed the occasional single frame with both feet up, and the pose read that
+     // frame as a stance ending: forty-five millimetres of pelvis up and back down again
+     // inside three frames, which is the largest thing in a defensive clip.
+     const airtime=1-2*profile.duty;
+     if(foot.contact && ((pace>.12 && t>=plan.next) || overextended) && (airtime>.02 || other.foot.contact || overextended)){
       const recovering=pace<=.12,stepProfile=recovering ? gaitProfile(1,posture):profile,stepPeriod=recovering ? .7:period;
       plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=t+stepPeriod*(1-stepProfile.duty);plan.yawFrom=foot.yaw;plan.pitchFrom=foot.pitch;plan.rollFrom=foot.roll;foot.contact=false;foot.step++;plan.target=clearOf(pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(reachCap,plan.stride*plan.duty*footLead(stepProfile.run,posture))*M.smoothstep(pace,0,.3)));
      }
