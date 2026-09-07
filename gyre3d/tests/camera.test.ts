@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PerspectiveCamera, Vector3 } from "three";
 import { CAMERA_LABELS, CAMERA_MODES, DIRECTOR_STYLES, Director, SHOTS, analyse, azimuthOf, chaseHeadingOf, countEventsAt, dirOf, frameShot, sceneOf } from "../src/camera";
 import type { DirectorStyle, Framing, Shot } from "../src/camera";
 import { makeMatch, openMatch } from "../src/match";
@@ -18,6 +19,21 @@ const finite = (f: Framing) => [...f.position, ...f.target, f.fov, f.stiffness].
 const distance = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
 
 describe("shot catalogue", () => {
+	it("keeps the Times Square court and central billboards in the landscape main frame", () => {
+		for (const pos of [{ x: 0, y: 0 }, { x: 17, y: 0 }, { x: -17, y: 0 }, { x: 0, y: 17 }, { x: 0, y: -17 }]) {
+			const framing = frameShot("broadcast", sceneOf(snapshot({}, { pos }), false, null), "times-square");
+			const camera = new PerspectiveCamera(framing.fov, 1.44, .1, 500);
+			camera.position.set(...framing.position); camera.lookAt(...framing.target); camera.updateMatrixWorld();
+			const landmarks = [new Vector3(0, 18, -81), new Vector3(0, 41, -81)];
+			for (let i = 0; i < 48; i++) landmarks.push(new Vector3(Math.sin(i * Math.PI / 24) * 18.8, .9, Math.cos(i * Math.PI / 24) * 18.8));
+			for (const point of landmarks) {
+				const projected = point.project(camera);
+				expect(Math.abs(projected.x)).toBeLessThan(.96);
+				expect(projected.y).toBeGreaterThan(-.8);
+				expect(projected.y).toBeLessThan(.96);
+			}
+		}
+	});
 	it("maps bearings onto the arena axes the renderer uses", () => {
 		expect(dirOf(0).map(v => Math.round(v * 1000) / 1000)).toEqual([0, 0, -1]);
 		expect(dirOf(90).map(v => Math.round(v * 1000) / 1000)).toEqual([1, 0, -0]);

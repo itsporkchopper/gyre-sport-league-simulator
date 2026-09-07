@@ -15,6 +15,9 @@
  */
 import * as T from "three";
 import { glowSprite } from "./textures";
+import type { ArenaId } from "../arenas/catalog";
+import { createCosmos } from "../arenas/cosmic-island";
+import { disposeObject } from "./dispose";
 
 /** Dusk above the roofline, warm sodium haze at the horizon behind the stands. */
 const SKY_ZENITH = new T.Color(0x0a1a25);
@@ -56,7 +59,7 @@ const SkyShader = {
  * that surrounds everything -- so a reflection in the brass points back at a
  * lamp that is really there.
  */
-function lightProbeScene() {
+function lightProbeScene(city = false) {
 	const scene = new T.Scene();
 	const emit = (color: number, intensity: number) => new T.MeshBasicMaterial({ color: new T.Color(color).multiplyScalar(intensity), side: T.BackSide });
 	const box = (material: T.Material, scale: [number, number, number], position: [number, number, number]) => {
@@ -64,7 +67,7 @@ function lightProbeScene() {
 		node.position.set(...position); scene.add(node); return node;
 	};
 	// The enclosing shell: dark, so nothing outside the venue leaks into a highlight.
-	box(emit(0x1a2f38, 0.55), [80, 46, 80], [0, 12, 0]);
+	box(emit(city ? 0x142746 : 0x1a2f38, 0.55), city ? [240, 240, 280] : [80, 46, 80], city ? [0, 80, 0] : [0, 12, 0]);
 	// Four overhead banks, matching the pylon ring the arena builds.
 	const lamp = new T.MeshBasicMaterial({ color: new T.Color(0xfff2d8).multiplyScalar(9) });
 	for (const [x, z] of [[-24, -24], [24, -24], [-24, 24], [24, 24]] as const) {
@@ -76,10 +79,16 @@ function lightProbeScene() {
 	floor.rotation.x = -Math.PI / 2; scene.add(floor);
 	const bowl = new T.Mesh(new T.CylinderGeometry(30, 30, 9, 40, 1, true), new T.MeshBasicMaterial({ color: new T.Color(0x2a3f4a).multiplyScalar(0.9), side: T.BackSide }));
 	bowl.position.y = 4; scene.add(bowl);
+	if (city) {
+		box(emit(0x7351ff, .9), [1, 35, 70], [-55, 25, 0]);
+		box(emit(0x22d8ef, 1.1), [1, 35, 70], [55, 25, 0]);
+		box(emit(0xfc4b79, .7), [30, 35, 1], [0, 25, -75]);
+	}
 	return scene;
 }
 
 export interface ArenaEnvironment {
+	setArena(arena: ArenaId): void;
 	/** Advance the lamp flares; they breathe very slightly so a still frame is not dead. */
 	update(elapsedSec: number): void;
 	/** Resize the key's shadow map when the render tier changes. */
@@ -93,7 +102,7 @@ export function installEnvironment(scene: T.Scene, renderer: T.WebGLRenderer): A
 
 	const sky = new T.Mesh(
 		new T.SphereGeometry(150, 40, 24),
-		new T.ShaderMaterial({ ...SkyShader, side: T.BackSide, depthWrite: false, fog: false, toneMapped: false }),
+		new T.ShaderMaterial({ ...SkyShader, uniforms: T.UniformsUtils.clone(SkyShader.uniforms), side: T.BackSide, depthWrite: false, fog: false, toneMapped: false }),
 	);
 	sky.renderOrder = -1;
 	scene.add(sky);
@@ -155,7 +164,39 @@ export function installEnvironment(scene: T.Scene, renderer: T.WebGLRenderer): A
 		scene.add(flare); flares.push(flare);
 	}
 
+	let cosmos: T.Group | null = null;
+	let cityTarget: T.WebGLRenderTarget | null = null;
+	const billboardFill = new T.Group();
+	for (const [color, x, z] of [[0xad68ff, -38, 0], [0x27d4ff, 38, -12], [0xfa597f, 0, -40]]) {
+		const light = new T.PointLight(color, 900, 90, 2);
+		light.position.set(x!, 16, z!); billboardFill.add(light);
+	}
+	billboardFill.visible = false; scene.add(billboardFill);
 	return {
+		setArena(arena: ArenaId) {
+			const cosmic = arena === "cosmic-island";
+			const city = arena === "times-square";
+			if (city && !cityTarget) {
+				const generator = new T.PMREMGenerator(renderer);
+				const cityProbe = lightProbeScene(true);
+				cityTarget = generator.fromScene(cityProbe, .04);
+				disposeObject(cityProbe); generator.dispose();
+			}
+			scene.environment = city && cityTarget ? cityTarget.texture : target.texture;
+			billboardFill.visible = city;
+			if (cosmic && !cosmos) { cosmos = createCosmos(); scene.add(cosmos); }
+			if (cosmos) cosmos.visible = cosmic;
+			sky.visible = !cosmic;
+			for (const flare of flares) flare.visible = !cosmic && !city;
+			sky.scale.setScalar(city ? 3 : 1);
+			sky.material.uniforms.uZenith!.value.set(city ? 0x06132f : SKY_ZENITH);
+			sky.material.uniforms.uHorizon!.value.set(city ? 0x173659 : SKY_HORIZON);
+			sky.material.uniforms.uGlow!.value.set(city ? 0x25517b : SKY_GLOW);
+			scene.fog = cosmic ? null : new T.FogExp2(city ? 0x102340 : 0x14262f, city ? .0015 : .0078);
+			key.intensity = city ? 2.3 : 3.1;
+			fill.color.set(city ? 0x8edbff : cosmic ? 0x9db8ff : 0xb9dcff);
+			rim.color.set(city ? 0xea92d7 : cosmic ? 0xc0a2ff : 0xffd9a8);
+		},
 		update(elapsedSec: number) {
 			// Arc lamps are not perfectly steady; a fraction of a percent of drift,
 			// at four beats that never line up, keeps a held frame alive.
@@ -173,6 +214,8 @@ export function installEnvironment(scene: T.Scene, renderer: T.WebGLRenderer): A
 			key.shadow.map = null;
 		},
 		dispose() {
+			cityTarget?.dispose(); scene.remove(billboardFill);
+			if (cosmos) { scene.remove(cosmos); disposeObject(cosmos); }
 			target.dispose();
 			sky.geometry.dispose(); (sky.material as T.Material).dispose();
 			flareMaterial.dispose();

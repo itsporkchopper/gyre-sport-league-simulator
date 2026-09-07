@@ -2,7 +2,10 @@
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import * as G from "../../src/geometry/constants";
-import { brushedMetal, concreteRoughness, courtBump, courtRoughness, glowSprite, ribbonStrip } from "./render/textures";
+import { brushedMetal, concreteRoughness, courtBump, courtDecal, courtRoughness, glowSprite, ribbonStrip } from "./render/textures";
+import type { ArenaId } from "./arenas/catalog";
+import { loadCosmicIsland } from "./arenas/cosmic-island";
+import { loadTimesSquare } from "./arenas/times-square";
 
 /** Fixtures of the building. Club colors are not here: a shirt belongs to a club, not to a side -- see `kit.ts`. */
 export const palette = { chalk: 0xe9eee9, brass: 0xdfbd75 };
@@ -25,6 +28,38 @@ export function label(text: string, color = "#e9eee9", width = 2) {
 	sprite.scale.set(width, width / 2, 1); return sprite;
 }
 /**
+ * A bowl of three thousand people who never move reads as a model of a crowd
+ * rather than as a crowd: every seat is full and nothing in the building is
+ * alive. Breathing is the smallest motion that says otherwise, and it is the
+ * one motion a seated spectator always has. It cannot be posed on the CPU --
+ * rewriting three thousand instance matrices a frame would spend on the crowd
+ * alone more than the instanced bowl was built to save -- so the breath is a
+ * vertex shader: one shared clock uniform, and each spectator's rate and phase
+ * hashed out of their own seat position, which the instance matrix already
+ * carries. A torso and its head hash the same seed, so the head rides the chest
+ * instead of drifting off it, and a clock that never advances is byte-identical
+ * to no breath at all.
+ */
+export function installBreath(mat: T.Material, clock: { value: number }, swell: number) {
+	mat.onBeforeCompile = shader => {
+		shader.uniforms.crowdClock = clock;
+		shader.uniforms.crowdSwell = { value: swell };
+		shader.vertexShader = `uniform float crowdClock;\nuniform float crowdSwell;\n${shader.vertexShader}`.replace("#include <begin_vertex>", `#include <begin_vertex>
+		#ifdef USE_INSTANCING
+			// The seat is the seed: fixed for the night, and shared by the two meshes
+			// that make up one spectator, which is what keeps a head on its shoulders.
+			float seed = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
+			// Ten to fifteen breaths a minute, and no two neighbours on the same one:
+			// a bowl breathing in step is a worse artefact than a bowl not breathing.
+			float breath = sin(crowdClock * (1.02 + seed * 0.58) + seed * 6.283185);
+			// The chest fills and the whole body rises with it. The head takes only the
+			// rise -- a skull that swelled with the ribs would read as a balloon.
+			transformed.y += breath * 0.016;
+			transformed.xz *= 1.0 + breath * crowdSwell;
+		#endif`);
+	};
+}
+/**
  * How much venue to build. `lean` is not a lower-quality version of the same
  * arena -- it is a smaller one: no upper tier, no roof, no fascia board. It
  * exists because the same capability probe that picks the render tier also
@@ -32,10 +67,20 @@ export function label(text: string, color = "#e9eee9", width = 2) {
  * metre of bowl in fill rate, whether or not any post-processing is running.
  */
 export type ArenaDetail = "full" | "lean";
+/**
+ * What the floor is dressed for. A regular-season court is the absence of a
+ * decal rather than a decal that paints nothing, so `regular` adds no mesh at
+ * all and the venue is byte-identical to the one that existed before there was
+ * a postseason to dress for.
+ */
+export type CourtOccasion = "regular" | "playoffs" | "finals";
 
-export function createArena(scene: T.Scene, detail: ArenaDetail = "full") {
+export function createArena(scene: T.Scene, detail: ArenaDetail = "full", arenaId: ArenaId = "foundry") {
 	const full = detail === "full";
-	const arena = new T.Group(); scene.add(arena);
+	const cosmic = arenaId === "cosmic-island";
+	const city = arenaId === "times-square";
+	const outdoor = cosmic || city;
+	const arena = new T.Group(); arena.name = arenaId; scene.add(arena);
 	// Matte, and deliberately a shade under paper white: a lit white line seen
 	// square-on from the skycam was clearing the bloom threshold and reading as
 	// neon tube rather than as chalk.
@@ -47,13 +92,13 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full") {
 	// the environment, and this venue's environment is dark, so a metalness near
 	// one turned the Keep into a grey drum. Two thirds metal keeps the alloy warm.
 	const brass = material(palette.brass, { metalness: 0.66, roughness: 0.36, roughnessMap: brushedMetal(), envMapIntensity: 2.1 });
-	mesh(new T.CylinderGeometry(26.5, 27, 0.8, 160), dark, arena, [0, -0.48, 0]);
+	if (!outdoor) mesh(new T.CylinderGeometry(26.5, 27, 0.8, 160), dark, arena, [0, -0.48, 0]);
 	// A sealed sports floor is neither matte nor a mirror: a low base roughness
 	// broken up by the baked grain gives it the broad, travelling sheen.
-	mesh(new T.CylinderGeometry(G.PITCH_RADIUS_M, G.PITCH_RADIUS_M, 0.12, 160), material(0x29515a, {
+	mesh(new T.CylinderGeometry(G.PITCH_RADIUS_M, G.PITCH_RADIUS_M, 0.12, 160), material(city ? 0x203c50 : cosmic ? 0x505965 : 0x29515a, {
 		roughness: 0.5, roughnessMap: courtRoughness(), bumpMap: courtBump(), bumpScale: 0.06, envMapIntensity: 0.9,
 	}), arena, [0, -0.065, 0]);
-	for (let r = 3; r < 18; r += 3) floorRing(arena, r, r + 1.5, material(0x2b545c, { roughness: 0.52, roughnessMap: courtRoughness(), envMapIntensity: 0.9 }));
+	if (!outdoor) for (let r = 3; r < 18; r += 3) floorRing(arena, r, r + 1.5, material(0x2b545c, { roughness: 0.52, roughnessMap: courtRoughness(), envMapIntensity: 0.9 }));
 	floorRing(arena, 0, G.COLLAR_RADIUS_M, material(0x864d47), 0.024);
 	// Crosshatching is confined to the forbidden Collar, not the playable Ring.
 	for (let x = -1.2; x <= 1.2; x += 0.3) {
@@ -63,7 +108,7 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full") {
 	for (const r of [G.COLLAR_RADIUS_M, G.RING_RADIUS_M, G.CINDER_RADIUS_M]) floorRing(arena, r - 0.04, r + 0.04, chalk, 0.032);
 	for (let i = 0; i < 72; i++) floorRing(arena, G.VERGE_RADIUS_M - 0.04, G.VERGE_RADIUS_M + 0.04, chalk, 0.032, i * Math.PI / 36, Math.PI / 60);
 	// Coping is continuous; gates are colored arcs, never holes in the wall.
-	const wall = mesh(new T.CylinderGeometry(18.16, 18.16, G.COPING_HEIGHT_M, 160, 1, true), material(0x46636a, { side: T.DoubleSide }), arena, [0, G.COPING_HEIGHT_M / 2, 0]);
+	const wall = mesh(new T.CylinderGeometry(18.16, 18.16, G.COPING_HEIGHT_M, 160, 1, true), material(outdoor ? 0x274361 : 0x46636a, { side: T.DoubleSide }), arena, [0, G.COPING_HEIGHT_M / 2, 0]);
 	wall.castShadow = false;
 	floorRing(arena, 18, 18.32, brass, G.COPING_HEIGHT_M);
 	for (const bearing of [0, Math.PI]) {
@@ -75,6 +120,20 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full") {
 		const sign = mesh(new T.PlaneGeometry(1.4, 0.7), new T.MeshBasicMaterial({ map: textTexture(String(i), "#cad9d7", 180), transparent: true }), arena, [Math.sin(angle) * 17.5, 0.045, -Math.cos(angle) * 17.5]);
 		sign.rotation.set(-Math.PI / 2, 0, -angle);
 	}
+	let updateVenue = (_elapsedSec: number) => {};
+	const scenery = cosmic ? loadCosmicIsland(arena) : city ? loadTimesSquare(arena) : null;
+	if (outdoor) {
+		// Close the narrow gap between the live coping and the Blender promenade.
+		floorRing(arena, 18.32, 18.86, material(0x293e57), 0);
+		const panels = new T.InstancedMesh(new T.BoxGeometry(.86, .86, .42), material(0x274361, { roughness: .58 }), 128);
+		const place = new T.Object3D();
+		for (let i = 0; i < 128; i++) {
+			const angle = i * Math.PI * 2 / 128;
+			place.position.set(Math.sin(angle) * 18.4, .44, Math.cos(angle) * 18.4);
+			place.rotation.y = angle; place.updateMatrix(); panels.setMatrixAt(i, place.matrix);
+		}
+		panels.receiveShadow = true; arena.add(panels);
+	} else {
 	// Two tiers, not one. A single five-row ring left the top two thirds of every
 	// wide shot as empty background; a venue that continues upward past the frame
 	// edge is most of the difference between a model and a televised arena. The
@@ -107,8 +166,14 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full") {
 	}
 	seats.count = seat; arena.add(seats);
 	const backs = new T.InstancedMesh(new T.BoxGeometry(0.48, 0.46, 0.1), material(0x6c8187), seat);
-	const crowd = new T.InstancedMesh(new T.CylinderGeometry(0.16, 0.20, 0.45, 6), material(0xffffff), seat);
-	const heads = new T.InstancedMesh(new T.SphereGeometry(0.115, 6, 5), material(0xffffff), seat);
+	// Torsos and heads breathe; the seat backs behind them do not. Both spectator
+	// materials read one clock, so the bowl advances with a single assignment.
+	const crowdClock = { value: 0 };
+	const torsoMaterial = material(0xffffff), headMaterial = material(0xffffff);
+	installBreath(torsoMaterial, crowdClock, 0.026);
+	installBreath(headMaterial, crowdClock, 0);
+	const crowd = new T.InstancedMesh(new T.CylinderGeometry(0.16, 0.20, 0.45, 6), torsoMaterial, seat);
+	const heads = new T.InstancedMesh(new T.SphereGeometry(0.115, 6, 5), headMaterial, seat);
 	const seatMatrix = new T.Matrix4(); let person = 0;
 	for (let i = 0; i < seat; i++) {
 		seats.getMatrixAt(i, seatMatrix); seatMatrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
@@ -213,6 +278,28 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full") {
 		for (const part of trussParts) part.dispose();
 		if (truss) mesh(truss, steel, arena).castShadow = false;
 	}
+	updateVenue = elapsedSec => {
+		ribbonTexture.offset.x = (elapsedSec / 80) % 1;
+		if (fasciaTexture) fasciaTexture.offset.x = 1 - (elapsedSec / 125) % 1;
+		crowdClock.value = elapsedSec;
+	};
+	}
+	// Postseason dress is hung on the arena, not built into it: the franchise plays
+	// a whole season through one venue, and the occasion changes from fixture to
+	// fixture while the building does not.
+	let occasion: CourtOccasion = "regular";
+	let decal: T.Mesh | null = null;
+	function setOccasion(next: CourtOccasion) {
+		if (next === occasion) return;
+		occasion = next;
+		if (decal) { arena.remove(decal); decal.geometry.dispose(); (decal.material as T.Material).dispose(); decal = null; }
+		if (next === "regular") return;
+		// Above the floor rings and below the chalk. The Collar, Ring, Cinder and
+		// Verge lines are laws of the game; paint that covered them would be paint
+		// that changed the court, and the depth test is what enforces that here.
+		decal = mesh(new T.CircleGeometry(G.PITCH_RADIUS_M, 128), new T.MeshBasicMaterial({ map: courtDecal(next), transparent: true, depthWrite: false }), arena, [0, 0.026, 0]);
+		decal.rotation.x = -Math.PI / 2; decal.castShadow = decal.receiveShadow = false;
+	}
 	const keep = new T.Group(); arena.add(keep);
 	mesh(new T.CylinderGeometry(0.91, 0.95, 0.12, 64), dark, keep, [0, 0.06, 0]);
 	// Shell panels leave real openings in the Window and Spout sectors.
@@ -248,17 +335,19 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full") {
 	}
 	for (const geometry of geometries) geometry.dispose();
 	return {
-		keep, guide, cone, haloLit,
+		root: arena, keep, guide, cone, haloLit, setOccasion,
+		ready: scenery?.ready ?? Promise.resolve(),
+		dispose() { scenery?.dispose(); },
 		/** Presentation-only motion. Reads no engine state and writes none back. */
 		update(elapsedSec: number) {
 			// One full pass of the strip every eighty seconds: readable, never a
 			// distraction, and slow enough that a paused frame looks composed.
 			// The Halo's lit sector is not decoration -- it reads against the Window --
 			// so nothing here touches it. Only the boards move.
-			ribbonTexture.offset.x = (elapsedSec / 80) % 1;
+			updateVenue(elapsedSec);
 			// The fascia runs the other way: two boards scrolling in step would read
 			// as one long strip wrapped twice rather than as two separate rings.
-			if (fasciaTexture) fasciaTexture.offset.x = 1 - (elapsedSec / 125) % 1;
+			// The crowd's own breath, driven off the same clock and posed on the GPU.
 		},
 	};
 }

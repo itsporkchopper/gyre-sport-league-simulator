@@ -12,7 +12,9 @@ import type { MatchEvent, MatchSnapshot, MatchSpec } from "./match";
 import { installEnvironment } from "./render/environment";
 import type { ArenaEnvironment } from "./render/environment";
 import { RenderPipeline, defaultRenderTier } from "./render/pipeline";
-import { isSharedTexture } from "./render/textures";
+import { disposeObject } from "./render/dispose";
+import { arenaName, normalizeArena } from "./arenas/catalog";
+import type { ArenaId } from "./arenas/catalog";
 import type { RenderTier } from "./render/pipeline";
 
 export type { CameraMode, DirectorStyle, ReplayRequest, Shot };
@@ -36,6 +38,8 @@ export class Viewer {
 	private renderer: T.WebGLRenderer;
 	private controls: OrbitControls;
 	private arena: ReturnType<typeof createArena>;
+	private arenaId: ArenaId = "foundry";
+	private arenaStatus: HTMLDivElement;
 	private athletes = new Map<string, Athlete>();
 	private ball: T.Mesh;
 	private ballMarker: T.Mesh;
@@ -81,6 +85,11 @@ export class Viewer {
 		this.renderer.domElement.setAttribute("aria-label", "Live three-dimensional Gyre arena. Select a player using the match center, or drag in orbit camera.");
 		this.renderer.domElement.setAttribute("role", "img");
 		element.append(this.renderer.domElement);
+		this.arenaStatus = document.createElement("div");
+		this.arenaStatus.setAttribute("role", "status");
+		this.arenaStatus.style.cssText = "position:absolute;left:16px;bottom:72px;z-index:3;padding:8px 12px;border-radius:6px;background:#101b2eed;color:#e7edf7;font:13px system-ui;pointer-events:none";
+		this.arenaStatus.hidden = true; element.append(this.arenaStatus);
+		element.dataset.arena = "foundry"; element.dataset.arenaStatus = "ready";
 		this.environment = installEnvironment(this.scene, this.renderer);
 		const startingTier = tier ?? defaultRenderTier(this.renderer);
 		// The bowl is built once, so its size follows the tier the machine starts
@@ -126,10 +135,33 @@ export class Viewer {
 	get activeRenderTier(): RenderTier { return this.pipeline.tier; }
 	/** Freeze the grain so a screenshot of a paused broadcast repeats exactly. */
 	set animateGrain(animate: boolean) { this.pipeline.animateGrain = animate; }
+	private setArena(id: ArenaId) {
+		if (id === this.arenaId) return;
+		this.arena.dispose(); this.scene.remove(this.arena.root); disposeObject(this.arena.root);
+		this.arenaId = id;
+		this.camera.far = id === "foundry" ? 160 : 500; this.camera.updateProjectionMatrix();
+		this.environment.setArena(id);
+		const arena = this.arena = createArena(this.scene, this.activeRenderTier === "plain" ? "lean" : "full", id);
+		this.element.dataset.arena = id; this.element.dataset.arenaStatus = "loading";
+		this.renderer.domElement.setAttribute("aria-label", `Live three-dimensional Gyre match at ${arenaName(id)}. Select a player using the match center, or drag in orbit camera.`);
+		this.arenaStatus.textContent = `Loading ${arenaName(id)}…`;
+		this.arenaStatus.hidden = id === "foundry";
+		void arena.ready.then(() => {
+			if (this.disposed || this.arena !== arena) return;
+			this.element.dataset.arenaStatus = "ready"; this.arenaStatus.hidden = true;
+		}).catch(() => {
+			if (this.disposed || this.arena !== arena) return;
+			this.element.dataset.arenaStatus = "error";
+			this.arenaStatus.textContent = "The arena scenery could not load. The match can continue; reopen the broadcast to retry.";
+			this.arenaStatus.hidden = false;
+		});
+	}
 	setMatch(spec: MatchSpec) {
+		this.setArena(normalizeArena(spec.arena));
 		for (const athlete of this.athletes.values()) { this.scene.remove(athlete.root); disposeObject(athlete.root); }
 		this.athletes.clear(); this.trailPoints = []; this.selected = null;
 		this.director = new Director(this.director.style); this.pendingCut = true;
+		this.arena.setOccasion(spec.occasion ?? "regular");
 		// A league request carries no shirt numbers -- only the exhibition builder stamps
 		// them -- so the roster position stands in, exactly as the roster panel does it.
 		// Reading `number!` off the request printed "undefined" on every franchise shirt.
@@ -175,7 +207,7 @@ export class Viewer {
 				scene.chaseHeading = this.chaseHeading;
 			}
 		} else this.chaseHeading = Number.NaN;
-		const framing = frameShot(shot, scene);
+		const framing = frameShot(shot, scene, this.arenaId);
 		const position = new T.Vector3(...framing.position), target = new T.Vector3(...framing.target);
 		// No shot places the lens inside the Keep or under the court; this guards the eased path between two shots.
 		if (position.y < 0.3) position.y = 0.3;
@@ -227,22 +259,8 @@ export class Viewer {
 	}
 	dispose() {
 		this.disposed = true; this.resize.disconnect(); this.controls.dispose();
+		this.arena.dispose(); this.arenaStatus.remove();
 		this.pipeline.dispose(); this.environment.dispose();
 		disposeObject(this.scene); this.renderer.dispose(); this.renderer.domElement.remove();
 	}
-}
-function disposeObject(root: T.Object3D) {
-	root.traverse(node => {
-		const renderable = node as T.Mesh;
-		renderable.geometry?.dispose();
-		if (renderable.material) for (const mat of Array.isArray(renderable.material) ? renderable.material : [renderable.material]) {
-			const standard = mat as T.MeshStandardMaterial;
-			// The baked maps outlive any one viewer; disposing them here would hand
-			// the next mount a texture whose GPU resource is gone. See `isSharedTexture`.
-			for (const map of [standard.map, standard.roughnessMap, standard.bumpMap, standard.emissiveMap]) {
-				if (map && !isSharedTexture(map)) map.dispose();
-			}
-			mat.dispose();
-		}
-	});
 }

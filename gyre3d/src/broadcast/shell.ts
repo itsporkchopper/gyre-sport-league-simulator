@@ -1,3 +1,4 @@
+import { arenaName } from "../arenas/catalog";
 /**
  * There used to be two broadcasts. The standalone page carried the whole
  * television presentation - scorebug, venue line, auto director, match centre,
@@ -171,7 +172,7 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 		ready(next) {
 			spec = next; viewer?.setMatch(next); renderRosters();
 			const turnSeconds = next.request.ruleset?.turnSeconds ?? 900;
-			const venue = next.request.venue?.name ?? "The Foundry";
+			const venue = next.arena ? arenaName(next.arena) : next.request.venue?.name ?? "The Foundry";
 			text("venue-label", venue); text("intro-label", `Gyre at ${venue}`);
 			text("format-label", turnSeconds === 900 ? "Regulation match" : `Exhibition · ${Math.round(turnSeconds / 60)}-minute Turns`);
 			for (const side of ["home", "away"] as const) {

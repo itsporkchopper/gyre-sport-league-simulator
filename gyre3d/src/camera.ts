@@ -14,6 +14,7 @@
  * renderer code, so it runs and is tested on plain Node.
  */
 import type { MatchEvent, MatchSnapshot } from "./match";
+import type { ArenaId } from "./arenas/catalog";
 import { toWorld } from "./playback";
 import { COPING_HEIGHT_M, KEEP_RADIUS_M, KEEP_ROOF_HEIGHT_M, PITCH_RADIUS_M, RING_RADIUS_M, VERGE_RADIUS_M, WINDOW_HEIGHT_M, WINDOW_SILL_M } from "../../src/geometry/constants";
 
@@ -137,10 +138,14 @@ const followOffset = (scene: SceneInfo, actor: SceneActor, distance: number, hei
 };
 
 /** Framing for one shot. Every branch returns finite numbers with the camera above the court. */
-export function frameShot(shot: Shot, scene: SceneInfo): Framing {
+export function frameShot(shot: Shot, scene: SceneInfo, arena: ArenaId = "foundry"): Framing {
 	const k = scene.portrait ? 1.4 : 1;
 	const ball = ballOr(scene);
 	const ground = withY(ball, 0);
+	// The city's main mount includes the billboard canyon above the whole court.
+	if (shot === "broadcast" && arena === "times-square" && !scene.portrait) {
+		return frame([7, 16, 49], [ground[0] * .1, 6, -7 + ground[2] * .1], 50, 1.3);
+	}
 	switch (shot) {
 		case "broadcast": return frame(scale([27, 23, 33], k), scale(ground, 0.22), 40, 1.3);
 		case "reverse": return frame(scale([-27, 23, -33], k), scale(ground, 0.22), 40, 1.3);
@@ -150,14 +155,14 @@ export function frameShot(shot: Shot, scene: SceneInfo): Framing {
 		case "ball": return frame(add(ball, scale([12, 10, 15], k)), ball, 40, 3.5);
 		case "player": {
 			const actor = subjectOf(scene);
-			if (!actor) return frameShot("broadcast", scene);
+			if (!actor) return frameShot("broadcast", scene, arena);
 			// Lead a running subject slightly so the frame arrives where they are going.
 			const head = withY(add(actor.pos, scale(actor.vel, 0.35)), 1);
 			return frame(add(head, scale([6, 3.5, 7], k)), head, 40, 3.5);
 		}
 		case "warden": {
 			const warden = defendingWarden(scene);
-			if (!warden) return frameShot("player", scene);
+			if (!warden) return frameShot("player", scene, arena);
 			// Over the Warden's shoulder, framing what they are defending: the line runs from the ball through
 			// the Warden, so the frame moves with the ball rather than with the Warden's turning head.
 			const toward = scene.ball ? [scene.ball[0] - warden.pos[0], 0, scene.ball[2] - warden.pos[2]] as Vec3 : dirOf(chaseHeadingOf(warden));
@@ -168,7 +173,7 @@ export function frameShot(shot: Shot, scene: SceneInfo): Framing {
 		}
 		case "chase": {
 			const actor = subjectOf(scene);
-			return actor ? followOffset(scene, actor, 7.5, 3.4, k) : frameShot("ball", scene);
+			return actor ? followOffset(scene, actor, 7.5, 3.4, k) : frameShot("ball", scene, arena);
 		}
 		case "courtside": {
 			// Behind the boards at the ball's side of the arena, offset so the shot looks across the court.
