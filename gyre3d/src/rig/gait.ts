@@ -139,8 +139,13 @@ export function sampleFoot(phase: number, speed: number, posture: Posture = ALIG
  // trailing leg -- the ankle rises as the heel does, and a flat foot half a metre
  // behind is one the leg cannot reach from any height a walker's hips are ever at.
  const heelOff = M.lerp(.42, .55, run);
+ // A swing foot leaves the floor pushed off and comes back to the ankle it will land on
+ // early, not at the last moment. Taken to the strike over the whole swing, the ankle is
+ // still forty degrees of point at the middle of it -- both feet of a flight phase
+ // held like a dancer's -- when what an ankle does is recover to neutral while the knee
+ // is still coming through, and spend the rest of the swing carrying the toe up.
  const pitch = speed < .01 ? 0 : contact ? strike*(1-M.smoothstep(stance,0,.22)) - push*M.smoothstep(stance,heelOff,1)
-  : M.lerp(-push,strike,M.smoothstep(u,.18,1));
+  : M.lerp(-push,strike,M.smoothstep(u,.08,.60));
  // Positive is inversion: the outside edge of the foot goes down. A stride lands on the
  // lateral border and pronates flat over the first third of the stance, and leaves off
  // the inside of the forefoot, which is a small inversion again at toe-off. A foot that
