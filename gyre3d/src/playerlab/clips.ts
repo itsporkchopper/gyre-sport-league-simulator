@@ -3,7 +3,8 @@ import { Vector3 } from "three";
 import type { PlayerAction } from "../../../src/engine/live";
 import { gaitProfile, phaseOffset } from "../rig/gait";
 import { BALL_GATHER_SECONDS, BALL_HAND_HEIGHT } from "../../../src/engine/positional/constants";
-import { sampleGather } from "../../../src/engine/positional/ballMotion";
+import { sampleGather, sampleTrajectory, trajectorySegment } from "../../../src/engine/positional/ballMotion";
+import { contestOf } from "../rig/contest";
 import type { PoseInput } from "../rig/pose";
 
 interface Clip { label: string; action: PlayerAction; speed: number; duration: number; description: string }
@@ -45,7 +46,15 @@ export const CLIPS: Record<string, Clip> = {
  lowGather: { ...actions.hold, label: "Low gather", duration: 1, description: "Ground pickup from 9 cm, rising to the normal hold. Pause at the start to inspect the crouch." },
  wideGather: { ...actions.hold, label: "Wide gather", duration: 1, description: "A 1.145 m ground reach observed in foundry-01 at 362.3 s. Ball coordinates stay fixed; the whole body reaches." },
  highGather: { ...actions.hold, label: "High gather", duration: 1, description: "Gather from 1.875 m, matching the high-ball case found in recorded matches." },
+ contest: { label: "Contest a ball in flight", action: "idle", speed: 0, duration: 1,
+  description: "A ball crossing the athlete at head height, half a metre to one side, arriving at .5 s. The hands go up to meet it and come down after it, read off the published trajectory rather than off the engine's ruling -- which is the only anticipation the engine makes possible, and the reason nobody on the floor used to react to a ball in the air at all." },
+ contestRun: { label: "Contest on the move", action: "run", speed: 4, duration: 1,
+  description: "The same ball, taken by an athlete already running. The reach has to arrive over the arm swing rather than replace it." },
 };
+/** The lab's own ball for a contest: a pass crossing the athlete at head height and
+ * arriving at half a second, in the engine's own frame and read with the engine's own
+ * sampler, so the lab and the broadcast are looking at exactly the same thing. */
+const CONTEST_LANE = [trajectorySegment({ x: 3, y: -.55 }, { x: -3, y: -.55 }, 0, 1, 1.75, 1.55, 0)];
 export function sampleClip(clipId: string, time: number, speed: number, id: string): { input: PoseInput; ball?: Vector3; held: boolean; position?: Vector3; heading?: number } {
  if(clipId in SCENARIOS)return sampleScenario(clipId,time,speed,id);
  const clip = CLIPS[clipId] ?? CLIPS.idle!;
@@ -59,6 +68,15 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
   // The ball is exactly where the engine's gather says at the catch; the carry offset
   // arrives with the gather rather than snatching the ball out of it. See rig/carry.ts.
   input.gather=Math.min(1,time/BALL_GATHER_SECONDS);
+ }
+ if (clipId === "contest" || clipId === "contestRun") {
+  // Read exactly as the broadcast reads it: `contestOf` off the published trajectory,
+  // with the athlete at the origin of the engine's own frame.
+  const found = contestOf(CONTEST_LANE, time, { x: 0, y: 0 });
+  const at = sampleTrajectory(CONTEST_LANE, Math.min(1, Math.max(0, time)));
+  ball = new Vector3(at.pos.x, at.height, -at.pos.y);
+  if (found) { input.contest = found.reach; input.contact = new Vector3(found.at.x, found.height, -found.at.y); }
+  input.lookAt = ball;
  }
  if (clip.action === "block") {
   // A block is a play on a particular ball, so the lab has to show one. It crosses the
@@ -86,6 +104,7 @@ export function keyframes(id:string,speed:number,player=""):{label:string;time:n
  if(id.endsWith("Gather")) return [{label:"Contact",time:0},{label:"Absorb",time:BALL_GATHER_SECONDS*.4},{label:"Hold",time:BALL_GATHER_SECONDS}];
  if(["pass","wallPass","shot","releaseRecover"].includes(id)) return [{label:"Release",time:0},{label:"Follow-through",time:.12},{label:"Recover",time:.25},{label:"Ready",time:.35}];
  if(id==="block") return [{label:"Contact",time:0},{label:"Recoil",time:.1},{label:"Ready",time:.25}];
+ if(id==="contest"||id==="contestRun") return [{label:"Reads it",time:.26},{label:"Reaching",time:.40},{label:"At the ball",time:.50},{label:"Gone",time:.62},{label:"Ready",time:.75}];
  if(speed<.01) return [{label:"Neutral",time:0}];
  const {stride,duty,run}=gaitProfile(speed), period=stride/speed;
  const marks=run>.5 ? [["Left contact",0],["Compression",duty/2],["Toe-off",duty],["Flight",(duty+.5)/2],["Right contact",.5]] as const : [["Left contact",0],["Loading",.08],["Passing",.3],["Right contact",.5],["Toe-off",duty]] as const;

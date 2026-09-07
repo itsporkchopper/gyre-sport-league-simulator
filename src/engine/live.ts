@@ -29,7 +29,7 @@ export interface MatchSnapshot {
 		visible: boolean;
 		carrier: string | null;
 		gather: Extract<BallState, { kind: "held" }>["gather"] | null;
-		flight: Pick<FlightState, "purpose" | "by" | "intended" | "releaseT" | "arriveT" | "timeBase" | "trajectory" | "touch"> | null;
+		flight: Pick<FlightState, "purpose" | "by" | "intended" | "releaseT" | "arriveT" | "timeBase" | "trajectory" | "touch" | "hands"> | null;
 	};
 	players: { id: string; side: Side; pos: Vec2; vel: Vec2; onPitch: boolean; visible: boolean; isWarden: boolean; mode: PlayerMode; facing: number; action: PlayerAction;
 		/** How far this athlete's hips are off the floor, m (6.5). Zero for anyone on it,
@@ -166,6 +166,13 @@ export const snapshotOf = (s: MatchState): MatchSnapshot => {
 			gather: b.kind === "held" && b.gather ? structuredClone(b.gather) : null,
 			flight: b.kind === "flight" ? structuredClone({
 				purpose: b.purpose, by: b.by, intended: b.intended, releaseT: b.releaseT, arriveT: b.arriveT,
+				// When each athlete's hand may start moving toward this ball -- their own
+				// reaction time, which the engine computes at the release and reads back when
+				// the contact resolves. The presentation needs it for the same reason the
+				// resolver does: an arm that starts before the athlete has read the ball is
+				// a body that knew, and an arm that starts at the touch is one that did not
+				// react at all. See `gyre3d/src/rig/contest.ts`.
+				...(b.hands ? { hands: { ...b.hands } } : {}),
 				...(b.timeBase ? { timeBase: b.timeBase } : {}), ...(b.trajectory ? { trajectory: b.trajectory } : {}),
 				...(b.touch ? { touch: b.touch } : {}),
 			}) : null,

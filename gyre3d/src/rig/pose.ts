@@ -52,9 +52,15 @@ export interface PoseInput {
 	 * blocker keep their own looks and everyone else on the floor watches the play
 	 * instead of staring down their own heading. */
 	lookAt?: V;
-	/** The ball being contested, in athlete space, for a block. Absent means the
-	 * engine gave no touch to reach for and the athlete plays a generic guard. */
+	/** The ball being contested, in athlete space. Absent means there is no ball to
+	 * reach for and the athlete plays a generic guard. */
 	contact?: V;
+	/** How far into a reach for a ball still in the air the athlete is, 0 before they
+	 * have begun and 1 with the hand at it -- see `rig/contest.ts`. Absent is an athlete
+	 * with nothing coming at them, and every term keyed on it is an exact no-op there.
+	 * The engine's own ruled touch is a separate and later curve; the two take whichever
+	 * is asking for more. */
+	contest?: number;
 	/** How tired the athlete is, 0 fresh and 1 spent, from the engine. It already reaches
 	 * the picture indirectly -- the fatigue speed cap slows a tired athlete and the rig
 	 * draws the slower gait -- but a tired body does not simply move slower: it carries
@@ -534,8 +540,14 @@ export function solvePose(input: PoseInput): Pose {
 	// went from a ready stance to fully overhead between two frames -- a hundred and
 	// fifty metres a second of hand, which is the largest single jump anywhere in the
 	// rig. They go up fast, because that is what a block is, but they go up.
-	const contesting = input.action === "block"
-		? M.smoothstep(input.actionTime ?? 0, 0, .12) * (1 - M.smoothstep(input.actionTime ?? 0, .12, .25)) : 0;
+	// Either of the two things that can ask for a contest. The engine's ruled touch
+	// begins AT the contact, so all of it is recovery -- the arms went up over the tenth
+	// of a second after the ball had already gone. `contest` is the part before it: a
+	// ball in the air on its way to this athlete, read off the published trajectory by
+	// `rig/contest.ts`, which is the only anticipation the engine makes possible and the
+	// only one it makes honest. Whichever is asking for more of the arms gets them.
+	const contesting = Math.max(input.contest ?? 0, input.action === "block"
+		? M.smoothstep(input.actionTime ?? 0, 0, .12) * (1 - M.smoothstep(input.actionTime ?? 0, .12, .25)) : 0);
 	const release = !input.ball && ["pass", "wallPass", "shot", "releaseRecover"].includes(input.action);
 	const age = M.clamp(input.actionTime ?? .12, 0, .35);
 	// Release, whip, unwind. A throw with no wind-up has to do all of its rotation
@@ -929,6 +941,12 @@ export function solvePose(input: PoseInput): Pose {
 	// would drag it through the athlete's own head, where the direction is
 	// undefined and the neck snaps around.
 	let gazes: [V, number][] = [];
+	/** Whether a pose has taken the gaze outright. A carrier watches the ball in their own
+	 * hands, a thrower watches the throw away, and a blocker watches the ball the engine
+	 * ruled they touched: for those the play is not a fallback, it is a distraction. An
+	 * anticipated contest is different -- the ball it is reaching for IS the play -- so it
+	 * shares the look, and the two weights cross over rather than switching. */
+	let claimed = false;
 
 	const freePelvis = pelvis.clone(), frees = [pPitch, pYaw, pRoll, cPitch, cYaw, cRoll] as const;
 	const freeHeadTurn = headTurn;
@@ -1004,7 +1022,7 @@ export function solvePose(input: PoseInput): Pose {
 		pPitch = mix(pPitch, hinge * .34, claim); pYaw += (ballYaw * .45 + inFace * .30) * claim; pRoll = mix(pRoll, 0, claim);
 		cPitch = mix(cPitch, hinge, claim); cYaw += (ballYaw + inFace * .52) * claim; cRoll = mix(cRoll, 0, claim);
 		headLevel = mix(headLevel, mix(.58, .80, crouch), claim); headTip = mix(headTip, 0, claim); headTurn = mix(headTurn, 0, claim);
-		gazes = [[reach.clone(), .38 * claim]];
+		gazes = [[reach.clone(), .38 * claim]]; claimed = true;
 	}
 	if (release) {
 		// A release is not a reach and cannot be posed as one. The engine parks the
@@ -1049,13 +1067,18 @@ export function solvePose(input: PoseInput): Pose {
 		const watching = .38 * (1 - moving * .62);
 		gazes = [[(reach ?? releaseOrigin).clone(), watching * (1 - launch) * (1 - recovery)],
 			[releaseOrigin.clone().addScaledVector(aimVec, 3), .38 * launch * (1 - recovery)]];
+		claimed = true;
 		// Recovery returns to the free pose without a pose switch at the boundary.
 		pelvis.lerp(freePelvis, recovery);
 		pPitch = mix(pPitch, frees[0], recovery); pYaw = mix(pYaw, frees[1], recovery); pRoll = mix(pRoll, frees[2], recovery);
 		cPitch = mix(cPitch, frees[3], recovery); cYaw = mix(cYaw, frees[4], recovery); cRoll = mix(cRoll, frees[5], recovery);
 		headLevel = mix(headLevel, mix(.45, .70, run), recovery); headTip = mix(headTip, -mix(.02, .09, run) * moving, recovery); headTurn = mix(headTurn, freeHeadTurn, recovery);
 	}
-	if (input.action === "block") {
+	// A ruled block claims the gaze for the whole of the engine's window even on the
+	// frames the arms have not moved yet, which is why this is keyed on the action as
+	// well as on the curve: a blocker watches the ball they are contesting, and the play
+	// is the fallback rather than an override.
+	if (input.action === "block" || contesting > 1e-6) {
 		// The engine gives a block .25 s. Every term has to be gone by then, or the
 		// athlete is handed back mid-pose and snaps into the ready stance: the head
 		// level in particular used to be set outright and never faded. And every term
@@ -1067,15 +1090,25 @@ export function solvePose(input: PoseInput): Pose {
 		// A block is a play on a particular ball. Turning the trunk into it and watching
 		// it costs two rotations and is the difference between contesting a pass and
 		// standing up with both arms in the air regardless of where the ball went.
-		gazes = [];
+		// A ruled block takes the gaze outright, off the ball the engine says it touched.
+		// An anticipated contest does not: the ball it is reaching for is the play, the
+		// play is already the fallback below, and two looks at the same ball crossing over
+		// between them leaves the total weight dipping through the crossover -- which the
+		// head reads as a check in the middle of a turn it is already making fast.
+		if (input.action === "block") { gazes = []; claimed = true; }
 		if (input.contact) {
 			const bearing = new V(input.contact.x, 0, input.contact.z);
 			if (bearing.lengthSq() > 1e-4) {
-				// Bounded: a ball already past the athlete is watched, not chased round.
-				const yaw = M.clamp(Math.atan2(-bearing.x, -bearing.z), -.9, .9);
+				// Bounded: a ball already past the athlete is watched, not chased round. And
+				// let go entirely at a half turn, where the bearing wraps: which way to turn
+				// onto a ball square behind you is a coin toss, and a coin toss between two
+				// frames is a chest flipping fourteen degrees each way at every frame, which
+				// is what a ball crossing the athlete's own axis produced.
+				const off = Math.atan2(-bearing.x, -bearing.z);
+				const yaw = M.clamp(off, -.9, .9) * (1 - M.smoothstep(Math.abs(off), 1.9, 3.10));
 				pYaw += yaw * .30 * load; cYaw += yaw * .55 * load;
 			}
-			gazes = [[input.contact.clone(), .55 * load]];
+			if (claimed) gazes = [[input.contact.clone(), .55 * load]];
 		}
 	}
 
@@ -1084,7 +1117,7 @@ export function solvePose(input: PoseInput): Pose {
 	// floor of athletes and a floor of markers, and it costs one clamped neck rotation.
 	// A runner gives the ball less of their head than someone standing does: they have
 	// somewhere to be, and the clamp in the look below turns the rest into a glance.
-	if (!gazes.length && input.lookAt) {
+	if (!claimed && input.lookAt) {
 		// A ball at the athlete's own feet has no bearing worth following: it sweeps the
 		// whole compass in a frame as it goes past, and a clamped neck answers that by
 		// flipping from one stop to the other. Below a third of a metre in plan the look
@@ -1098,7 +1131,7 @@ export function solvePose(input: PoseInput): Pose {
 			// it is noticing it. A neck turns seventy or eighty; a standing athlete spends
 			// most of that on the ball, and a runner still gives it much less, because they
 			// have somewhere to be.
-			gazes = [[input.lookAt.clone(), mix(.82, .34, run) * near]];
+			gazes.push([input.lookAt.clone(), mix(.82, .34, run) * near]);
 			// And past what a neck covers, the shoulders go too. Nobody tracks a ball behind
 			// their own shoulder with their neck alone: they open the chest onto it, and the
 			// hips follow a little. It is the whole difference between an athlete watching a
@@ -1110,8 +1143,14 @@ export function solvePose(input: PoseInput): Pose {
 			// between two frames is a body spinning fifty degrees on the spot.
 			const bearing = Math.atan2(-input.lookAt.x, -input.lookAt.z);
 			const beyond = Math.sign(bearing) * Math.max(0, Math.abs(bearing) - NECK_TURN);
+			// And only for a ball far enough away that its bearing is a bearing. Something
+			// two metres off sweeps ten radians a second as it goes past, and shoulders that
+			// followed that would spin: what the trunk is for here is a ball being tracked
+			// ACROSS the floor, which is the far case by definition. Close in, the neck has
+			// it and the body stays where it is.
 			const open = M.clamp(beyond, -.85, .85) * near * (1 - moving * .78)
-				* (1 - M.smoothstep(Math.abs(bearing), 1.9, 3.10));
+				* (1 - M.smoothstep(Math.abs(bearing), 1.9, 3.10))
+				* M.smoothstep(Math.hypot(input.lookAt.x, input.lookAt.z), 1.4, 3.2);
 			pYaw += open * .22; cYaw += open * .52;
 		}
 	}
@@ -1389,7 +1428,7 @@ export function solvePose(input: PoseInput): Pose {
 		// out to where the ball is, which is what the two branches below undo it for.
 		let roll = -sign * mix(1.24, 1.42, run);
 		const grip = (ball: V, lift: number) => ball.clone().addScaledVector(axisOf(chestQuat, new V(sign * .082, lift, 0)), 1);
-		if (input.action === "block") {
+		if (input.action === "block" || contesting > 1e-6) {
 			// The same curve the rest of the contest is on: up over the first half of the
 			// engine's quarter second and down over the second, and zero at both ends.
 			const up = contesting;

@@ -1,6 +1,7 @@
 import * as T from "three";
 import { label, mesh } from "./arena";
 import { toWorld } from "./playback";
+import { contestOf } from "./rig/contest";
 import type { MatchSnapshot } from "./match";
 import type { MotionSample } from "./rig/motion";
 import { PlayerModel } from "./rig/model";
@@ -42,7 +43,24 @@ export class Athlete {
   // is what turns fourteen bodies pointed down their own headings into a floor of
   // athletes; the pose solver clamps it to a neck's range and drops it at pace.
   const watching = snapshot.ball.visible && snapshot.ball.pos ? new T.Vector3(...toWorld(snapshot.ball.pos, snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse) : undefined;
-  const contact = p.action === "block" && snapshot.ball.pos ? new T.Vector3(...toWorld(snapshot.ball.pos, snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse) : undefined;
+  // A ball in the air on its way to this athlete, which is the only anticipation the
+  // engine makes possible: nothing about the touch is decided at release, but the
+  // trajectory is analytic and published, so the presentation can read where the ball
+  // will be exactly as the engine reads it. Nobody reacted to a ball in flight before
+  // this -- the contest pose is keyed on the ruled touch, which begins AT the contact,
+  // so the arms went up over the tenth of a second after the ball had gone.
+  //
+  // Not for an athlete already holding the ball, throwing it, or off the floor; and not
+  // before the engine says this athlete's hand may move, which `flight.hands` carries
+  // as their own reaction time. The path is untouched and no contact is claimed: an
+  // athlete who reaches and misses is drawn reaching and missing.
+  const reads = flight?.hands?.[p.id];
+  const busy = snapshot.ball.carrier === p.id || released || p.action === "off" || p.action === "procedure";
+  const contest = !busy && flight?.trajectory && reads !== undefined && flightTime >= reads
+   ? contestOf(flight.trajectory, flightTime, p.pos) : null;
+  const contact = snapshot.ball.pos && (p.action === "block" || contest)
+   ? new T.Vector3(...toWorld(contest ? contest.at : snapshot.ball.pos, contest ? contest.height : snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse)
+   : undefined;
   const pose = this.model.update({ id: p.id, time: snapshot.elapsedSec, speed: motion?.speed ?? Math.hypot(p.vel.x, p.vel.y), action: p.action,
    distance: snapshot.motion?.[p.id]?.distance ?? 0, cycle: snapshot.motion?.[p.id]?.cycle, ball, actionTime, releaseOrigin, releaseDirection, contact,
    gather: gather && snapshot.ball.carrier === p.id ? (snapshot.t - gather.startedT) / gather.durationSec : undefined,
@@ -53,7 +71,7 @@ export class Athlete {
    accel: motion ? new T.Vector3(...motion.accel).applyQuaternion(inverse) : undefined, lookAt: watching,
    // Which gait this is, settled: the raw velocity has no direction at all on the frame
    // it passes through zero, which is exactly what a hard cut does. See `rig/motion.ts`.
-   posture: motion?.posture,
+   posture: motion?.posture, contest: contest?.reach,
    // How tired, as the body shows it: the fatigue speed cap already reaches the picture
    // through the gait, and this is what a tired athlete does that a slow one does not.
    fatigue: p.fatigue,
