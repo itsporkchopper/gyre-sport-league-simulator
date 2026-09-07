@@ -26,6 +26,17 @@ export interface Curve {
  * forearm is flatter than it is thick, and a tube that cannot say so is a dowel. */
 export type Profile = readonly (readonly [t: number, r: number, flatten?: number])[];
 
+/** The same profile on a heavier or a lighter athlete.
+ *
+ * Height is not something this rig can vary: the gait curves, the step planner and the
+ * leg-reach budget are all derived from one set of bone lengths, and changing those
+ * changes where the feet go. Girth is, because it is only the flesh on them -- and a
+ * squad of fourteen identical builds is a tell whatever else varies. The kit scales with
+ * the body it is on, so every clearance the profiles were sized for holds; the joints
+ * themselves do not move, so a heavier athlete is heavier rather than wider-framed. */
+export const girth = (profile: Profile, by: number): Profile =>
+	profile.map(([t, r, flatten]) => [t, r * by, flatten] as const);
+
 export interface SkinOptions {
 	profile: Profile;
 	/** Radial divisions across the arc. */
