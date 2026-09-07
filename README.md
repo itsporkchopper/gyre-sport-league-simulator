@@ -305,11 +305,14 @@ once. Unwatched games can use fast simulation or the full positional engine;
 full games take more CPU time. Fast simulations include box scores but no
 possession commentary. Tactics affect full and watched simulations.
 
-Progress autosaves in IndexedDB on this browser/device. League settings offer
-JSON import/export and a role switch between manager and observer. Imports
-are checked before replacing the current save. Cancelling an active
-simulation restores the last committed league state. Pending club decisions
-must be resolved before changing ownership.
+Progress autosaves in IndexedDB on this browser/device. The start page names
+the league this browser is holding -- season, stage and your club -- and asks
+whether to continue it or start a new one; creating or importing a league over
+it asks first and offers an export. League settings offer JSON import/export
+and a role switch between manager and observer. Imports are checked before
+replacing the current save. Cancelling an active simulation restores the last
+committed league state. Pending club decisions must be resolved before changing
+ownership.
 
 Verification: `npm test`, `npm run typecheck`, `npm --prefix gyre3d test`,
 `npm run web:build`. With the app running at `http://127.0.0.1:5178`, run

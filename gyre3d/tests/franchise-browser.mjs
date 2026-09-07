@@ -56,7 +56,7 @@ await page.locator("#control-form select").selectOption("");
 await page.getByRole("button",{name:"Change control",exact:true}).click();await idle();
 await page.getByRole("button",{name:"Overview",exact:true}).click();
 await page.getByRole("heading",{name:"Around the league",exact:true}).waitFor();
-await page.reload();await idle();await page.getByRole("heading",{name:"Around the league",exact:true}).waitFor();pass("Observer switching and persisted reload");
+await page.reload();await page.getByRole("button",{name:"Continue league"}).click();await idle();await page.getByRole("heading",{name:"Around the league",exact:true}).waitFor();pass("Observer switching and persisted reload");
 await page.locator("#advance-mode").selectOption("season");await page.locator("#advance-button").click();await idle();
 await page.getByRole("button",{name:"History & records",exact:true}).click();
 await page.getByRole("heading",{name:"The history books",exact:true}).waitFor();

@@ -21,7 +21,7 @@ try{
  await page.getByRole("button",{name:"Close dialog"}).click();console.log("PASS Free-agent offer reports the actual round outcome");
  await page.getByRole("button",{name:"League settings",exact:true}).click();
  await page.locator("#import-file").setInputFiles(new URL("opening.json",root).pathname);await page.locator("#confirm-import").click();await idle();
- await page.locator("#engine-mode").selectOption("full");await page.reload();await idle();assert.equal(await page.locator("#engine-mode").inputValue(),"full");
+ await page.locator("#engine-mode").selectOption("full");await page.reload();await page.getByRole("button",{name:"Continue league"}).click();await idle();assert.equal(await page.locator("#engine-mode").inputValue(),"full");
  await page.locator("#advance-button").click();await idle();const after=await exportState();
  assert.equal(Object.keys(after.state.active.boxScores).length,2);assert.ok(Object.values(after.state.active.boxScores).every(b=>b.engine!=="quick"));
  console.log("PASS Full simulation resolves every fixture and preference survives reload");
