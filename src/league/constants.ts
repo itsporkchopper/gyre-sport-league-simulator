@@ -40,7 +40,7 @@ export const DEFAULT_TEAMS = 16;
 export const DEFAULT_ROUNDS_PER_OPPONENT = 2;
 export const DEFAULT_PLAYOFF_TEAMS = 8;
 /** Best-of lengths per round, quarter-finals first. */
-export const DEFAULT_BEST_OF: readonly number[] = [3, 5, 7];
+export const DEFAULT_BEST_OF: readonly number[] = [3, 5, 5];
 /** Share of the regular season after which no trades may be made. */
 export const TRADE_DEADLINE_SHARE = 0.7;
 /** Matchdays between CPU trade rounds; the market is a trickle, not a daily churn. */
