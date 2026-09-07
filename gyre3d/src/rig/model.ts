@@ -6,7 +6,7 @@ import type { Pose, PoseInput } from "./pose";
 import { JERSEY, numberPanel, SHORTS } from "./trunk";
 import { Skin } from "./skin";
 import { ARM, HAND, LEG, LimbCurve, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
-import { HAIR_BACK, HAIR_CAP, NECK, SKULL, SKULL_LINE } from "./head";
+import { HAIRCUTS, NECK, SKULL, SKULL_LINE } from "./head";
 import { SHOE, SHOE_LINE, SOLE, SOLE_ARC } from "./foot";
 
 /** Production geometry, shared verbatim by the broadcast and Player Lab.
@@ -105,13 +105,18 @@ export class PlayerModel {
 		// carries its own neck away from the collar it is supposed to sit in.
 		this.neck = new Skin({ profile: NECK, radial: 16, caps: false }, skin, this.root);
 		// Crown, chin, jaw and occiput, on a centreline that is not straight: see `head.ts`.
+		const cut = HAIRCUTS[(number * 3 + (side === "home" ? 1 : 2)) % HAIRCUTS.length]!;
 		for (const [profile, mat, options] of [
 			[SKULL, skin, { radial: 26 }],
-			[HAIR_CAP, hair, { radial: 26 }],
+			[cut.cap, hair, { radial: 26 }],
 			// The back two thirds only, because a hairline is high at the brow and low at
 			// the nape and one stack of level rings can only cut it flat.
-			[HAIR_BACK, hair, { radial: 18, from: -1.94, to: 1.94 }],
+			[cut.back, hair, { radial: 18, from: -1.94, to: 1.94 }],
 		] as const) new Skin({ profile, caps: true, bounds: .4, ...options }, mat, this.head).update(SKULL_LINE);
+		// No two skulls are the same shape either, and at courtside range that reads long
+		// before proportion does. Small, and deterministic per athlete, like the kit.
+		const shape = (stride: number, spread: number) => 1 + ((number * stride + 5) % 7 / 6 - .5) * spread;
+		this.head.scale.set(shape(5, .075), shape(11, .070), shape(13, .065));
 		// The face, on the skull the rings just built. A brow used to be a pale ball stood
 		// proud of the forehead, which catches the key light and reads as a bandage; what
 		// a brow does is shade the eye under it, so it is the socket that is modelled and

@@ -52,16 +52,36 @@ export const SKULL: Profile = [
 	[-.0512, .0714, 1.06], [-.0256, .0837, 1.08], [.0032, .0911, 1.10], [.0336, .0935, 1.09],
 	[.0624, .0897, 1.07], [.0864, .0799, 1.04], [.104, .0612, 1.00], [.1184, .0302, .96],
 ];
-/** The cap: the crown down to a front hairline above the brow. */
-export const HAIR_CAP: Profile = [
-	[.0544, .0957, 1.08], [.072, .0953, 1.07], [.0928, .0855, 1.03], [.1088, .0658, 1.00],
-	[.1216, .0317, .96],
-];
-/** The fall: the back two thirds only, from the same hairline down past the ears to the
- * nape, which is where a hairline actually is once it has left the forehead. */
-export const HAIR_BACK: Profile = [
-	[-.0416, .0818, 1.07], [-.0224, .0911, 1.09], [.0032, .0956, 1.10], [.0288, .0972, 1.09],
-	[.0496, .0942, 1.08], [.0640, .0898, 1.07], [.0760, .0836, 1.06],
+/** Three heads of hair, because one is a squad of clones.
+ *
+ * Complexion already varies per athlete and hair did not, so fourteen bodies with
+ * fourteen skin tones still wore one haircut -- and at courtside range the haircut is
+ * the larger of the two signals. Each style is a cap over the crown to a front hairline
+ * and a fall over the back two thirds down to the nape, because a hairline is high at
+ * the brow and low behind and one stack of level rings can only cut it flat.
+ *
+ * In every style the fall's top rings sit inside the cap over them by a few
+ * millimetres. They are the same surface twice at that height, and two surfaces that
+ * agree to a fraction of a millimetre fight along the crown. */
+export const HAIRCUTS: readonly { cap: Profile; back: Profile }[] = [
+	{
+		// A crop: the hairline sits well up the forehead and the nape is cut short.
+		cap: [[.0544, .0957, 1.08], [.0720, .0953, 1.07], [.0928, .0855, 1.03], [.1088, .0658, 1.00], [.1216, .0317, .96]],
+		back: [[-.0416, .0818, 1.07], [-.0224, .0911, 1.09], [.0032, .0956, 1.10], [.0288, .0972, 1.09],
+			[.0496, .0942, 1.08], [.0640, .0898, 1.07], [.0760, .0836, 1.06]],
+	},
+	{
+		// Fuller, worn low at the brow and over the ears to the collar.
+		cap: [[.0400, .0975, 1.08], [.0620, .0980, 1.08], [.0850, .0900, 1.05], [.1050, .0700, 1.01], [.1220, .0340, .96]],
+		back: [[-.0620, .0700, 1.05], [-.0400, .0850, 1.07], [-.0150, .0950, 1.09], [.0120, .0985, 1.10],
+			[.0380, .0985, 1.09], [.0560, .0950, 1.08], [.0700, .0880, 1.07]],
+	},
+	{
+		// Shaved close: barely off the skull, and stopping above the ear.
+		cap: [[.0640, .0940, 1.08], [.0800, .0930, 1.07], [.0990, .0830, 1.03], [.1120, .0630, 1.00], [.1216, .0300, .96]],
+		back: [[-.0250, .0895, 1.09], [-.0060, .0938, 1.10], [.0160, .0952, 1.10], [.0360, .0948, 1.09],
+			[.0530, .0918, 1.08], [.0660, .0862, 1.06]],
+	},
 ];
 /** The neck, collar to skull base. Wide where it leaves the shoulders and turning back
  * out under the jaw, which is the shape that makes a neck a neck rather than a dowel. */

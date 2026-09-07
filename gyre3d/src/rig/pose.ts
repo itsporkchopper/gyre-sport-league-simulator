@@ -96,6 +96,13 @@ const HEAD_CLEARANCE = .275;
  * can put a hand where the head is -- and a body that clips its own skull is the one
  * artefact no amount of gait quality survives. */
 const HAND_CLEARANCE = .168;
+/** How much of the head's own orientation the neck takes. A head is on the end of a
+ * cervical spine, and that spine leans with the chest: the eyes are levelled at the
+ * joint under the skull, not by carrying the whole head somewhere else. Placed on its
+ * own stabilised axis instead -- which is what this rig did -- a runner leaning forty
+ * degrees into a drive gets a head planted vertically above the ribs and seventeen
+ * centimetres of neck stretched forward to reach it. */
+const NECK_FOLLOW = .35;
 /** Lean angles are atan(a/g); this is the g. */
 const GRAVITY = 9.81;
 /** Pitch leans the segment forward, yaw carries the right side forward, roll lifts
@@ -636,7 +643,11 @@ export function solvePose(input: PoseInput): Pose {
 	// A stabilised head: it keeps the chest's turn but gives back most of its lean.
 	const headQuat = chestQuat.clone().slerp(orient(0, cYaw + headTurn, 0), headLevel);
 	headQuat.multiply(new Q().setFromAxisAngle(new V(1, 0, 0), headTip));
-	const head = chest.clone().addScaledVector(axisOf(headQuat, UP), RIG.headOffset);
+	const head = new V();
+	/** Where the skull sits, given where it is pointed: up the neck, not up the head. */
+	const seat = () => head.copy(chest).addScaledVector(
+		axisOf(chestQuat.clone().slerp(headQuat, NECK_FOLLOW), UP), RIG.headOffset);
+	seat();
 	for (const [gaze, weight] of gazes) {
 		// Watch the ball, but within a neck's range: a deep fold puts the head past the
 		// ball, and an unclamped look-at would spin it round to stare backwards.
@@ -645,7 +656,7 @@ export function solvePose(input: PoseInput): Pose {
 		const turn = M.clamp(Math.atan2(-to.x, -to.z), -.80, .80);
 		const tip = M.clamp(Math.atan2(to.y, Math.hypot(to.x, to.z)), -.50, .45);
 		headQuat.slerp(chestQuat.clone().multiply(orient(-tip, turn, 0)), weight);
-		head.copy(chest).addScaledVector(axisOf(headQuat, UP), RIG.headOffset);
+		seat();
 	}
 	if (reach && shielding > 1e-6) {
 		// The engine holds a ball at 1.70 m, which is exactly where a standing head is.
@@ -662,12 +673,15 @@ export function solvePose(input: PoseInput): Pose {
 			const from = moved.clone().sub(chest).normalize();
 			const away = moved.clone().sub(reach); away.y = Math.max(away.y, .05); away.normalize();
 			clear.premultiply(new Q().setFromUnitVectors(from, from.clone().lerp(away, M.clamp(crowding * 4, 0, .55)).normalize()));
-			moved.copy(chest).addScaledVector(axisOf(clear, UP), RIG.headOffset);
+			moved.copy(chest).addScaledVector(axisOf(chestQuat.clone().slerp(clear, NECK_FOLLOW), UP), RIG.headOffset);
 		}
 		headQuat.slerp(clear, shielding);
-		head.copy(chest).addScaledVector(axisOf(headQuat, UP), RIG.headOffset);
+		seat();
 	}
 
+	// How much of a contest is still being held. Needed before the arms are built, because
+	// the shoulder girdle has to know an arm is going overhead before it places the joint.
+	const contesting = input.action === "block" ? 1 - M.smoothstep(input.actionTime ?? 0, 0, .25) : 0;
 	const hips: V[] = [], knees: V[] = [], ankles: V[] = [];
 	const shoulders: V[] = [], elbows: V[] = [], hands: V[] = [], handTargets: V[] = [], handCurl: number[] = [], handRoll: number[] = [];
 	for (let i = 0; i < 2; i++) {
@@ -706,7 +720,6 @@ export function solvePose(input: PoseInput): Pose {
 		ankle.copy(solvedAnkle);
 		hips.push(hip); knees.push(knee); ankles.push(ankle);
 
-		const shoulder = chest.clone().addScaledVector(axisOf(chestQuat, new V(sign * RIG.shoulderHalf, -RIG.shoulderDrop, 0)), 1);
 		// Arm swing opposes the same-side leg; the amplitudes are asymmetric because
 		// a runner drives further behind the hip than in front of the chest.
 		// Shoulder and elbow are separate curves. A single "reach further forward"
@@ -748,6 +761,14 @@ export function solvePose(input: PoseInput): Pose {
 		// A leap takes both arms up with it: an athlete who left the floor with their hands
 		// by their hips did not leave it on purpose. A block or a throw claims them below,
 		// and this is what the rest of a leap does with them.
+		// The shoulder is not a fixed point on the chest. A scapula slides on the ribs, so
+		// an arm going overhead carries the whole girdle up and a little forward with it,
+		// and a driving arm lifts it a few millimetres on every stride. Welded in place,
+		// a raised arm reads as socketed into the trunk rather than reached with.
+		const raise = mix(0, .034, aloft) + contesting * .030
+			+ Math.max(0, flex) * .022 + mix(0, .009, sprint) * moving;
+		const shoulder = chest.clone().addScaledVector(axisOf(chestQuat,
+			new V(sign * (RIG.shoulderHalf + raise * .30), raise - RIG.shoulderDrop, -raise * .22)), 1);
 		const swing = armSwing(sign, chestQuat, shoulder,
 			mix(flex + mix(.07, 0, moving), .34, guard) + mix(0, 1.72, aloft) + breath * .014,
 			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) - cross + mix(0, .22, aloft) + breath * .010,
@@ -766,7 +787,7 @@ export function solvePose(input: PoseInput): Pose {
 			// Eased across the whole .25 s the engine gives, not yanked down in the middle
 			// of it: the old window put the fastest part of a 1.2 m fall at .16 s, which is
 			// an arm being dropped rather than an athlete recovering from a contest.
-			const up = 1 - M.smoothstep(input.actionTime ?? 0, 0, .25);
+			const up = contesting;
 			const raised = armSwing(sign, chestQuat, shoulder, 2.42, .58, -.30, .62);
 			let lift = raised.hand, liftPole = raised.elbow.clone().sub(shoulder);
 			if (input.contact) {

@@ -20,8 +20,8 @@ import type { Profile, SkinOptions } from "./skin";
 export const JERSEY: Profile = [
 	[.020, .2050, .660], [.062, .1930, .660], [.130, .1790, .660], [.210, .1806, .662],
 	[.288, .1962, .664], [.358, .2082, .662], [.418, .2160, .650], [.462, .2196, .622],
-	[.500, .2148, .588], [.529, .2000, .552], [.552, .1800, .520], [.570, .1450, .532],
-	[.584, .0900, .600],
+	[.500, .2148, .588], [.529, .2000, .552], [.554, .1810, .520], [.575, .1520, .534],
+	[.591, .1120, .576], [.604, .0800, .630],
 ];
 /** Wide and flat through the hip, and stopping just below the seat: the legs of a pair
  * of shorts hang on the thighs, and this is only the part that goes round both of them.
