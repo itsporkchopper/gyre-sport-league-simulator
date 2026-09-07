@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { trajectorySegment } from "../../src/engine/positional/ballMotion";
+import { Vector3 } from "three";
+import { sampleGather, trajectorySegment } from "../../src/engine/positional/ballMotion";
+import { BALL_GATHER_SECONDS } from "../../src/engine/positional/constants";
+import { solvePose } from "../src/rig/pose";
 import { contestOf } from "../src/rig/contest";
 
 /** A pass along +x at head height, arriving over five metres in half a second. */
@@ -49,6 +52,41 @@ describe("a ball in the air, and the athlete about to be within reach of it", ()
 			previous = now;
 		}
 		expect(worst, "step in the reach between two frames").toBeLessThan(.06);
+	});
+	it("hands a reach over to the catch instead of dropping it", () => {
+		// A gather begins from the pose the athlete was already in, and for an athlete who
+		// was reaching that is a hand on the ball. Keyed separately, the reach let go on the
+		// frame the engine ruled the catch and the carry started from the free pose: eight
+		// hundred millimetres of hand and elbow on that one frame. `contest` fades on the
+		// mirror of the curve that brings the carry in, so the two sum to one across it.
+		const caught = { x: .38, y: -.26 }, height = 1.55;
+		const lane = [trajectorySegment({ x: 2.4, y: -.9 }, caught, -.4, 0, 1.75, height, 0)];
+		const ease = (x: number) => x * x * (3 - 2 * x);
+		const joints = (p: ReturnType<typeof solvePose>) => [p.head, p.chest, p.pelvis, ...p.hands, ...p.elbows];
+		let previous: ReturnType<typeof solvePose> | undefined, worst = 0, at = 0;
+		for (let f = -48; f <= 60; f++) {
+			const t = f / 120;
+			let pose: ReturnType<typeof solvePose>;
+			if (t < 0) {
+				const found = contestOf(lane, t, { x: 0, y: 0 });
+				pose = solvePose({ id: "p07", time: 1 + t, speed: 0, distance: 0, cycle: .2, action: "idle",
+					contest: found?.reach, contact: found ? new Vector3(found.at.x, found.height, -found.at.y) : undefined });
+			} else {
+				const progress = Math.min(1, t / BALL_GATHER_SECONDS);
+				const sampled = sampleGather({ from: caught, height, startedT: 0, durationSec: BALL_GATHER_SECONDS },
+					{ pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } }, t);
+				const ball = new Vector3(sampled.pos!.x, sampled.height, -sampled.pos!.y);
+				pose = solvePose({ id: "p07", time: 1 + t, speed: 0, distance: 0, cycle: .2, action: "hold",
+					ball, gather: progress, contact: ball,
+					contest: ease(Math.max(0, 1 - progress / .46)) || undefined });
+			}
+			if (previous) for (const [i, j] of joints(pose).entries()) {
+				const moved = j.distanceTo(joints(previous)[i]!);
+				if (moved > worst) { worst = moved; at = t; }
+			}
+			previous = pose;
+		}
+		expect(worst, `worst joint move at ${at.toFixed(3)} s`).toBeLessThan(.30);
 	});
 	it("reaches less for a ball at the edge of the reach than for one at the hands", () => {
 		const middle = contestOf(lane(), 10.25, { x: 0, y: 0 })!.reach;

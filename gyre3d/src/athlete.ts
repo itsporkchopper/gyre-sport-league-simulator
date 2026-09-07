@@ -58,7 +58,15 @@ export class Athlete {
   const busy = snapshot.ball.carrier === p.id || released || p.action === "off" || p.action === "procedure";
   const contest = !busy && flight?.trajectory && reads !== undefined && flightTime >= reads
    ? contestOf(flight.trajectory, flightTime, p.pos) : null;
-  const contact = snapshot.ball.pos && (p.action === "block" || contest)
+  // And it does not stop at the catch, it hands over to it. A gather begins from the
+  // pose the athlete was already in, which for anyone who was not reaching is the free
+  // one -- and an athlete who WAS reaching had their hands on the ball on the frame
+  // before. Faded out on the mirror of the curve that brings the carry in, the two
+  // cross over on the ball itself instead of the hands leaving it and coming back.
+  const settling = gather && snapshot.ball.carrier === p.id
+   ? Math.max(0, 1 - (snapshot.t - gather.startedT) / gather.durationSec / .46) : 0;
+  const reaching = Math.max(contest?.reach ?? 0, settling * settling * (3 - 2 * settling));
+  const contact = snapshot.ball.pos && (p.action === "block" || reaching > 0)
    ? new T.Vector3(...toWorld(contest ? contest.at : snapshot.ball.pos, contest ? contest.height : snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse)
    : undefined;
   const pose = this.model.update({ id: p.id, time: snapshot.elapsedSec, speed: motion?.speed ?? Math.hypot(p.vel.x, p.vel.y), action: p.action,
@@ -71,7 +79,7 @@ export class Athlete {
    accel: motion ? new T.Vector3(...motion.accel).applyQuaternion(inverse) : undefined, lookAt: watching,
    // Which gait this is, settled: the raw velocity has no direction at all on the frame
    // it passes through zero, which is exactly what a hard cut does. See `rig/motion.ts`.
-   posture: motion?.posture, contest: contest?.reach,
+   posture: motion?.posture, contest: reaching || undefined,
    // How tired, as the body shows it: the fatigue speed cap already reaches the picture
    // through the gait, and this is what a tired athlete does that a slow one does not.
    fatigue: p.fatigue,

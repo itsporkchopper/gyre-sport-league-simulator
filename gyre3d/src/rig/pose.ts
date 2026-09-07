@@ -1428,23 +1428,64 @@ export function solvePose(input: PoseInput): Pose {
 		// out to where the ball is, which is what the two branches below undo it for.
 		let roll = -sign * mix(1.24, 1.42, run);
 		const grip = (ball: V, lift: number) => ball.clone().addScaledVector(axisOf(chestQuat, new V(sign * .082, lift, 0)), 1);
+		// How much of a ball this arm has claimed, and the one quantity both the contest
+		// and the carry have to agree on. An athlete catches with whichever hand the ball
+		// came in on and carries on their own side, and those are often not the same arm:
+		// keyed separately, the catching hand let go of the ball and the carrying hand
+		// jumped onto it inside one frame, six hundred millimetres of it. A transfer is a
+		// real movement and the gather is exactly long enough for one.
+		//
+		// Over a band rather than on the sign, because a ball on the athlete's own axis is
+		// not on either side of them; and a ball straight down the middle is taken with
+		// both, which is what two hands to a ball at the chest is.
+		// Where a carrying elbow points: tucked in to the ribs as the cradle becomes a tuck,
+		// and flared out and back for a ball the athlete has to reach down to. A cradle
+		// points down, outboard and forward, which is very nearly where a reaching-down arm
+		// points as well, and a pole along its own arm leaves `twoBone` almost nothing
+		// perpendicular to bend on. Reaching down, an elbow goes OUT and BACK, which is both
+		// what an arm does and a direction squarely across the one the arm is pointing.
+		const low = M.smoothstep(shoulder.y - (reach?.y ?? shoulder.y), .30, .80);
+		const cradleOf = (s: number, tuck: number) => axisOf(chestQuat, new V(
+			s * mix(mix(.62, .34, tuck), 1, low),
+			mix(mix(-.72, -.92, tuck), -.10, low),
+			mix(mix(.42, .26, tuck), -.40, low)));
+		const committed = input.contact ? Math.max(
+			mix(.10, 1, M.smoothstep(input.contact.x * sign, -.14, .14)),
+			1 - M.smoothstep(Math.abs(input.contact.x), .10, .40)) : 0;
 		if (input.action === "block" || contesting > 1e-6) {
 			// The same curve the rest of the contest is on: up over the first half of the
 			// engine's quarter second and down over the second, and zero at both ends.
 			const up = contesting;
+			// A contest that is about to become a carry puts the elbow where the carry wants
+			// it, not where a block would: two poles aimed at different places and blended
+			// one after the other swing the elbow round the arm between them, and a folded
+			// arm's elbow sits on a circle wide enough that a hand moving four millimetres
+			// took it three hundred and fifty. Aimed at the same place, the two blends are
+			// monotone and the elbow simply arrives.
 			const raised = armSwing(sign, chestQuat, shoulder, 2.42, .58, -.30, .62);
-			let lift = raised.hand, liftPole = raised.elbow.clone().sub(shoulder);
+			let lift = raised.hand, liftPole = raised.elbow.clone().sub(shoulder), reachedBy = up;
 			if (input.contact) {
-				// The near arm takes the ball and the far arm follows it in. `twoBone`
-				// clamps the span, so an arm points at a ball it cannot reach rather than
-				// stretching toward one -- and a ball already past the athlete pulls the
-				// hands after it instead of leaving them planted overhead.
-				const near = input.contact.x * sign > 0 ? 1 : .30;
-				lift = lift.lerp(input.contact, near);
-				liftPole = liftPole.lerp(axisOf(chestQuat, new V(sign * .78, -.52, .18)), near);
+				// The near arm takes the ball and the far arm follows it in. `twoBone` clamps
+				// the span, so an arm points at a ball it cannot reach rather than stretching
+				// toward one -- and a ball already past the athlete pulls the hands after it
+				// instead of leaving them planted overhead.
+				//
+				// Both arms go to the SAME place and differ in how far they get, rather than
+				// each going somewhere of its own: a far arm parked in a raised guard has to
+				// leave it again the moment the ball is caught, and it was leaving it into a
+				// carry that was pulling it the other way -- four hundred millimetres of hand
+				// in a frame, in the middle of a gather. `committed` is what the carry reads
+				// too, so the two agree about which hand is on the ball.
+				//
+				// Beside the ball rather than through the middle of it, which is where a hand
+				// goes and also where a carry puts it: a reach that aimed at the centre had
+				// eight centimetres to travel sideways on the frame a catch landed.
+				lift = grip(input.contact, -.015);
+				liftPole = carry ? cradleOf(sign, carry.tuck) : axisOf(chestQuat, new V(sign * .78, -.52, .18));
+				reachedBy = up * committed;
 			}
-			target = reachToward(shoulder, target, lift, up);
-			pole2 = poleToward(target.clone().sub(shoulder), pole2, liftPole, up, outboard);
+			target = reachToward(shoulder, target, lift, reachedBy);
+			pole2 = poleToward(target.clone().sub(shoulder), pole2, liftPole, reachedBy, outboard);
 			// A ball is contested with the fingers, not with two fists.
 			curl = mix(curl, .06, up); roll = mix(roll, -sign * .22, up);
 		}
@@ -1537,22 +1578,27 @@ export function solvePose(input: PoseInput): Pose {
 			// athlete breaks into a run. Welding both hands to the possession point was
 			// what left a carrier sprinting with no arm swing whatsoever -- .001 m of
 			// hand travel over a full cycle at 7 m/s, against .908 m when running free.
-			const holding = (sign === carry.side ? 1 : 1 - carry.tuck) * catching;
-			// The carrying elbow tucks in to the ribs as the cradle becomes a tuck -- and
-			// flares out and back for a ball the athlete has to reach down to.
+			// The HAND and the ELBOW are on different clocks here, and have to be.
 			//
-			// A cradle pole points down, outboard and forward, which is very nearly where a
-			// reaching-down arm points as well, and a pole along its own arm leaves `twoBone`
-			// almost nothing perpendicular to bend on: measured, a floor gather swung the
-			// elbow eighty-one millimetres in one frame -- ten metres a second -- through the
-			// middle of the engine's quarter second, on a hand that was moving smoothly the
-			// whole way. Reaching down, an elbow goes OUT and BACK, which is both what an arm
-			// does and a direction squarely across the one the arm is pointing.
-			const low = M.smoothstep(shoulder.y - (reach?.y ?? shoulder.y), .30, .80);
-			const cradle = axisOf(chestQuat, new V(sign * mix(mix(.62, .34, carry.tuck), 1, low),
-				mix(mix(-.72, -.92, carry.tuck), -.10, low), mix(mix(.42, .26, carry.tuck), -.40, low)));
+			// `catching` starts at nothing, because a gather begins from the pose the
+			// athlete was already in and for anyone who was not reaching that is the free
+			// one. An athlete who WAS reaching had their hand on the ball on the frame
+			// before, and `contest` is the mirror of `catching`, so their sum is exactly
+			// one and the hand simply stays on the ball across the catch rather than
+			// leaving it and coming back. Two partial blends -- part of the way to the
+			// ball, then part of the way from there to the grip -- would leave it between
+			// the two on every frame of the crossover instead.
+			//
+			// The elbow is the other way round. A catch is taken with the elbow up and
+			// carried with it down, and that is a movement the gather has time for: on the
+			// hand's clock it would flip forty centimetres on the frame the catch landed.
+			// A hand that was already on the ball stays on it across the catch; one that was
+			// not comes onto it over the gather, from wherever the reach had left it.
+			const arrived = sign === carry.side ? 1 : 1 - carry.tuck;
+			const holding = arrived * Math.min(1, catching + (input.contest ?? 0) * committed);
+			const cradle = cradleOf(sign, carry.tuck);
 			target = reachToward(shoulder, target, grip(reach, -.015), holding);
-			pole2 = poleToward(target.clone().sub(shoulder), pole2, cradle, holding, outboard);
+			pole2 = poleToward(target.clone().sub(shoulder), pole2, cradle, Math.max(holding, arrived * catching), outboard);
 			// Only as far as a ball allows: a hand on a ball is a wide grip, not a fist.
 			curl = mix(curl, .60, holding * carry.settle);
 		}
