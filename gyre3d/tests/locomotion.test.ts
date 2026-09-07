@@ -446,6 +446,13 @@ describe("the body does not pass through itself",()=>{
   const plan=Math.hypot(p.feet[0]!.x-p.feet[1]!.x,p.feet[0]!.z-p.feet[1]!.z);
   if(p.contacts[0] && p.contacts[1]) expect(plan,`${tag} planted feet`).toBeGreaterThan(.14);
   expect(plan+Math.abs(p.feet[0]!.y-p.feet[1]!.y),`${tag} shoes`).toBeGreaterThan(.06);
+  // Nor may the legs above them meet. Clearing the shoes says nothing about the shins:
+  // a slide that reverses trades which foot leads, and the foot coming across used to
+  // pass its shin through the standing one to within three millimetres while the shoes
+  // themselves stayed a comfortable twelve centimetres apart.
+  for(const u of [0,.25,.5,.75,1])
+   expect(p.knees[0]!.clone().lerp(p.ankles[0]!,u).distanceTo(p.knees[1]!.clone().lerp(p.ankles[1]!,u)),
+    `${tag} shins at ${u}`).toBeGreaterThan(.055);
  };
  it.each(Object.keys(SCENARIOS))("keeps %s out of itself",clip=>{
   for(const who of ['solid','p-2','p-5'])

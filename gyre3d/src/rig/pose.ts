@@ -903,8 +903,13 @@ export function solvePose(input: PoseInput): Pose {
 			contacts[i] = contacts[i]! && feet[i]!.y < .0001;
 			ankle.copy(corrected);
 		}
-		// The knee tracks the toe, so a turned-out stance splays the knee with it.
-		const pole = FORWARD.clone().applyAxisAngle(UP, footYaw[i]!).add(new V(sign * .05, 0, 0));
+		// The knee tracks the toe, so a turned-out stance splays the knee with it -- and
+		// it tracks the foot outboard as well. A leg standing wide of its own hip on a
+		// knee that still points straight ahead is knock-kneed exactly where the stance
+		// is widest, which is the reversal of a slide, and that is where the two shins
+		// used to meet.
+		const standWide = M.clamp((ankle.x - hip.x) * sign / .26, 0, 1);
+		const pole = FORWARD.clone().applyAxisAngle(UP, footYaw[i]!).add(new V(sign * (.05 + .30 * standWide), 0, 0));
 		const [knee, solvedAnkle] = twoBone(hip, ankle, RIG.thigh, RIG.shin, pole);
 		ankle.copy(solvedAnkle);
 		hips.push(hip); knees.push(knee); ankles.push(ankle);

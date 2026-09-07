@@ -231,6 +231,22 @@ export class MotionTrack {
       // of this, because its feet straddle the line of travel rather than lying on it.
       const beside=Math.hypot(point.x-other.foot.point[0],point.z-other.foot.point[2]);
       point.y=Math.max(point.y,.075*(1-M.smoothstep(beside,.06,.19)));
+      // Over is not enough on its own. Seven centimetres clears two shoes, and the shoes
+      // were never the problem: the shins meet in the middle, where a foot lifted that
+      // far has barely moved its knee, and a reversal put them through each other to
+      // within three millimetres. A crossover step goes BEHIND the standing leg, which
+      // is what a defender reversing a slide does with the trailing foot, and it is the
+      // only direction with room -- in front is where the athlete is going. It holds
+      // over a wider band than the lift, because the shins are still close when the feet
+      // are a third of a metre apart; the lift keeps its own, because it is applied to a
+      // foot on its way to the floor and a step that has to come down cannot be held up
+      // at a stance's width. And it is a detour, not a destination: it opens after the
+      // foot has left the floor and is spent before it touches down, so the step still
+      // lands where the planner put it. One still open at contact is a foot planted
+      // behind the athlete that the leg cannot span, which the pose solver then drags
+      // back -- six centimetres of skid, which is what this exists to avoid.
+      point.addScaledVector(forwardAxis,-.26*(1-M.smoothstep(beside,.06,.34))*posture.sideways
+       *M.smoothstep(u,0,.18)*(1-M.smoothstep(u,.70,1)));
       const movement=point.clone().sub(new V(...foot.point)),limit=subDt*Math.max(8,plan.pace*2.5+4);
       if(subDt && movement.length()>limit) point.copy(new V(...foot.point).add(movement.setLength(limit)));
       // The arc is the one the step was launched with -- a speed change may not turn an
