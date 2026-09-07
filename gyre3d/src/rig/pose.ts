@@ -261,6 +261,42 @@ const turnToward = (from: V, to: V, t: number) => {
  *
  * Rotating the pole about the arm keeps it a full-length direction the whole way, and
  * the angle is signed, so the elbow circles the arm rather than crossing it. */
+/** A pole an elbow can be placed off, whatever direction it arrived as.
+ *
+ * `twoBone` uses only the part of a pole perpendicular to the shoulder-to-hand axis, so
+ * a pole near-parallel to that axis has almost nothing of it left and the plane the
+ * elbow bends in comes out of the rounding. This projects the pole into that plane,
+ * tops up what the projection took off it with a stable direction of the athlete's own,
+ * and pushes it out of the inboard half-space -- an elbow is outboard of the arm; it is
+ * never inboard through the athlete's own chest.
+ *
+ * Every arm in the solver goes through it, which is the point. It used to be private to
+ * `poleToward`, so a throw's pole was stabilised and the free swing's was not: at the
+ * end of a throw, where the blend has arrived exactly on the free pose, the hand matched
+ * to two millimetres and the ELBOW jumped ninety-three -- eleven metres a second of it,
+ * on the frame the engine hands the athlete back, at the end of every pass and every
+ * shot. Two paths to the same pose have to agree at the pose. */
+const stablePole = (arm: V, pole: V, aside: V) => {
+	const axis = arm.lengthSq() > 1e-12 ? arm.clone().normalize() : FORWARD.clone();
+	const flat = (v: V) => {
+		const out = v.lengthSq() > 1e-12 ? v.clone().normalize() : v.clone();
+		return out.addScaledVector(axis, -out.dot(axis));
+	};
+	// A stable direction in the same plane, to lean on wherever the pole does not pick
+	// one out: the athlete's own outboard, and failing that their up. Each is filled in
+	// by the next in proportion to how little of it survived the projection, so the
+	// choice is continuous rather than a threshold the arm can cross between two frames.
+	const side = aside.clone().normalize();
+	const detour = flat(side);
+	detour.addScaledVector(flat(UP), Math.max(0, 1 - detour.length()));
+	detour.lengthSq() > 1e-12 ? detour.normalize() : detour.copy(RIGHT);
+	const outward = pole.lengthSq() > 1e-12 ? pole.clone().normalize() : side.clone();
+	const into = outward.dot(side);
+	if (into < 0) outward.addScaledVector(side, -into);
+	const out = flat(outward);
+	out.addScaledVector(detour, Math.max(0, 1 - out.length()));
+	return out.lengthSq() > 1e-12 ? out.normalize() : detour.clone();
+};
 const poleToward = (arm: V, from: V, to: V, t: number, aside: V) => {
 	const axis = arm.lengthSq() > 1e-12 ? arm.clone().normalize() : FORWARD.clone();
 	const flat = (v: V) => {
@@ -285,14 +321,7 @@ const poleToward = (arm: V, from: V, to: V, t: number, aside: V) => {
 	// rotation between them is a half turn and its direction a coin toss. Each pole is
 	// pushed out of the inboard half-space by exactly as far as it went into it, which is
 	// continuous, and after it no two poles here can be opposed.
-	const lean = (v: V) => {
-		const outward = v.clone().normalize();
-		const into = outward.dot(side);
-		if (into < 0) outward.addScaledVector(side, -into);
-		const out = flat(outward);
-		out.addScaledVector(detour, Math.max(0, 1 - out.length()));
-		return out.lengthSq() > 1e-12 ? out.normalize() : detour.clone();
-	};
+	const lean = (v: V) => stablePole(arm, v, aside);
 	// Opposed poles sum to nothing halfway between them, and a pole of nothing is a bend
 	// plane picked off rounding error -- which on a folded arm is an elbow swinging a
 	// third of a metre round the arm between two frames. The same detour is added in
@@ -1413,7 +1442,8 @@ export function solvePose(input: PoseInput): Pose {
 		if (gap < HAND_CLEARANCE + .06) target = head.clone().addScaledVector(
 			gap > 1e-4 ? clear.divideScalar(gap) : axisOf(chestQuat, FORWARD),
 			mix(HAND_CLEARANCE, gap, smooth(M.clamp((gap - HAND_CLEARANCE) / .06, 0, 1))));
-		const [elbow, hand] = twoBone(shoulder, target, RIG.upperArm, RIG.forearm, pole2);
+		const [elbow, hand] = twoBone(shoulder, target, RIG.upperArm, RIG.forearm,
+			stablePole(target.clone().sub(shoulder), pole2, outboard));
 		shoulders.push(shoulder); elbows.push(elbow); hands.push(hand); handTargets.push(target);
 		handCurl.push(M.clamp(curl, 0, 1)); handRoll.push(roll);
 	}

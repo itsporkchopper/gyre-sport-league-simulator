@@ -28,6 +28,7 @@ import { it } from "vitest";
 import { Vector3 as V } from "three";
 import { solvePose, type Pose } from "../src/rig/pose";
 import { sampleScenario, SCENARIOS } from "../src/playerlab/scenarios";
+import { CLIPS, clipDuration, sampleClip } from "../src/playerlab/clips";
 import { gaitProfile } from "../src/rig/gait";
 import { RIG } from "../src/rig/dimensions";
 
@@ -126,6 +127,39 @@ it("motion probe", () => {
 			}
 		}
 		say(`${pad(clip, 13)} @${pad(String(speed), 4)} swing at limit ${pad((100 * saturated / Math.max(1, swing)).toFixed(1) + "%", 6)} within 5cm ${pad((100 * near / Math.max(1, swing)).toFixed(1) + "%", 6)} unplanned rise ${pad((rise * 1000).toFixed(0) + "mm", 6)} | plant moved ${pad((100 * moved / Math.max(1, planted)).toFixed(1) + "%", 6)} worst ${(slip * 1000).toFixed(1)}mm@${slipAt.toFixed(2)}`);
+	}
+
+	say("");
+	say("== ACTIONS  worst joint speed and acceleration through the clips the engine gives ==");
+	// The scenarios above are locomotion. A catch, a throw and a contest are the frames a
+	// viewer is actually watching, they are the shortest windows the engine gives, and
+	// nothing measured them: the pose sheet photographs two frames of a throw and the
+	// tests bound the release and the recovery, but neither can see the middle.
+	for (const clip of ["pass", "shot", "wallPass", "releaseRecover", "block", "lowGather", "wideGather", "highGather", "carry", "hold", "chase", "procedure"]) {
+		const speed = CLIPS[clip]!.speed, span = clipDuration(clip, speed);
+		let prev: [string, V][] | null = null, prevVel: Map<string, V> | null = null;
+		const worstV = new Map<string, [number, number]>(), worstA = new Map<string, [number, number]>();
+		for (let f = 0; f <= Math.round(span * HZ); f++) {
+			const t = f / HZ, pts = joints(solvePose(sampleClip(clip, t, speed, "p07").input));
+			if (prev) {
+				const vel = new Map<string, V>();
+				for (let i = 0; i < pts.length; i++) {
+					const name = pts[i]![0], v = pts[i]![1].clone().sub(prev[i]![1]).multiplyScalar(HZ);
+					vel.set(name, v);
+					if (v.length() > (worstV.get(name)?.[0] ?? 0)) worstV.set(name, [v.length(), t]);
+					if (prevVel) {
+						const a = v.clone().sub(prevVel.get(name)!).length() * HZ;
+						if (a > (worstA.get(name)?.[0] ?? 0)) worstA.set(name, [a, t]);
+					}
+				}
+				prevVel = vel;
+			}
+			prev = pts;
+		}
+		const top = (m: Map<string, [number, number]>, dp: number) => [...m.entries()].sort((a, b) => b[1][0] - a[1][0]).slice(0, 3)
+			.map(([n, [s, t]]) => `${n} ${s.toFixed(dp)}@${t.toFixed(2)}`).join("  ");
+		say(`${pad(clip, 15)} @${pad(String(speed), 4)} ${span.toFixed(2)}s  vel ${top(worstV, 1)}`);
+		say(`${" ".repeat(22)}acc ${top(worstA, 0)}`);
 	}
 
 	const text = lines.join("\n") + "\n";
