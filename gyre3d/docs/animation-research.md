@@ -178,3 +178,81 @@ the broadcast, the Player Lab and the lab's own audit all read them.
 Not addressed here: the engine still emits a release at the instant it decides the
 action, so there is no anticipation to animate, and a gather is still a .25 s linear
 interpolation that the athlete has to follow at six metres a second.
+
+## Fourth correction pass: the second derivative (2026-09-07)
+
+The first three passes gave the body joints and orientation, fixed the throw and the
+stride, and rebuilt the carry. All three were judged from single frames -- the pose
+sheet, the audit, the tests -- and every one of those is blind to the thing the eye
+actually reads as "cheap", which is not a pose at all. A frame of a stride can be
+flawless while the frame either side of it costs the knee eleven metres a second of
+reversal. Smoothness is the second derivative of a pose, and nothing in the suite could
+see it.
+
+`node --run probe:motion` is that instrument. Four readings, all taken off the
+production path (recorded footfalls, the path the broadcast draws): joint flexion
+against the running literature; the worst joint speed and **acceleration** at 120 Hz,
+per clip, with the joint and the timestamp; how much of a swing is spent pinned at the
+leg's own length; and how far the solver moves a foot the planner put on the floor.
+Everything below was found with it.
+
+**The knee is the amplifier, and the hips are the cause.** Near full extension a knee
+sits seven centimetres off the line between hip and ankle, so one millimetre of leg
+length is three millimetres of knee. Every worst acceleration measured anywhere in the
+rig was a knee on a frame something small had happened to the hips. Chasing the knee is
+chasing the wrong end.
+
+| Defect | Measurement | Correction |
+| --- | --- | --- |
+| The swing arch was a sine of `u^(1/k)`. A power below one has an unbounded slope at zero, and a gate over the first six per cent of the swing was there to cover for it | A foot at four metres a second spent 56% of the arch's height inside the first 6% of the swing: ten metres a second of foot, seventeen hundred m/s^2, right after toe-off. At a sprint, twenty-eight metres a second | Two quintic eases either side of the peak. Same peak, same place, same low foot before the landing, at a third of the speed and a twentieth of the acceleration |
+| The hips took the flight rise off how far the LEADING foot had run past its landing point, which starts long before the other foot has finished pushing | The hips bought all five centimetres of the arc while a foot was still down, could then not be reached, and the solver hauled the planted foot up off the ground -- a fifth of a metre of it by the end of a canonical stance at 4 m/s | Flight is read off the LOWER of the two feet, which is the one quantity that IS the athlete being off the floor, and is exactly zero whenever either foot is down. Rounded where the two cross, and proportional rather than clamped, so the arc is a hump rather than a plateau with a ramp at each end |
+| Both hip curves are zero at toe-off by construction, which puts the pelvis at full standing height on the one frame a foot is half a metre behind it and up on its toe | Three centimetres came out of `drop`, and all three were handed back on the single frame the contact flag cleared: six centimetres of shoulder in one frame | `sunk`, how far behind the athlete the rearmost foot is whether it is down or not, keeps rising through the last of a stance and falls as the swing brings that foot home. One continuous quantity across a boundary where the flag is a step |
+| Every limit in the solver was a `Math.min`. A limit reached rather than approached is one the body arrives at all at once | A swing leg spent a fifth of every stride pinned at exactly its own length; the correction that put it there was seven metres a second of foot on the frame it fired | `softCap` matches the identity in value, slope AND curvature where it engages, so the frame a limit starts to bite costs no acceleration at all. `HIP_GIVE` could rise to .03 because of it: what it bounds is a displacement rather than a jump |
+| `stance` is zero when nothing is planted, which costs nothing in an ordinary stride and everything in one cut short | An athlete leaping out of mid-stance had 4.5 cm of compression on one frame and none on the next; the pelvis went up six centimetres in a frame | Each foot carries its own stance clock and its own share of the weight -- how much floor it still has, not what its flag says -- and the compression is whichever is deeper |
+| The stride's flight arc was read off how far the feet are from the FLOOR, and a leaping athlete's feet come up because the hips did | The hips were paid a stride's arc a second time on top of the leap's own: 86 mm of pelvis in one frame at a take-off | Clearance is measured against the hips, which is the height off the floor exactly for anyone who is not leaping |
+| `stride * duty` is a distance the leg has to span, and nothing checked that it could | Between 1.4 and 2 m/s the trailing foot was asked for 56 cm where the leg reaches 49; the leg spent the last frames of every stance in that band locked dead straight | The duty cycle is capped by `stanceSpan`. At a walking pace it lands on the .62 a walk was authored with -- the leg was sized against that stance -- so it changes nothing but the hole |
+| The leap's arm raise was keyed on hip height plus hip RATE, and the engine's `leapHeightAt` is a bare parabola with no crouch, so the rate is largest on the frame the feet leave | The whole raise happened in 130 ms of a 600 ms leap: 1.5 m of hand at eighteen metres a second, the fastest thing in the rig by a factor of two | The band is the ascent and the rate keeps a twelfth of its weight. A smoothstep has zero slope where the hips are quickest |
+| Posture is a direction, and a velocity passing through zero has none -- which is what a slide reversing does | `sideways` read 1, 0, 1 across a hard cut, and a defender dropped their guard and pumped their arms for two frames | The track settles the posture over a tenth of a second and publishes it. Absent, the solver reads `moveDirection` exactly as before |
+| The step planner let a foot leave before its partner was down whenever `run` was set, which is true of a slide at four metres a second | Single frames with both feet up in a gait whose duty cycle leaves no airtime, read by the pose as a whole stance ending: 45 mm of pelvis up and back inside three frames | The condition is the gait's own airtime. A gait with no flight phase never has one |
+| The elbow floor was written down rather than derived | .26 m is the hand-to-shoulder distance at 132 degrees of flexion, well short of what an elbow shuts to, and it pushed a carrying hand eight centimetres off its own ball whenever a turn brought the shoulder round | The law of cosines on the two segments at 145 degrees |
+
+Worst joint acceleration at 120 Hz, m/s^2, per clip, before and after:
+
+| | before | after | | before | after |
+| --- | --- | --- | --- | --- | --- |
+| walk | 947 | 820 | slide left / right | 144 / 149 | 144 / 149 |
+| jog | 952 | 459 | slide and reverse | 1658 | 923 |
+| run | 1339 | 456 | backpedal | 674 | 226 |
+| sprint | 1759 | 853 | slide, then open up | 1461 | 974 |
+| accelerate | 1272 | 660 | left turn | 1542 | 966 |
+| brake | 1344 | 495 | right turn | 1466 | 979 |
+| start / stop | 1164 | 716 | carry through a turn | 1531 | 981 |
+| running leap | 1746 | 1063 | standing leap | 1067 | 768 |
+
+The solver no longer moves a foot the planner put on the floor in any clip -- the worst
+correction anywhere is now zero, against 24.7 mm through a turn before this work -- and
+the stance knee stops locking: 7 degrees of floor at a run and a sprint before, 33 now,
+inside the reach budget's band at every pace, with the swing peak still at 111 and 124.
+
+Three things were added rather than corrected, because measuring the rig this closely
+made their absence obvious. A running athlete did not breathe at all -- the idle's
+respiration is gated out the moment one moves -- and now heaves on the stride rather
+than on a clock, one breath to two of them, which is the coupling every distance athlete
+falls into and also the reason a running cycle no longer closes on itself. The carriage
+wanders slowly, counted in strides so the lab's four-stride loop still closes exactly,
+because a cycle repeated to the millimetre reads as machinery inside about three of
+them. And the trunk had no sagittal oscillation whatsoever: its forward lean did not
+move by a hundredth of a degree from one end of a steady run to the other, where a
+running trunk flexes three or four degrees as it takes the weight and gives it back
+through the drive.
+
+**Not addressed.** The relief for an over-extended leg is paid by the hips while a foot
+is planted (bounded by `HIP_GIVE`) and by the foot once it is not (bounded by
+`SWING_RISE`), and the two are not the same size, so the frame a contact flag clears
+still hands the foot about sixty millimetres of rise and the hips about twenty-five of
+release. It is now the largest single artefact left, and it is at every toe-off in every
+clip. Three stateless attempts at handing the relief over gradually all failed the same
+way: a foot that has just left the floor falls behind the body faster than any weight
+keyed on its height can fade, so the hips end up pinned at their limit and released
+later and harder. The honest fix is probably to make the two limits the same size rather
+than to blend between them.
