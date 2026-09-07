@@ -48,6 +48,41 @@ describe("play-by-play renderer", () => {
 		expect(inferRole(13, 180, 0)).toBe("anchor");
 	});
 
+	it("names the offender, their team, the foul and the sanction on every foul call", () => {
+		const base = { t: 10, turn: 1 as const, clock: 890, heading: 60, score: [1, 0] as [number, number] };
+		const cases: MatchEvent[] = [
+			{ ...base, kind: "foul", side: "away", offender: "a1", victim: "h1", class: "minor", type: "holding", inCone: false, sanction: "freePass" },
+			{ ...base, kind: "foul", side: "away", offender: "a1", class: "minor", type: "crowding", inCone: false, sanction: "freePass" },
+			{ ...base, kind: "foul", side: "home", offender: "h3", victim: "a2", class: "major", type: "wardenContact", inCone: true, sanction: "stillShotExclusion" },
+			{ ...base, kind: "foul", side: "home", offender: "h3", victim: "a2", class: "major", type: "highContact", inCone: true, sanction: "dismissal" },
+		];
+		const lines = cases.map((e) => renderPlayByPlay([e], opts)[0]!);
+		for (const [i, line] of lines.entries()) {
+			const e = cases[i]! as Extract<MatchEvent, { kind: "foul" }>;
+			expect(line, line).toContain(opts.nameOf(e.offender));
+			expect(line, line).toContain(e.side === "home" ? "Home" : "Away");
+			expect(line, line).toMatch(e.class === "major" ? /Major: clock stopped, Still Shot to/ : /Minor: free pass to/);
+			expect(line, line).toContain(e.side === "home" ? "Away" : "Home");
+		}
+		expect(lines[0]).toMatch(/holding/i);
+		expect(lines[1]).toMatch(/crowding/i);
+		expect(lines[2]).toMatch(/warden contact/i);
+		expect(lines[2]).toContain("to the bench for two minutes");
+		expect(lines[3]).toMatch(/high contact/i);
+		expect(lines[3]).toContain("dismissed for the match");
+	});
+
+	it("says the Arbiter is playing advantage instead of promising a free pass", () => {
+		const base = { t: 10, turn: 1 as const, clock: 890, heading: 60, score: [1, 0] as [number, number] };
+		const held: MatchEvent[] = [
+			{ ...base, kind: "foul", side: "away", offender: "a1", victim: "h1", class: "minor", type: "pushing", inCone: false, sanction: "freePass" },
+			{ ...base, kind: "advantage", side: "home" },
+		];
+		const line = renderPlayByPlay(held, opts)[0]!;
+		expect(line).toContain("plays advantage");
+		expect(line).not.toContain("free pass to Home");
+	});
+
 	it("prints a box score and a summary with the section 12.2 block", () => {
 		const box = renderBoxScore(result, opts.nameOf, (s) => (s === "home" ? "Home" : "Away"));
 		expect(box.length).toBeGreaterThan(20);

@@ -10,7 +10,7 @@ import type { MatchEvent, RotationDirection, Side } from "../engine/events";
 import type { Role } from "../engine/types";
 import { fnv1a, FNV_OFFSET } from "../replay/fingerprint";
 import { clockWord, prefix, turnLabel } from "./format";
-import { ROLE_WORD, edgeWord, inferRole, metres, zoneWord } from "./labels";
+import { FOUL_VERB, FOUL_WORD, ROLE_WORD, edgeWord, foulPhrase, inferRole, metres, zoneWord } from "./labels";
 import { BANKS, type BankId } from "./phrases";
 
 export interface RenderOptions {
@@ -23,6 +23,23 @@ export interface RenderOptions {
 }
 
 const HIGHLIGHT_KINDS = new Set<MatchEvent["kind"]>(["turnStart", "turnEnd", "score", "stillShot", "dismissal", "band", "matchEnd", "spin"]);
+
+/**
+ * What the Arbiter gives for the foul, stated in full every time: the class,
+ * the restart and who takes it, and what happens to the offender (7.8, 8.1,
+ * 8.2). This is the load-bearing half of a foul call, so it is never a phrase
+ * bank -- there is one sentence per sanction and it always names the teams.
+ */
+const sanctionText = (e: Extract<MatchEvent, { kind: "foul" }>, offender: string, fouledTeam: string, advantage: boolean): string => {
+	if (e.sanction === "freePass") {
+		if (advantage) return `Minor: the Arbiter plays advantage, ${fouledTeam} keep the ball, and the free pass comes back if they lose it.`;
+		return `Minor: free pass to ${fouledTeam}, clock running.`;
+	}
+	const head = `Major: clock stopped, Still Shot to ${fouledTeam}`;
+	if (e.sanction === "dismissal") return `${head}, and ${offender} is dismissed for the match with no replacement.`;
+	if (e.sanction === "stillShotExclusion") return `${head}, and ${offender} to the bench for two minutes with no replacement.`;
+	return `${head}.`;
+};
 
 const fill = (template: string, slots: Record<string, string | number>): string =>
 	template.replace(/\{(\w+)\}/g, (_, k: string) => (k in slots ? String(slots[k]) : `{${k}}`));
@@ -134,16 +151,25 @@ export const renderPlayByPlay = (events: readonly MatchEvent[], opts: RenderOpti
 				break;
 			}
 			case "foul": {
-				if (e.type === "steps" || e.type === "seconds") return; // the turnover line says it
-				const verb = e.type === "holding" ? "holds" : e.type === "pushing" ? "pushes" : e.type === "wardenContact" ? "makes contact with the Warden," : e.type === "highContact" ? "catches high," : e.type;
-				const slots = { offender: name(e.offender), victim: e.victim ? name(e.victim) : "", verb, type: e.type, team: teamName(other(e.side)), other: teamName(other(e.side)) };
-				let bank: BankId;
-				if (e.type === "crowding") bank = "crowding";
-				else if (e.advantage) bank = "foulAdvantage";
-				else if (e.class === "major") bank = e.victim ? "foulMajor" : "foulMajorNoVictim";
-				else bank = e.victim ? "foulMinor" : "foulMinorNoVictim";
+				// Four-and-four and four seconds are a foul and a turnover on the same beat;
+				// the turnover line carries the whole call so the two do not double up.
+				if (e.type === "steps" || e.type === "seconds") return;
+				// The Arbiter's signal, held for advantage, is the next event on the stream.
+				const next = events[index + 1];
+				const held = next?.kind === "advantage" && !next.lapsed && next.side === other(e.side);
+				const slots = {
+					offender: name(e.offender),
+					victim: e.victim ? name(e.victim) : "",
+					verb: FOUL_VERB[e.type],
+					foul: FOUL_WORD[e.type],
+					foulLower: foulPhrase(e.type),
+					type: e.type,
+					team: teamName(e.side),
+					other: teamName(other(e.side)),
+				};
+				const bank: BankId = e.type === "crowding" ? "crowding" : e.victim ? "foulWithVictim" : "foulNoVictim";
 				if (e.class === "major") highlight = true;
-				text = fill(pick(bank, index), slots);
+				text = `${fill(pick(bank, index), slots)} ${sanctionText(e, slots.offender, slots.other, e.advantage === true || held)}`;
 				break;
 			}
 			case "advantage":
@@ -157,7 +183,12 @@ export const renderPlayByPlay = (events: readonly MatchEvent[], opts: RenderOpti
 				text = "Spout restart.";
 				break;
 			case "clockStop":
-				text = fill(pick("clockStop", index), { reason: e.reason === "majorFoul" ? "major foul" : e.reason === "copingOut" ? "ball over the coping" : e.reason });
+				// A major foul is emitted foul-then-stoppage, so a bare "clock stopped: major
+				// foul" only ever repeats the sanction the foul call just gave -- and, being
+				// last, it is the line a one-line ticker shows instead of the call. The other
+				// stoppages have no line of their own and keep theirs.
+				if (e.reason === "majorFoul") return;
+				text = fill(pick("clockStop", index), { reason: e.reason === "copingOut" ? "ball over the coping" : e.reason });
 				break;
 			case "clockStart":
 				text = pick("clockStart", index);

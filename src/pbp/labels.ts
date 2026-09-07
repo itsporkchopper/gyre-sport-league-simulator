@@ -5,6 +5,7 @@
  */
 
 import { signedDelta } from "../geometry/angles";
+import type { FoulType } from "../engine/events";
 import type { Role } from "../engine/types";
 
 export const ROLE_WORD: Record<Role, string> = { warden: "Warden", pivot: "pivot", shelf: "shelf shooter", anchor: "anchor", runner: "runner" };
@@ -34,3 +35,44 @@ export const edgeWord = (offsetDeg: number, limitDeg = 36): string => {
 };
 
 export const metres = (r: number): string => `${r.toFixed(1)} m`;
+
+/**
+ * The section 7.8 table's own names for the fouls, so the call names the
+ * offence rather than echoing the enum, and the verb form for the fouls that
+ * are committed on a named victim. The non-contact entries never reach the
+ * verb form (nobody is fouled by a fifth step) but the map is total.
+ */
+export const FOUL_WORD: Record<FoulType, string> = {
+	steps: "Steps",
+	seconds: "Seconds",
+	doubleRelease: "Double release",
+	footLift: "Foot lift",
+	crowding: "Crowding",
+	holding: "Holding",
+	pushing: "Pushing",
+	wardenContact: "Warden contact",
+	plugging: "Plugging",
+	deadBallInterference: "Dead-ball interference",
+	highContact: "High contact",
+	dissent: "Dissent",
+	simulation: "Simulation",
+};
+
+export const FOUL_VERB: Record<FoulType, string> = {
+	steps: "fouls",
+	seconds: "fouls",
+	doubleRelease: "fouls",
+	footLift: "fouls",
+	crowding: "fouls",
+	holding: "holds",
+	pushing: "pushes",
+	wardenContact: "makes contact with",
+	plugging: "plugs the Window on",
+	deadBallInterference: "interferes with the dead ball against",
+	highContact: "catches high on",
+	dissent: "fouls",
+	simulation: "fouls",
+};
+
+/** Lower-case form for mid-sentence use ("pulled up for warden contact"). */
+export const foulPhrase = (type: FoulType): string => FOUL_WORD[type].toLowerCase();
