@@ -411,7 +411,7 @@ export function solvePose(input: PoseInput): Pose {
 	// planner's foot is dragged off the floor at the end of every stance. A run is two
 	// centimetres lower and a walk one; the leg pays for the truth about the shoe.
 	const walkingHeight = RIG.standHip + .008 - .046 * spread * spread;
-	const runningHeight = RIG.standHip - .040 - mix(.045, .060, sprint) * Math.sin(Math.PI * stance ** .86) + .050 * flight;
+	const runningHeight = RIG.standHip - .040 - mix(.030, .044, sprint) * Math.sin(Math.PI * stance ** .86) + .050 * flight;
 	// A slide and a backpedal are both played out of a sunk stance, and the ability to
 	// go back the other way on the next step is what the sinking buys. An athlete stood
 	// up in either of them is not defending, they are walking sideways. The base of a
