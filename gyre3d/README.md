@@ -81,6 +81,31 @@ fullscreen, **C** and **Shift+C** cycle cameras, **A** toggles the auto director
 In free camera, drag to orbit and scroll/pinch to zoom. Controls adapt to phone
 widths. Switching away from the tab pauses playback.
 
+## Picture quality
+
+The broadcast is composited, not rendered straight to the canvas: bloom, tone
+mapping, antialiasing and a broadcast grade (shadow tint, highlight warmth, a
+lens vignette, a trace of edge chromatic aberration and sensor grain) run over
+every frame, over a venue lit by a prefiltered environment map built from the
+arena's own floodlights.
+
+That has a cost, and a broadcast that stutters is worse than one that is a
+little plainer, so it runs on four tiers -- **Cinematic**, **Broadcast**,
+**Clean** and **Plain** -- which differ in bloom, grade strength, resolution and
+shadow cost. The starting tier comes from asking the graphics driver what it is;
+a machine reporting a software rasteriser starts on Plain and also gets the lean
+arena (no upper tier, roof or fascia board). From there the pipeline demotes
+itself if frames run slow and may climb back once it is confident, without
+oscillating. Override it under **Broadcast settings -> Picture quality**, or with
+`?render=cinematic|broadcast|clean|plain` on the URL.
+
+To look at the picture rather than test it:
+
+```sh
+npm run build && npm run look          # cinematic, into artifacts/look-*.png
+node tests/look.mjs broadcast          # or any other tier
+```
+
 ## Verification
 
 ```sh
@@ -89,6 +114,11 @@ npm run build
 npx playwright install chromium
 npm run test:browser
 ```
+
+Headless Chromium rasterises in software at roughly a frame per second on this
+scene, which makes every Playwright actionability check take tens of seconds, so
+the flow tests pin `?render=plain`; they verify behaviour, and `npm run look`
+covers the picture.
 
 The browser test starts its own production preview on port 4173, exercises the
 spectator flows and a full exhibition, validates exported results against the
@@ -104,6 +134,42 @@ Simulation work is separate from WebGL rendering. Replay retains two minutes
 behind the playhead plus bounded future preparation; event history is complete.
 Snapshots are sampled with the engine's interpolation and projectile sampler.
 This is a sampled live broadcast, not the engine's lossless full-match film.
+
+All surface detail is generated at boot -- the court grain, brushed brass,
+concrete, the LED board strips and the sky -- because the broadcast may not touch
+the network. The noise behind those maps is a hashed lattice rather than
+`Math.random`, so two boots bake byte-identical textures and a screenshot is
+reproducible. `src/render/**` reads no match state at all: presentation-only
+motion runs off the viewer's own clock, which keeps running while the match is
+paused and is never read back into the engine.
+
+Bodies are posed from the ground up. `src/rig/motion.ts` plans each footstep with
+its own immutable liftoff and landing times and measures the athlete's ground
+velocity and acceleration; `src/rig/pose.ts` solves the skeleton from those feet
+alone. The hips compress through the support foot's own stance and arc through
+the flight, so the bob is in phase with the footfalls whatever the planner does
+with the timing; the trunk leans against the measured acceleration at atan(a/g),
+so an athlete drives out of a start, sits into a brake and banks into a bend; the
+shoulder girdle and the forearms each trail the joint above them by a fraction of
+a cycle. Standing is a pose too -- the weight parks on one hip and swaps, the
+unloaded foot rests on its ball, stance width and carriage are drawn per athlete,
+and anyone with nothing nearer to look at watches the play.
+
+A stride is not the only way a body covers ground, and it used to be the only one
+the rig knew. `src/rig/gait.ts` now carries a posture -- how much of the travel
+goes across the athlete and how much behind -- so a defender holding an angle
+slides with the chest square to his man and one giving ground backpedals, each
+with its own step length, support rhythm, foot pitch and base. A slide's base is
+the load-bearing part: the line of travel is the line between the feet, so the
+base widens to the whole excursion a foot makes against the hips, and the step is
+bounded so it never opens further than a hip does. The engine decides which gait
+it is by deciding where an athlete looks: a marker watches his man until the
+travel across his chest passes what a slide carries, and then turns and races for
+the ground. Athletes also leave the floor. A leap is a hip height the engine rules
+(TDD 6.5) and the rig draws: the planner suspends the gait, holds the feet against
+the take-off, gathers them under the hips and lands into a footfall it carries on
+from, while the pose takes the arc rather than the gait's hip curves. The player
+lab has a clip for each of them.
 
 The art and animation are procedural and stylized. Referee returns remain the
 engine's abstract timed transfers. A WebGL 2-capable browser with hardware

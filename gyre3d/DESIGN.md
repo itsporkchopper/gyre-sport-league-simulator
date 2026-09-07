@@ -27,6 +27,37 @@ The user requested a premium real-life television broadcast presentation. The ar
   vertical axis at hand height, which is inside their head, so the rig shifts it
   into the hands that hold it -- under a quarter of a metre in plan, faded in
   with the gather and out through a throw's launch window (`rig/carry.ts`).
+- Athletes carry their own momentum. `rig/motion.ts` measures each body's ground
+  acceleration and the pose solver leans against it at the real angle, atan(a/g):
+  forward out of a start, back into a stop, and banked into the inside of a bend,
+  as a rotation of the trunk and a displacement of the hips together. The hips
+  themselves are read off the feet -- compression through the support foot's own
+  stance, a ballistic arc through the flight, and a vault over the nearest planted
+  foot at a walk -- not off the stride clock, which in the broadcast is not the
+  clock the feet are actually on. The shoulder girdle trails the pelvis and the
+  forearm trails the upper arm by a fraction of a cycle each. A standing athlete
+  parks their weight on one hip and swaps, and every athlete with nothing nearer
+  to look at watches the play.
+- A stride is not the only way a body covers ground. A defender holding an angle
+  travels across their own chest with the eyes still on their man, and one giving
+  ground travels backwards the same way; both are gaits in their own right, with
+  their own step length, support rhythm and feet, and posing either as a run laid
+  along the line of travel puts one leg through the other -- when the line of
+  travel IS the line between the feet, a swing foot that passes its partner passes
+  through it. `rig/gait.ts` carries a posture (how much of the travel is across the
+  athlete, how much behind) that widens a slide's base to hold the feet apart,
+  bounds its step so the base never opens further than a hip does, keeps a foot on
+  the floor, takes the heel strike out of a backpedal, squares the shoulders and
+  takes the run's swing out of the arms. Every term is an exact no-op for an
+  athlete running where they look. The engine supplies the facing that makes the
+  distinction: a marker watches his man until the travel across his chest passes
+  what a slide carries, and then turns and races for the ground instead.
+- Athletes leave the floor. A leap (TDD 6.5) is a hip height the engine rules and
+  the rig draws: the step planner suspends the gait, holds both feet against the
+  take-off and gathers them under the hips, and lands into a footfall the planner
+  carries on from, while the pose takes the arc instead of the gait's hip curves
+  and puts the arms up. The crouch that loads a leap and the absorption that lands
+  it are the same number going negative.
 - Fifteen selectable camera angles (broadcast, reverse, tactical, overhead,
   skycam, ball, player, chase, Warden, courtside, rail, Window cam, Spout cam,
   long lens, drone) plus drag/zoom orbit, and an auto director (`camera.ts`)
@@ -41,12 +72,43 @@ The user requested a premium real-life television broadcast presentation. The ar
   selectable rosters and athlete details derived from the same event history.
 - Optional arena guide, number labels, ball trail, sound with explicit toggle,
   fullscreen, keyboard shortcuts and responsive controls.
+- A composited picture, not a direct render: `render/pipeline.ts` runs
+  render -> bloom -> tone map and colour space -> FXAA -> grade
+  (`render/grade.ts`: shadow tint, highlight warmth, contrast and saturation trim,
+  lens vignette, edge chromatic aberration, sensor grain). Four tiers -- cinematic,
+  broadcast, clean, plain -- differ in bloom, grade strength, device pixel ratio and
+  shadow-map cost. They are picked by a driver probe, offered as a "Picture quality"
+  setting, overridable with `?render=`, and demoted automatically when frames run
+  slow (a stalling frame counts eightfold, and each promotion doubles the evidence
+  the next one needs, so the tier settles instead of oscillating). There is
+  deliberately no ambient-occlusion pass; see the module header for why.
+- Generated surroundings, since nothing may be fetched: a gradient sky dome, a
+  PMREM environment prefiltered from the arena's own emitters so metals reflect the
+  lamps that are actually there, a key/fill/rim rig with additive lamp flares, and
+  canvas-baked maps (`render/textures.ts`) for the poured court, brushed brass,
+  concrete and the scrolling LED boards. Every map is hashed value noise, never
+  `Math.random`, so two boots bake byte-identical textures.
+- A venue that fills the frame: two seating tiers with vomitories, a concourse
+  facade carrying an upper fascia board, a roof truss and canopy whose inner edge
+  clears the widest camera mount's sightline, four floodlight pylons and a
+  continuous courtside LED ribbon. `createArena` takes a detail level; `lean` drops
+  the upper venue for machines that start on the plain tier.
 - Loading, buffering, worker failure and WebGL failure recovery; no fake stats.
 - Verification: integration tests for deterministic streaming, seek clamping,
   stale/future state boundaries, mapping, plus production build and browser
-  interactions/screenshots at desktop and mobile sizes.
+  interactions/screenshots at desktop and mobile sizes. Headless Chromium
+  rasterises in software, so the flow tests pin `?render=plain`; `npm run look`
+  boots the same build at a real tier and saves one frame per angle for judging
+  the picture.
 
 ## Boundaries
+
+`render/**` owns the picture and nothing else: `pipeline.ts` the pass chain and
+the tier ladder, `environment.ts` the sky, environment map and light rig,
+`textures.ts` the baked maps, `grade.ts` the look. It reads no match state, so a
+change to the grade can never change what is simulated. Presentation-only motion
+(the LED boards, the lamp flares) runs off the viewer's own wall clock, which
+keeps running while the match is paused and is never read back into engine state.
 
 `match.ts` adapts seeded teams and engine APIs; `simulation.worker.ts` performs
 bounded work; `playback.ts` owns replay time/history; `arena.ts`, `athlete.ts`
