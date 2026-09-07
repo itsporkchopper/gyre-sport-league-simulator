@@ -48,6 +48,7 @@ import { coachOf } from "../coaches";
 import { decodeSave, encodeSave, SaveError } from "./save";
 import type { ActionResult, AdvanceMode, AdvanceReport, GameAction, Observation, ObserveOptions, ObsResult, SaveInfo, TradeInput } from "./types";
 import { validateAction } from "./validate";
+import { applyPlayerEdit, validatePlayerEdit } from "./edit";
 
 export interface NewLeagueOptions {
 	seed: string;
@@ -233,6 +234,21 @@ export class GameController {
 		} catch (e) {
 			const message = e instanceof Error ? e.message : String(e);
 			return this.result({ ok: false, error: { code: "wrongPhase", message: `Internal error while applying ${action.type}: ${message}` } });
+		}
+	}
+
+	/**
+	 * The commissioner's edit, deliberately outside `act`: it names a player on
+	 * any club, which no `GameAction` is allowed to do.
+	 */
+	editPlayer(input: unknown): ActionResult {
+		const v = validatePlayerEdit(input);
+		if (!v.ok) return this.result({ ok: false, error: { code: "contractInvalid", message: v.error } });
+		try {
+			return this.result(applyPlayerEdit(this.st, v.edit));
+		} catch (e) {
+			const message = e instanceof Error ? e.message : String(e);
+			return this.result({ ok: false, error: { code: "contractInvalid", message: `Internal error while editing ${v.edit.playerId}: ${message}` } });
 		}
 	}
 

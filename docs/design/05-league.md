@@ -26,6 +26,7 @@ src/league/           state model + season engine (Part A)
   frontOffice.ts coaches.ts scouting.ts   club identity, coach careers, opponent reports (see 06-ai.md)
   actions.ts          human mutations: value-returning, never throw, never advance time
   control/            GameController, Observation, GameAction + HINTS, validation, save envelope (Part B)
+                      edit.ts: the commissioner's player patch, outside the action union (invariant 6)
 src/cli/              gm.ts (one-shot), repl.ts, verbs.ts (one dispatch table), shardSim.ts, args.ts, engines.ts
 ```
 
@@ -57,6 +58,14 @@ Phase pipeline: `preseason -> regularSeason -> playoffs -> awards -> draftLotter
    is total. Only programmer errors (`LeagueError`) throw.
 6. **The acting club is always the human club.** No `GameAction` carries a team
    id except `setHumanTeam`; viewing another club is `observe({ teamId })`, a read.
+   The one mutation that reaches any club is the commissioner's
+   `GameController.editPlayer` (`control/edit.ts`), and it is deliberately not a
+   `GameAction`: keeping it out of the union keeps the promise above true and
+   keeps it out of `legalActions`, where an agent would read it as a move it is
+   allowed to make. An edit is a patch (absent key means unchanged), ratings and
+   measurements are clamped rather than refused, it draws no RNG, and every
+   downstream figure — payroll, cap space, role fit, valuation — is derived, so
+   an edit reaches them without a recomputation step.
 7. **Club-relative trade value.** `valueTo(team, player, in|out)` adds a need
    bonus for an incoming player who improves the weakest starting role and
    discounts an outgoing player who is third or deeper at his best role. That is
