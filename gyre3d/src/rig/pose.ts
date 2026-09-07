@@ -581,11 +581,19 @@ export function solvePose(input: PoseInput): Pose {
 	// trunk answers by side-bending over the leg that is carrying. Four degrees was a
 	// nod at it; a running athlete drops six to eight, and it is most of what separates
 	// a stride from a pair of legs alternating under a fixed box.
-	let pPitch = mix(.02, mix(.09, .13, sprint), run) * moving + leanPitch * .58 + upright;
-	let pYaw = (-lead * mix(.05, mix(.13, .18, sprint), run)) * separation + shift * .018 - bank * .11 * moving;
+	// The forward lean of a running trunk, which is five to ten degrees at a jog and
+	// ten to fourteen at top speed -- not the twenty a drive phase has. Acceleration
+	// adds its own on top, and that is what a start is for.
+	let pPitch = mix(.02, mix(.075, .105, sprint), run) * moving + leanPitch * .58 + upright;
+	let pYaw = (-lead * mix(.10, mix(.13, .18, sprint), run)) * separation + shift * .018 - bank * .11 * moving;
 	let pRoll = -list * mix(.07, .085, run) - bank * .46 + shift * .076;
-	let cPitch = pPitch + mix(.035, mix(.07, mix(.16, .23, sprint), run), moving) + leanPitch * .30 - breath * .006;
-	let cYaw = pYaw + leadLag * mix(.09, mix(.21, .27, sprint), run) * separation - shift * .030 - bank * .20 * moving;
+	let cPitch = pPitch + mix(.035, mix(.06, mix(.13, .17, sprint), run), moving) + leanPitch * .30 - breath * .006;
+	// The shoulder girdle turns against the pelvis, and the amplitude does not keep
+	// growing with pace: a run carries the shoulders through about nineteen degrees
+	// against the pelvis' thirteen, and a sprint through twenty-six against eighteen.
+	// Grown with speed it reached thirty-eight against eighteen, which is not a stride,
+	// it is an athlete wringing themselves out.
+	let cYaw = pYaw + leadLag * mix(.15, mix(.21, .19, sprint), run) * separation - shift * .030 - bank * .20 * moving;
 	// The drop is spent at the pelvis rather than passed on: the hips list further than
 	// they did and the shoulder line lists less extra over them, so the trunk gives some
 	// of it back over the leg that is carrying instead of piling onto it. How far the
