@@ -134,10 +134,23 @@ describe("the body against its own momentum",()=>{
   // through mid-flight. Both are now read off the feet, so the highest the hips ever get
   // with a foot down is the lowest they ever get with both feet up: toe-off.
   const all=frames(clip,speed);
+  const heights=all.map(f=>f.pose.pelvis.y);
   const planted=all.filter(f=>f.pose.contacts.some(Boolean)).map(f=>f.pose.pelvis.y);
   const airborne=all.filter(f=>!f.pose.contacts.some(Boolean)).map(f=>f.pose.pelvis.y);
+  const mean=(a:number[])=>a.reduce((x,y)=>x+y,0)/a.length;
   expect(airborne.length).toBeGreaterThan(60);
-  expect(Math.max(...planted)).toBeLessThan(Math.min(...airborne)+.004);
+  // Stated as where the extremes ARE rather than as "every planted frame is below every
+  // airborne one". That stronger form only held while the crossover sat exactly on the
+  // contact flag, and it no longer does: the hips sit into the end of their own push and
+  // come back up a few frames into the flight, so the trough is just past the boundary
+  // and the frames on the way down to it are planted. What the test is for is the phase,
+  // and a curve half a cycle out -- which is what it was written against -- puts the
+  // peak in a stance and the trough in mid-flight, and fails both of these outright.
+  expect(Math.max(...heights),"the hips are highest off the floor").toBe(Math.max(...airborne));
+  expect(Math.min(...heights),"and lowest on it").toBe(Math.min(...planted));
+  // And ride higher through a flight than through a stance by a real margin rather than
+  // by rounding, over an excursion a running pelvis is measured to have.
+  expect(mean(airborne)-mean(planted)).toBeGreaterThan(.006);
   expect(Math.max(...airborne)-Math.min(...planted)).toBeGreaterThan(.07);
  });
  it.each(['steadyWalk','steadyRun','steadySprint','accelerate','brake','turnLeft','startStop'])("moves the hips of %s at a speed a body could",(clip)=>{

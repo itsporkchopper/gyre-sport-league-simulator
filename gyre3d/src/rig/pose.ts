@@ -123,6 +123,10 @@ const axisOf = (q: Q, local: V) => local.clone().applyQuaternion(q);
 /** How far the hip may be from the ankle. The two thousandths keep the solve off the
  * singular fully-extended pose, where the knee's bend plane is undefined. */
 const LEG_REACH = RIG.thigh + RIG.shin - .002;
+/** How near a hand comes to its own shoulder with the elbow fully shut, which is the
+ * law of cosines on the two segments at a hundred and forty-five degrees of flexion. */
+const ELBOW_SHUT = Math.sqrt(RIG.upperArm ** 2 + RIG.forearm ** 2
+	- 2 * RIG.upperArm * RIG.forearm * Math.cos(Math.PI - 145 * Math.PI / 180));
 /** How far a shoulder is asked to stand off a ball it is reaching for: an arm's length
  * with the elbow still carrying a bend, which is what a reach looks like. Derived from
  * the arm rather than written down, because a ceiling longer than the arm leaves the
@@ -313,10 +317,14 @@ const reachToward = (shoulder: V, from: V, to: V, t: number) => {
 	// third of a metre across and the smallest change of axis whips it round.
 	const reach = mix(a.length(), b.length(), t);
 	const fold = 1 - .30 * Math.sin(Math.PI * t) * M.smoothstep(turn, .9, 2.4) * M.smoothstep(reach, .30, .58);
-	// An elbow does not close past about a hundred and fifty degrees: the forearm meets
-	// the bicep long before the hand meets the shoulder, and a hand any closer than this
-	// is a configuration the arm does not have.
-	return shoulder.clone().addScaledVector(turnToward(a, b, t), Math.max(.26, reach * fold));
+	// An elbow does not close past about a hundred and forty-five degrees: the forearm
+	// meets the bicep long before the hand meets the shoulder, and a hand any closer than
+	// this is a configuration the arm does not have. Derived from the arm rather than
+	// written down: .26 was the hand-to-shoulder distance at a hundred and THIRTY-two
+	// degrees, which is a good deal less than an elbow shuts, and it was enough to push a
+	// carrying hand eight centimetres off its own ball whenever a turn brought the
+	// shoulder round toward it.
+	return shoulder.clone().addScaledVector(turnToward(a, b, t), Math.max(ELBOW_SHUT, reach * fold));
 };
 
 /** A pole controls the anatomical bend; both segment lengths remain fixed. */
@@ -355,10 +363,6 @@ export function solvePose(input: PoseInput): Pose {
 	// moment it starts running: the eye reads motion long before it reads proportion.
 	// Every one of these is a multiplier around one, so the mean athlete is the athlete
 	// the curves were authored for and nobody is posed outside the band they describe.
-	const swagger = mix(.86, 1.16, traitOf(input.id, "swagger"));
-	const elbowRoom = mix(.88, 1.13, traitOf(input.id, "elbow"));
-	const separation = mix(.84, 1.20, traitOf(input.id, "shoulders"));
-	const upright = mix(-.028, .030, traitOf(input.id, "upright"));
 	const direction = input.moveDirection?.clone().setY(0) ?? FORWARD.clone();
 	direction.lengthSq() > 1e-6 ? direction.normalize() : direction.copy(FORWARD);
 	// Which gait this is. Travel across the body is a slide and travel behind it is a
@@ -371,6 +375,25 @@ export function solvePose(input: PoseInput): Pose {
 	const { stride, run, sprint, duty } = gaitProfile(input.speed, posture);
 	const fullCycle = (input.cycle ?? input.distance / stride) + phaseOffset(input.id);
 	const phase = ((fullCycle % 1) + 1) % 1;
+	// And how this stride differs from the one before it, which is the one thing a loop
+	// cannot have. A cycle at four metres a second is five-eighths of a second long, and
+	// the solver repeated it to the millimetre for as long as the athlete kept running:
+	// the legs were right, the arms were right, and it was still a loop, which the eye
+	// reads as machinery inside about three of them. Nothing here touches a footfall --
+	// the planner owns those and they stay where they are -- so what wanders is the
+	// carriage: how far the arms drive, how square the shoulders are held, how upright the
+	// trunk rides.
+	//
+	// Counted in strides rather than in seconds, and over a whole number of them, because
+	// the Player Lab's cycle clips are exactly four strides long and a carriage on a wall
+	// clock does not come back to itself at the wrap. The phase is the athlete's own, so a
+	// squad never wanders together, and every term is zero for anyone standing still.
+	const wander = (salt: string, strides: number) =>
+		Math.sin(Math.PI * 2 * (fullCycle / strides + traitOf(input.id, salt))) * moving;
+	const swagger = mix(.86, 1.16, traitOf(input.id, "swagger")) * (1 + .050 * wander("swing", 4));
+	const elbowRoom = mix(.88, 1.13, traitOf(input.id, "elbow")) * (1 + .034 * wander("fold", 2));
+	const separation = mix(.84, 1.20, traitOf(input.id, "shoulders")) * (1 + .044 * wander("square", 4));
+	const upright = mix(-.028, .030, traitOf(input.id, "upright")) + .008 * wander("carriage", 2);
 	// A leap, and the crouch and the absorption either side of it.
 	const lift = input.lift ?? 0, liftRate = input.liftRate ?? 0;
 	/** How much of the body has left the floor. Zero on the ground, so a grounded
@@ -580,6 +603,15 @@ export function solvePose(input: PoseInput): Pose {
 	// is a chorus: they drift apart for a few seconds and then all agree again.
 	const tempo = mix(.86, 1.19, traitOf(input.id, "tempo"));
 	const breath = Math.sin(clock * 1.9 * tempo + beat) * life;
+	// And breathing at effort, which is a different rhythm from the one a standing athlete
+	// has and was missing entirely: `life` gates the idle out the moment an athlete moves,
+	// so a rig that heaved while it stood still held its breath the whole way down the
+	// floor. A runner's breathing is locked to their own stride rather than to a clock --
+	// one breath to two of them at pace, which is the coupling every distance athlete
+	// falls into -- so this is the one oscillator here that is keyed on the gait, and it
+	// is the reason a running cycle no longer closes on itself: two strides to a breath
+	// means the second stride is not the first. Zero standing still and zero in the air.
+	const heave = Math.sin(Math.PI * fullCycle + beat) * moving * run * (1 - aloft);
 	const settle = Math.sin(clock * .51 * tempo + beat * .6) * life;
 	// A standing athlete does not hover between two evenly loaded legs: they park their
 	// weight on one hip, stay there, and swap. The old sway was a plain sine, which
@@ -793,7 +825,7 @@ export function solvePose(input: PoseInput): Pose {
 	let pPitch = mix(.02, mix(.075, .105, sprint), run) * moving + absorb * .018 + leanPitch * .58 + upright;
 	let pYaw = (-lead * mix(.10, mix(.13, .18, sprint), run)) * separation + shift * .018 - bank * .11 * moving;
 	let pRoll = -list * mix(.07, .085, run) - bank * .46 + shift * .076;
-	let cPitch = pPitch + mix(.035, mix(.06, mix(.13, .17, sprint), run), moving) + absorb * mix(.030, .046, sprint) + leanPitch * .30 - breath * .006;
+	let cPitch = pPitch + mix(.035, mix(.06, mix(.13, .17, sprint), run), moving) + absorb * mix(.030, .046, sprint) + leanPitch * .30 - breath * .006 - heave * .014;
 	// The shoulder girdle turns against the pelvis, and the amplitude does not keep
 	// growing with pace: a run carries the shoulders through about nineteen degrees
 	// against the pelvis' thirteen, and a sprint through twenty-six against eighteen.
@@ -1213,8 +1245,11 @@ export function solvePose(input: PoseInput): Pose {
 		// an arm going overhead carries the whole girdle up and a little forward with it,
 		// and a driving arm lifts it a few millimetres on every stride. Welded in place,
 		// a raised arm reads as socketed into the trunk rather than reached with.
+		// The girdle rides the breathing as well as the arm: a chest that fills lifts the
+		// collarbones with it, and at pace that is most of what breathing looks like from
+		// any distance a match is watched from.
 		const raise = mix(0, .034, aloft) + contesting * .030
-			+ Math.max(0, flex) * .022 + mix(0, .009, sprint) * moving;
+			+ Math.max(0, flex) * .022 + mix(0, .009, sprint) * moving + heave * .007;
 		const shoulder = chest.clone().addScaledVector(axisOf(chestQuat,
 			new V(sign * (RIG.shoulderHalf + raise * .30), raise - RIG.shoulderDrop, -raise * .22)), 1);
 		// An athlete leaves the floor with one arm ahead of the other -- the lead arm goes
