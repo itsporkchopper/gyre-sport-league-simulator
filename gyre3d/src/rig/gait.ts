@@ -22,7 +22,29 @@ export const STEP_REACH = reachFrom(.855);
  * stance early -- which gave a walk a flight phase, the one thing a walk is defined by
  * not having. Both sit a centimetre or two past what the hip curves comfortably reach,
  * so this bounds the gait rather than fighting it; `HIP_GIVE` covers the difference. */
-export const stepLimit = (run: number) => M.lerp(reachFrom(.745), reachFrom(.729), run);
+export const stepLimit = (run: number) => M.lerp(reachFrom(.763), reachFrom(.734), run);
+/** The most stance a leg can span, given how the gait splits it front and back.
+ *
+ * A stance is a distance the foot covers against the hips, and it is `stride * duty`.
+ * Nothing checked that the leg could span it, and between about a metre and a half a
+ * second and two the gait asks for a stance it cannot: `run` has not begun to open the
+ * duty cycle down off a walk's .62 while the stride is already growing past a walk's
+ * own, so the trailing foot was asked for fifty-six centimetres where the leg reaches
+ * forty-nine. The planner put it there, the hips gave the three centimetres they have,
+ * and the leg spent the last frames of every stance locked dead straight -- which is
+ * where a knee's position is decided by rounding rather than by the leg, and where the
+ * relief has to switch from the hips to the foot in a single frame.
+ *
+ * `footLead` splits the stance, so each end has its own bound: the front by how far a
+ * foot may land from under high hips, the back by how far one may be left behind low
+ * ones. Whichever bites first is the span. At a walking pace it comes out at very
+ * nearly the .62 a walk was authored with -- the leg was sized against that stance --
+ * and above a jog the authored duty is already well inside it, so this changes nothing
+ * anywhere but the hole. */
+const stanceSpan = (run: number, posture: Posture) => {
+ const lead = footLead(run, posture);
+ return Math.min(STEP_REACH / Math.max(.05, lead), stepLimit(run) / Math.max(.05, 1 - lead));
+};
 
 export const phaseOffset = (id: string) => {
  let hash = 2166136261;
@@ -94,11 +116,13 @@ export function gaitProfile(speed: number, posture: Posture = ALIGNED) {
  const dutyRun = M.lerp(.62, M.lerp(.34, .24, sprint), run);
  // Neither gait has a flight phase. A slide always has a foot down -- that is what
  // makes it a slide and not a run -- and a backpedal keeps one down nearly as long.
- const duty = M.lerp(M.lerp(dutyRun, .62, posture.sideways * .92), .55, posture.backward * .62);
+ const asked = M.lerp(M.lerp(dutyRun, .62, posture.sideways * .92), .55, posture.backward * .62);
  // A slide and a backpedal both take shorter steps than a run covering the same
  // ground, so both turn the feet over faster: a defender sliding is not reaching.
  const shorter = base * M.lerp(1, .80, posture.sideways) * M.lerp(1, .84, posture.backward);
- const stride = M.lerp(shorter, Math.min(shorter, SLIDE_STEP / duty), posture.sideways);
+ const stride = M.lerp(shorter, Math.min(shorter, SLIDE_STEP / asked), posture.sideways);
+ // And no longer a stance than the leg spans; see `stanceSpan`.
+ const duty = Math.min(asked, stanceSpan(run, posture) / Math.max(.05, stride));
  return { stride, run, sprint, duty, cadence: speed > .01 ? 120 * speed / stride : 0 };
 }
 // Cubic Hermite preserves backward contact velocity into and out of swing.
