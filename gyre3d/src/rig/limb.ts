@@ -63,6 +63,7 @@ export class LimbCurve implements Curve {
 	private readonly roll = new Q();
 	private split = .5;
 	private fold = 0;
+	private bunch = 0;
 	private proud = 0;
 	/** `FOLD` as a fraction of this limb's own parameter. */
 	private band = .085;
@@ -82,6 +83,12 @@ export class LimbCurve implements Curve {
 		// every plane and so pick out none -- so it gives way to the reference there.
 		this.out.copy(this.upper).sub(this.lower);
 		this.fold = M.smoothstep(this.out.length(), .04, .70);
+		// How far the joint is folded, on its own curve. `fold` is the plane the bend picks
+		// out and it is certain of that plane by forty degrees, which is the right answer
+		// for carrying the corner out and the wrong one for swelling: a lightly bent arm
+		// would get most of a shut elbow's tissue. This starts at twenty degrees of bend
+		// and is full at a hundred and twenty, which is where a joint really is packed.
+		this.bunch = M.smoothstep(this.out.length(), .35, 1.70);
 		this.out.lengthSq() > 1e-8 ? this.out.normalize() : this.out.copy(reference);
 		this.out.lerp(reference, 1 - this.fold);
 		if (this.out.lengthSq() < 1e-8) this.out.copy(UP);
@@ -107,7 +114,7 @@ export class LimbCurve implements Curve {
 	 * of the corner are the same bump and cannot disagree at its edges. */
 	swell(t: number): number {
 		const near = 1 - M.clamp(Math.abs(t - this.split) / this.band, 0, 1);
-		return 1 + JOINT_SWELL * this.fold * near * near * (3 - 2 * near);
+		return 1 + JOINT_SWELL * this.bunch * near * near * (3 - 2 * near);
 	}
 
 	at(t: number, point: V, quat: Q): void {
@@ -193,12 +200,15 @@ export const PALM: Profile = [
 ];
 /** Two fingers, off the knuckles. A hand closes at two joints, not one, and it closes in
  * two halves: the little finger travels furthest and the index least, which is why a
- * relaxed fist is a wedge rather than a cylinder. One tube for four fingers is a mitten,
+ * relaxed fist is a wedge rather than a cylinder. They are blunt and close to round in
+ * section: a finger tapering to a point on a section six tenths as deep as it is wide is
+ * a blade, and four blades on the end of an arm is a claw at any distance the eye reads
+ * the hand as a shape rather than as fingers. One tube for four fingers is a mitten,
  * and at courtside range a mitten on a ball is the thing the eye goes to instead. */
 export const FINGERS: Profile = [
-	[.000, .0204, .62], [.260, .0200, .60], [.520, .0186, .58], [.800, .0160, .58], [1.000, .0106, .60],
+	[.000, .0210, .72], [.260, .0206, .70], [.520, .0194, .68], [.800, .0174, .68], [1.000, .0132, .72],
 ];
 /** The thumb, on its own short curve off the side of the palm. */
 export const THUMB: Profile = [
-	[.000, .0180, .80], [.320, .0172, .82], [.680, .0158, .84], [1.000, .0120, .86],
+	[.000, .0184, .84], [.320, .0178, .86], [.680, .0166, .88], [1.000, .0138, .92],
 ];
