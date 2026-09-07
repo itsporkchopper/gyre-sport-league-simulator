@@ -132,6 +132,12 @@ const ELBOW_SHUT = Math.sqrt(RIG.upperArm ** 2 + RIG.forearm ** 2
  * the arm rather than written down, because a ceiling longer than the arm leaves the
  * trunk stopping before the hand can get there. */
 const REACHABLE = (RIG.upperArm + RIG.forearm) * .88;
+/** How far a hand may get from its own shoulder, and over how much of that the limit
+ * eases on. An elbow at full extension sits ON the shoulder-to-hand line, so the
+ * direction it leaves that line in is decided by rounding rather than by the pole; a
+ * couple of degrees of flexion held in reserve is both what a reaching arm has and what
+ * gives the bend plane something to be. */
+const ARM_REACH = (RIG.upperArm + RIG.forearm) * .985, ARM_BAND = .05;
 /** What a leg in the air is allowed to spend. A swing leg is never locked -- a runner
  * reaching for the floor still has a bend in the knee at the moment of contact -- so a
  * foot that has to be lifted to be reachable is lifted to where the knee keeps it. */
@@ -1428,8 +1434,19 @@ export function solvePose(input: PoseInput): Pose {
 			// what left a carrier sprinting with no arm swing whatsoever -- .001 m of
 			// hand travel over a full cycle at 7 m/s, against .908 m when running free.
 			const holding = (sign === carry.side ? 1 : 1 - carry.tuck) * catching;
-			// The carrying elbow tucks in to the ribs as the cradle becomes a tuck.
-			const cradle = axisOf(chestQuat, new V(sign * mix(.62, .34, carry.tuck), mix(-.72, -.92, carry.tuck), mix(.42, .26, carry.tuck)));
+			// The carrying elbow tucks in to the ribs as the cradle becomes a tuck -- and
+			// flares out and back for a ball the athlete has to reach down to.
+			//
+			// A cradle pole points down, outboard and forward, which is very nearly where a
+			// reaching-down arm points as well, and a pole along its own arm leaves `twoBone`
+			// almost nothing perpendicular to bend on: measured, a floor gather swung the
+			// elbow eighty-one millimetres in one frame -- ten metres a second -- through the
+			// middle of the engine's quarter second, on a hand that was moving smoothly the
+			// whole way. Reaching down, an elbow goes OUT and BACK, which is both what an arm
+			// does and a direction squarely across the one the arm is pointing.
+			const low = M.smoothstep(shoulder.y - (reach?.y ?? shoulder.y), .30, .80);
+			const cradle = axisOf(chestQuat, new V(sign * mix(mix(.62, .34, carry.tuck), 1, low),
+				mix(mix(-.72, -.92, carry.tuck), -.10, low), mix(mix(.42, .26, carry.tuck), -.40, low)));
 			target = reachToward(shoulder, target, grip(reach, -.015), holding);
 			pole2 = poleToward(target.clone().sub(shoulder), pole2, cradle, holding, outboard);
 			// Only as far as a ball allows: a hand on a ball is a wide grip, not a fist.
@@ -1442,6 +1459,18 @@ export function solvePose(input: PoseInput): Pose {
 		if (gap < HAND_CLEARANCE + .06) target = head.clone().addScaledVector(
 			gap > 1e-4 ? clear.divideScalar(gap) : axisOf(chestQuat, FORWARD),
 			mix(HAND_CLEARANCE, gap, smooth(M.clamp((gap - HAND_CLEARANCE) / .06, 0, 1))));
+		// And never at full stretch. A straight arm puts the elbow ON the line between
+		// shoulder and hand, where the direction it leaves that line in is not a
+		// direction at all: measured, a floor gather held the arm dead straight -- two
+		// millimetres of elbow off the line -- for the whole first half of the engine's
+		// quarter second, and on the frame it began to bend the elbow left in whichever
+		// direction the pole happened to point, eighty-one millimetres in one frame, on a
+		// hand that was moving perfectly smoothly. An arm at full reach keeps a few
+		// degrees of elbow anyway; a locked one is hyperextension. Nine millimetres of
+		// hand buys five centimetres of elbow offset, which is enough to decide a plane.
+		const span = target.distanceTo(shoulder);
+		if (span > ARM_REACH - ARM_BAND) target = shoulder.clone().addScaledVector(
+			target.clone().sub(shoulder).divideScalar(Math.max(span, 1e-9)), softCap(span, ARM_REACH, ARM_BAND));
 		const [elbow, hand] = twoBone(shoulder, target, RIG.upperArm, RIG.forearm,
 			stablePole(target.clone().sub(shoulder), pole2, outboard));
 		shoulders.push(shoulder); elbows.push(elbow); hands.push(hand); handTargets.push(target);
