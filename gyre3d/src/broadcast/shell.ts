@@ -8,8 +8,8 @@
  * over league frames it does not generate itself.
  */
 import "./shell.css";
-import { Viewer } from "../viewer";
-import type { CameraMode } from "../viewer";
+import { RENDER_TIERS, RENDER_TIER_LABELS, Viewer } from "../viewer";
+import type { CameraMode, RenderTier } from "../viewer";
 import { CAMERA_GROUPS, CAMERA_LABELS, CAMERA_MODES, DIRECTOR_STYLES, DIRECTOR_STYLE_LABELS } from "../camera";
 import type { DirectorStyle, ReplayRequest } from "../camera";
 import { PlaybackClock, ReplayBuffer } from "../playback";
@@ -54,6 +54,13 @@ const mark = `<svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx
 const playIcon = `<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M6 3l11 7-11 7z"/></svg>`;
 const pauseIcon = `<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M5 3h3v14H5zm7 0h3v14h-3z"/></svg>`;
 const cameraOptions = CAMERA_GROUPS.map(group => `<optgroup label="${group.title}">${group.modes.map(mode => `<option value="${mode}"${mode === "auto" ? " selected" : ""}>${CAMERA_LABELS[mode].split(" · ")[0]}</option>`).join("")}</optgroup>`).join("");
+/**
+ * Picture quality. `auto` asks the driver what it is and starts there, and the
+ * pipeline still steps itself down if the machine cannot hold a tier; the
+ * explicit choices exist for a viewer who would rather pin the look, and for the
+ * browser tests, which run on a software rasteriser and must pin it to `plain`.
+ */
+const qualityOptions = [`<option value="auto" selected>Automatic</option>`, ...RENDER_TIERS.map(tier => `<option value="${tier}">${RENDER_TIER_LABELS[tier]}</option>`)].join("");
 const styleOptions = DIRECTOR_STYLES.map(style => `<option value="${style}"${style === "broadcast" ? " selected" : ""}>${DIRECTOR_STYLE_LABELS[style]}</option>`).join("");
 const SPEEDS = [0.5, 1, 2, 4, 8, 16, 64];
 const formatTime = (seconds: number) => `${Math.floor(Math.max(0, seconds) / 60).toString().padStart(2, "0")}:${Math.floor(Math.max(0, seconds) % 60).toString().padStart(2, "0")}`;
@@ -103,7 +110,7 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
       <div class="secondary-controls"><label class="sr-only" for="camera">Camera view</label><select id="camera" title="Camera view (C cycles, A toggles the director)">${cameraOptions}</select><button id="center-toggle" aria-expanded="false" aria-controls="match-center">Match center</button><button id="settings-toggle" title="Broadcast settings" aria-label="Broadcast settings"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="#17313e"/><circle cx="15" cy="17" r="3" fill="#17313e"/></svg></button><button id="fullscreen" title="Fullscreen (F)" aria-label="Enter fullscreen">⛶</button>${league ? `<button id="watch-close">Leave broadcast</button>` : ""}</div>
     </div>
   </footer>
-  <dialog id="settings"><form id="setup-form"><div class="panel-heading"><h2>Broadcast settings</h2><button type="button" id="close-settings" aria-label="Close settings">×</button></div><fieldset><legend>Presentation</legend><label class="check"><input id="numbers" type="checkbox"> Athlete numbers</label><label class="check"><input id="guide" type="checkbox"> Arena markings and shooting guide</label><label class="check"><input id="trail" type="checkbox" checked> Ball trail</label><button type="button" id="sound" aria-pressed="false">Enable arena sound</button></fieldset><fieldset><legend>Auto director</legend><label for="director-style">Directing style</label><select id="director-style">${styleOptions}</select><label class="check"><input id="director-replays" type="checkbox" checked> Slow-motion replay packages after scores</label><p>The director reads breaks, shot threats, pressure, spacing and the match story, and cuts between fifteen angles with television grammar: minimum holds, no jump cuts between close-ups, fresh angles first.</p></fieldset>${league ? "" : `<fieldset><legend>Start a new match</legend><label for="seed">Match seed</label><input id="seed" value="foundry-01" maxlength="100" required><p>Use the same seed and format to replay the same match.</p><label for="duration">Format</label><select id="duration"><option value="900">Regulation · 3 × 15 minutes</option><option value="300">Exhibition · 3 × 5 minutes</option><option value="60">Quick exhibition · 3 × 1 minute</option></select><p>Five-minute intervals and overtime follow Gyre rules. Use +30s or faster playback to move ahead.</p><button type="submit" class="accent-button">Start new match</button></fieldset>`}<p class="shortcuts">Space: play/pause · ←: replay 10s · F: fullscreen<br>C / Shift+C: next / previous camera · A: auto director on/off<br>The auto director cuts between fifteen angles from the match state and events. Free camera: drag to orbit, scroll to zoom.</p></form></dialog>
+  <dialog id="settings"><form id="setup-form"><div class="panel-heading"><h2>Broadcast settings</h2><button type="button" id="close-settings" aria-label="Close settings">×</button></div><fieldset><legend>Presentation</legend><label class="check"><input id="numbers" type="checkbox"> Athlete numbers</label><label class="check"><input id="guide" type="checkbox"> Arena markings and shooting guide</label><label class="check"><input id="trail" type="checkbox" checked> Ball trail</label><label for="quality">Picture quality</label><select id="quality">${qualityOptions}</select><p>Automatic reads the graphics driver and steps the look down on its own if frames start to drop.</p><button type="button" id="sound" aria-pressed="false">Enable arena sound</button></fieldset><fieldset><legend>Auto director</legend><label for="director-style">Directing style</label><select id="director-style">${styleOptions}</select><label class="check"><input id="director-replays" type="checkbox" checked> Slow-motion replay packages after scores</label><p>The director reads breaks, shot threats, pressure, spacing and the match story, and cuts between fifteen angles with television grammar: minimum holds, no jump cuts between close-ups, fresh angles first.</p></fieldset>${league ? "" : `<fieldset><legend>Start a new match</legend><label for="seed">Match seed</label><input id="seed" value="foundry-01" maxlength="100" required><p>Use the same seed and format to replay the same match.</p><label for="duration">Format</label><select id="duration"><option value="900">Regulation · 3 × 15 minutes</option><option value="300">Exhibition · 3 × 5 minutes</option><option value="60">Quick exhibition · 3 × 1 minute</option></select><p>Five-minute intervals and overtime follow Gyre rules. Use +30s or faster playback to move ahead.</p><button type="submit" class="accent-button">Start new match</button></fieldset>`}<p class="shortcuts">Space: play/pause · ←: replay 10s · F: fullscreen<br>C / Shift+C: next / previous camera · A: auto director on/off<br>The auto director cuts between fifteen angles from the match state and events. Free camera: drag to orbit, scroll to zoom.</p></form></dialog>
 </main>`;
 
 	const stage = host.querySelector<HTMLElement>(".broadcast")!;
@@ -222,6 +229,10 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 		el("ticker-label").classList.toggle("replay", replay || !!packageReplay);
 		if (viewer) text("camera-note", viewer.shotLabel);
 		const scrubber = el<HTMLInputElement>("scrubber"); scrubber.min = String(buffer.start); scrubber.max = String(Math.max(buffer.end, 0.05)); scrubber.value = String(playback.time);
+		// The filled part of the scrub bar is painted from this, because WebKit
+		// exposes no progress pseudo-element for a range with a custom appearance.
+		const span = Number(scrubber.max) - Number(scrubber.min);
+		scrubber.style.setProperty("--fill", `${span > 0 ? Math.min(100, Math.max(0, (playback.time - Number(scrubber.min)) / span * 100)) : 0}%`);
 		text("replay-time", `${formatTime(playback.time)} / ${formatTime(buffer.end)}`);
 		el<HTMLButtonElement>("live").disabled = !replay;
 		if (has("watch-finish")) el<HTMLButtonElement>("watch-finish").disabled = finished;
@@ -277,6 +288,7 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 	const settings = el<HTMLDialogElement>("settings");
 	el("settings-toggle").onclick = () => settings.showModal(); el("close-settings").onclick = () => settings.close();
 	el<HTMLSelectElement>("director-style").onchange = e => { if (viewer) viewer.directorStyle = (e.target as HTMLSelectElement).value as DirectorStyle; };
+	el<HTMLSelectElement>("quality").onchange = e => viewer?.setRenderQuality((e.target as HTMLSelectElement).value as RenderTier | "auto");
 	el<HTMLInputElement>("director-replays").onchange = e => { replayPackages = (e.target as HTMLInputElement).checked; if (!replayPackages) packageReplay = null; };
 	for (const id of ["numbers", "guide", "trail"]) el<HTMLInputElement>(id).onchange = () => {
 		if (!viewer) return; const checked = el<HTMLInputElement>(id).checked;
@@ -323,9 +335,17 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 	}, { signal: listeners.signal });
 	document.addEventListener("visibilitychange", () => { if (document.hidden) { playback.paused = true; lastHud = 0; } }, { signal: listeners.signal });
 
+	/** A `?render=` override, so a headless run can pin the tier the harness needs. */
+	function requestedQuality(): RenderTier | undefined {
+		const asked = new URLSearchParams(location.search).get("render");
+		if (!asked || !RENDER_TIERS.includes(asked as RenderTier)) return undefined;
+		el<HTMLSelectElement>("quality").value = asked;
+		return asked as RenderTier;
+	}
+
 	reset();
 	try {
-		viewer = new Viewer(el("arena"));
+		viewer = new Viewer(el("arena"), requestedQuality());
 		viewer.onSelect = selectPlayer;
 		viewer.onReplay = request => { if (canPackageReplay() && buffer.start <= request.from + 0.05) packageReplay = { ...request, at: request.from, lastNow: 0 }; };
 		viewer.onContextLost = () => { viewer?.dispose(); viewer = null; fail("The graphics connection was lost. Retry to reload the arena."); };
