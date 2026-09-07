@@ -61,6 +61,10 @@ export interface PoseInput {
 export interface Pose {
 	pelvis: V; chest: V; head: V; hips: V[]; knees: V[]; ankles: V[]; feet: V[];
 	shoulders: V[]; elbows: V[]; hands: V[]; handTargets: V[];
+	/** How closed each hand is, 0 flat and 1 a fist. A hand that never changes is a
+	 * mitten: a carrier grips a ball, a blocker plays one with the fingers open, and a
+	 * runner carries a loose fist somewhere between the two. */
+	handCurl: number[];
 	contacts: boolean[]; footPitch: number[]; footYaw: number[]; phase: number;
 	/** Segment orientations. The mesh needs the trunk twist that points alone cannot carry. */
 	pelvisQuat: Q; chestQuat: Q; headQuat: Q;
@@ -79,6 +83,11 @@ const smooth = (x: number) => x * x * (3 - 2 * x);
 const UP = new V(0, 1, 0), FORWARD = new V(0, 0, -1), RIGHT = new V(1, 0, 0);
 /** Skull radius plus the ball's, with a little air. Anything closer is a collision. */
 const HEAD_CLEARANCE = .275;
+/** Skull radius plus half a hand. A blocker's far arm follows a ball across the athlete
+ * and a reach aims at a point the trunk has already turned away from, so both of them
+ * can put a hand where the head is -- and a body that clips its own skull is the one
+ * artefact no amount of gait quality survives. */
+const HAND_CLEARANCE = .168;
 /** Lean angles are atan(a/g); this is the g. */
 const GRAVITY = 9.81;
 /** Pitch leans the segment forward, yaw carries the right side forward, roll lifts
@@ -610,7 +619,7 @@ export function solvePose(input: PoseInput): Pose {
 	}
 
 	const hips: V[] = [], knees: V[] = [], ankles: V[] = [];
-	const shoulders: V[] = [], elbows: V[] = [], hands: V[] = [], handTargets: V[] = [];
+	const shoulders: V[] = [], elbows: V[] = [], hands: V[] = [], handTargets: V[] = [], handCurl: number[] = [];
 	for (let i = 0; i < 2; i++) {
 		const sign = i ? 1 : -1;
 		const hip = pelvis.clone().addScaledVector(axisOf(pelvisQuat, new V(sign * RIG.hipHalf, -.015, 0)), 1);
@@ -686,24 +695,29 @@ export function solvePose(input: PoseInput): Pose {
 			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) + mix(0, .22, aloft) + breath * .010,
 			mix(.05, .24, run), mix(mix(bend, 1.30, guard), .52, aloft));
 		let target = swing.hand, pole2 = swing.elbow.clone().sub(shoulder);
+		// A runner's hands are not open and not clenched: they close a little as the pace
+		// rises and the arms start to drive, and a guard's stay readier than either.
+		let curl = mix(mix(.38, .56, run), .26, guard);
 		const grip = (ball: V, lift: number) => ball.clone().addScaledVector(axisOf(chestQuat, new V(sign * .082, lift, 0)), 1);
 		if (input.action === "block") {
 			// Eased across the whole .25 s the engine gives, not yanked down in the middle
 			// of it: the old window put the fastest part of a 1.2 m fall at .16 s, which is
 			// an arm being dropped rather than an athlete recovering from a contest.
 			const up = 1 - M.smoothstep(input.actionTime ?? 0, 0, .25);
-			const raised = armSwing(sign, chestQuat, shoulder, 2.42, .40, -.30, .62);
+			const raised = armSwing(sign, chestQuat, shoulder, 2.42, .58, -.30, .62);
 			let lift = raised.hand, liftPole = raised.elbow.clone().sub(shoulder);
 			if (input.contact) {
 				// The near arm takes the ball and the far arm follows it in. `twoBone`
 				// clamps the span, so an arm points at a ball it cannot reach rather than
 				// stretching toward one -- and a ball already past the athlete pulls the
 				// hands after it instead of leaving them planted overhead.
-				const near = input.contact.x * sign > 0 ? 1 : .55;
+				const near = input.contact.x * sign > 0 ? 1 : .30;
 				lift = lift.lerp(input.contact, near);
 				liftPole = liftPole.lerp(axisOf(chestQuat, new V(sign * .78, -.52, .18)), near);
 			}
 			target = target.clone().lerp(lift, up); pole2 = pole2.clone().lerp(liftPole, up);
+			// A ball is contested with the fingers, not with two fists.
+			curl = mix(curl, .06, up);
 		}
 		if (release) {
 			// The throwing hand starts on the engine's release point so the ball never
@@ -726,6 +740,9 @@ export function solvePose(input: PoseInput): Pose {
 			from.lerp(follow, M.smoothstep(age, 0, .20));
 			target = from.lerp(target, recovery);
 			// The throwing elbow starts high and outboard of the aim and drops through it.
+			// The throwing hand has the ball right up to the release and opens through the
+			// follow-through; the free hand never had it, so it keeps the carriage it had.
+			if (throwing) curl = mix(curl, mix(.86, .22, M.smoothstep(age, 0, .15)), holding);
 			pole2 = aimSide.clone().multiplyScalar(sign * (throwing ? .78 : .70))
 				.addScaledVector(aimGround, throwing ? -.35 : .25)
 				.add(new V(0, throwing ? mix(.45, -.30, M.smoothstep(age, .02, .16)) : -.45, 0))
@@ -740,11 +757,21 @@ export function solvePose(input: PoseInput): Pose {
 			const cradle = axisOf(chestQuat, new V(sign * mix(.62, .34, carry.tuck), mix(-.72, -.92, carry.tuck), mix(.42, .26, carry.tuck)));
 			target = target.clone().lerp(grip(reach, -.015), holding);
 			pole2 = pole2.clone().lerp(cradle, holding);
+			// Only as far as a ball allows: a hand on a ball is a wide grip, not a fist.
+			curl = mix(curl, .60, holding * carry.settle);
 		}
+		// Out of the head, radially, and over a band rather than at a hard edge: a clamp
+		// that bites on one frame and lets go on the next is a hand that flinches.
+		const clear = target.clone().sub(head);
+		const gap = clear.length();
+		if (gap < HAND_CLEARANCE + .06) target = head.clone().addScaledVector(
+			gap > 1e-4 ? clear.divideScalar(gap) : axisOf(chestQuat, FORWARD),
+			mix(HAND_CLEARANCE, gap, smooth(M.clamp((gap - HAND_CLEARANCE) / .06, 0, 1))));
 		const [elbow, hand] = twoBone(shoulder, target, RIG.upperArm, RIG.forearm, pole2);
 		shoulders.push(shoulder); elbows.push(elbow); hands.push(hand); handTargets.push(target);
+		handCurl.push(M.clamp(curl, 0, 1));
 	}
-	return { pelvis, chest, head, hips, knees, ankles, feet, shoulders, elbows, hands, handTargets, contacts, footPitch, footYaw, phase, pelvisQuat, chestQuat, headQuat,
+	return { pelvis, chest, head, hips, knees, ankles, feet, shoulders, elbows, hands, handTargets, handCurl, contacts, footPitch, footYaw, phase, pelvisQuat, chestQuat, headQuat,
 		carry: reach ?? null, ballShift: reach && held ? reach.clone().sub(held) : null };
 }
 
@@ -799,11 +826,12 @@ export class SpineCurve {
 		this.swing.copy(relative).multiply(this.twist.clone().invert());
 		return this;
 	}
-	/** `t` is measured in torso lengths off the pelvis: 0 at the pelvis, 1 at the chest,
+	/** `height` is metres above the pelvis: 0 at the pelvis, `RIG.torso` at the chest,
 	 * negative below the waistband, where the trunk simply continues along the pelvis. */
-	at(t: number, point: V, quat: Q): void {
-		if (t <= 0) { point.copy(this.pelvis).addScaledVector(this.rise, t * RIG.torso); quat.copy(this.base); return; }
-		if (t >= 1) { point.copy(this.chest).addScaledVector(this.top, (t - 1) * RIG.torso); quat.copy(this.base).multiply(this.swing).multiply(this.twist); return; }
+	at(height: number, point: V, quat: Q): void {
+		const t = height / RIG.torso;
+		if (t <= 0) { point.copy(this.pelvis).addScaledVector(this.rise, height); quat.copy(this.base); return; }
+		if (t >= 1) { point.copy(this.chest).addScaledVector(this.top, height - RIG.torso); quat.copy(this.base).multiply(this.swing).multiply(this.twist); return; }
 		quat.copy(this.base)
 			.multiply(this.bend.copy(IDENTITY).slerp(this.swing, BEND_ALONG(t)))
 			.multiply(this.turn.copy(IDENTITY).slerp(this.twist, TWIST_ALONG(t)));
@@ -814,9 +842,10 @@ export class SpineCurve {
 			.addScaledVector(this.top, (t3 - t2) * RIG.torso);
 	}
 }
-/** One sample, for callers who want a height rather than a whole trunk. */
+/** One sample, for callers who want a height rather than a whole trunk. `t` is in torso
+ * lengths, as the tests and the profiles read more clearly in fractions of a trunk. */
 export const spineFrame = (pose: Pose, t: number) => {
 	const point = new V(), quat = new Q();
-	new SpineCurve().from(pose).at(t, point, quat);
+	new SpineCurve().from(pose).at(t * RIG.torso, point, quat);
 	return { point, quat };
 };

@@ -1,0 +1,151 @@
+/** A leg or an arm as one continuous surface, joint included.
+ *
+ * A limb used to be two cylinders and a ball: thigh, shin, and a sphere wedged into the
+ * knee to cover the gap the two cylinder ends left between them. That reads as a doll
+ * from every angle and for three separate reasons. A ball is not the shape of the
+ * outside of a knee. A linear taper is not the shape of a calf, which is a belly high on
+ * the shin and a tendon below it, nor of a thigh, which carries its width at the hip.
+ * And a cylinder end is a hard circular crease exactly where the eye is looking for the
+ * joint to be soft.
+ *
+ * `LimbCurve` threads one skin over both bones. The rings near the joint interpolate
+ * their orientation between the two, which is what makes the surface fold there rather
+ * than crease, and the centreline is pushed a little to the outside of the fold so the
+ * kneecap and the point of the elbow stay on the outside of the bend where they belong
+ * instead of collapsing into it.
+ *
+ * The roll of the rings is the anatomical one. A cross-section that is not round has to
+ * know which way it faces, and a bent limb says so itself: the plane of the fold is the
+ * plane the three joints lie in. A limb near full extension has no such plane -- the
+ * three points are collinear and the fold could be anywhere -- so it falls back on the
+ * reference the body already knows, which for a leg is the way the toe is pointed and
+ * for an arm is the way the elbow was solved to.
+ */
+import { MathUtils as M, Quaternion as Q, Vector3 as V } from "three";
+import type { Curve, Profile } from "./skin";
+
+const UP = new V(0, 1, 0);
+/** How far either side of the joint the two bones' frames blend into each other, as a
+ * fraction of the whole limb. Much narrower and the fold creases; much wider and the
+ * thigh starts to bend, which is a limb made of rubber rather than of bone. */
+const FOLD = .085;
+/** How far the surface is carried to the outside of a fully folded joint, as a share of
+ * the bone above it: a knee stands proud of the crease by more than an elbow does, and
+ * both by more than nothing, which is a hinge pinched shut. */
+const JOINT_OUT = .060;
+
+export class LimbCurve implements Curve {
+	private readonly proximal = new V();
+	private readonly joint = new V();
+	private readonly distal = new V();
+	private readonly upper = new V();
+	private readonly lower = new V();
+	private readonly out = new V();
+	private readonly axis = new V();
+	private readonly across = new V();
+	private readonly front = new V();
+	private readonly upperQuat = new Q();
+	private readonly lowerQuat = new Q();
+	private readonly roll = new Q();
+	private split = .5;
+	private fold = 0;
+	private proud = 0;
+
+	/** `reference` points the way the joint does when the limb is straight and the fold
+	 * plane is undefined; it need not be perpendicular to the bones. */
+	set(proximal: V, joint: V, distal: V, reference: V, split: number): this {
+		this.proximal.copy(proximal); this.joint.copy(joint); this.distal.copy(distal);
+		this.split = split;
+		// Both bones point the way the limb runs, proximal to distal.
+		this.upper.copy(joint).sub(proximal); this.lower.copy(distal).sub(joint);
+		this.proud = this.upper.length() * JOINT_OUT;
+		this.upper.normalize(); this.lower.normalize();
+		// The fold opens toward the outside of the bend, which is the difference of the
+		// two bones. It vanishes as the limb straightens -- three collinear joints lie in
+		// every plane and so pick out none -- so it gives way to the reference there.
+		this.out.copy(this.upper).sub(this.lower);
+		this.fold = M.smoothstep(this.out.length(), .04, .70);
+		this.out.lengthSq() > 1e-8 ? this.out.normalize() : this.out.copy(reference);
+		this.out.lerp(reference, 1 - this.fold);
+		if (this.out.lengthSq() < 1e-8) this.out.copy(UP);
+		this.out.normalize();
+		this.frame(this.upper, this.upperQuat); this.frame(this.lower, this.lowerQuat);
+		return this;
+	}
+	/** Local +y runs down the bone and local +z faces the way the joint opens, so a
+	 * profile that is deeper than it is wide stays that way through a whole stride
+	 * instead of rolling with whatever axis the shortest-arc rotation happened to pick. */
+	private frame(bone: V, into: Q) {
+		this.axis.copy(this.out).addScaledVector(bone, -this.out.dot(bone));
+		if (this.axis.lengthSq() < 1e-10) this.axis.set(bone.z, 0, -bone.x);
+		if (this.axis.lengthSq() < 1e-10) this.axis.set(1, 0, 0);
+		this.axis.normalize();
+		into.setFromUnitVectors(UP, bone);
+		this.front.set(0, 0, 1).applyQuaternion(into);
+		this.across.set(1, 0, 0).applyQuaternion(into);
+		into.multiply(this.roll.setFromAxisAngle(UP, Math.atan2(this.axis.dot(this.across), this.axis.dot(this.front))));
+	}
+
+	at(t: number, point: V, quat: Q): void {
+		const along = M.clamp((t - this.split) / FOLD * .5 + .5, 0, 1);
+		quat.copy(this.upperQuat).slerp(this.lowerQuat, along * along * (3 - 2 * along));
+		if (t < this.split) point.copy(this.proximal).lerp(this.joint, t / this.split);
+		else point.copy(this.joint).lerp(this.distal, (t - this.split) / (1 - this.split));
+		// Outside the fold the two bones are straight, so nothing here moves them; inside
+		// it the corner is carried out to where the kneecap is.
+		const near = 1 - M.clamp(Math.abs(t - this.split) / FOLD, 0, 1);
+		if (near > 0) point.addScaledVector(this.out, this.proud * this.fold * near * near * (3 - 2 * near));
+	}
+}
+
+/** Where the knee and the elbow sit along their own limb: a bone's share of the pair.
+ * A ring is spaced by its parameter, so getting this wrong bunches the rings on one
+ * bone and stretches them on the other. */
+export const splitOf = (upper: number, lower: number) => upper / (upper + lower);
+
+/** The leg, hip to ankle. The thigh carries its width at the hip and gives it up over
+ * the knee; the calf is a belly high on the shin over a tendon that is barely wider
+ * than the bone. Both are deeper than they are wide, which is the difference between a
+ * leg and a table leg. */
+export const LEG: Profile = [
+	[.000, .0985, .96], [.070, .0958, .96], [.160, .0910, .95], [.260, .0846, .94],
+	[.350, .0782, .93], [.430, .0716, .95], [.478, .0672, .99], [.503, .0680, 1.02],
+	[.532, .0648, 1.02], [.572, .0672, 1.06], [.622, .0714, 1.10], [.672, .0688, 1.08],
+	[.730, .0596, 1.02], [.800, .0500, .98], [.870, .0424, .95], [.935, .0378, .92],
+	[1.000, .0352, .90],
+];
+/** The arm, shoulder to wrist. The bicep belly sits high on the humerus and the forearm
+ * belly just below the elbow; both run out to a wrist that is flat rather than round. */
+export const ARM: Profile = [
+	[.000, .0620, 1.00], [.090, .0622, 1.00], [.200, .0592, .99], [.310, .0546, .98],
+	[.400, .0500, .97], [.448, .0474, .99], [.472, .0478, 1.02], [.502, .0466, 1.02],
+	[.552, .0498, 1.04], [.610, .0492, 1.02], [.690, .0442, .96], [.780, .0378, .88],
+	[.870, .0322, .80], [.940, .0288, .74], [1.000, .0272, .70],
+];
+/** The sleeve, and the deltoid it is stretched over. It starts above the shoulder joint
+ * so the cap closes over the top of the arm rather than meeting the trunk at a ring. */
+export const SLEEVE: Profile = [
+	[-.170, .0300], [-.135, .0560], [-.090, .0748], [-.040, .0846],
+	[.010, .0872], [.075, .0846], [.150, .0790], [.235, .0742],
+	[.300, .0714], [.335, .0722], [.352, .0700],
+];
+/** The leg of a pair of shorts: a loose tube that leaves the thigh well before the knee
+ * and flares as it goes, so the hem stands off the leg rather than gripping it. It runs
+ * from just inside the waist band, because a hem that ends where another one begins is
+ * a seam, and a seam is the thing that opens. */
+export const SHORT_LEG: Profile = [
+	[-.020, .1018], [.040, .1048], [.130, .1062], [.240, .1058],
+	[.330, .1050], [.398, .1056], [.424, .1068], [.436, .1024],
+];
+/** The hand: a palm that widens to the knuckles and fingers that taper off them, flat
+ * front to back the whole way. A hand used to be a ball five centimetres across parked
+ * at the IK target, which is neither the size nor the shape of one, and which is the
+ * first thing the eye goes to on a carry or a block. */
+export const HAND: Profile = [
+	[.000, .0268, .76], [.140, .0314, .68], [.320, .0370, .60], [.500, .0394, .56],
+	[.680, .0386, .55], [.840, .0346, .55], [.940, .0288, .56], [1.000, .0208, .58],
+];
+/** The thumb, on its own short curve off the side of the palm. */
+export const THUMB: Profile = [
+	[.000, .0180, .80], [.320, .0172, .82], [.680, .0158, .84], [1.000, .0120, .86],
+];

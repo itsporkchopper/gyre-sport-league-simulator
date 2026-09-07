@@ -3,15 +3,20 @@ import * as T from "three";
 import { material, mesh, palette, textTexture } from "../arena";
 import { SpineCurve, solvePose } from "./pose";
 import type { Pose, PoseInput } from "./pose";
-import { JERSEY, numberPanel, SHORTS, Trunk } from "./trunk";
+import { JERSEY, numberPanel, SHORTS } from "./trunk";
+import { Skin } from "./skin";
+import { ARM, HAND, LEG, LimbCurve, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
 
 /** Production geometry, shared verbatim by the broadcast and Player Lab.
  *
- * The mesh used to take only joint positions, which meant the trunk could be
- * aimed but never twisted, and the shorts, being welded to the same group as the
- * jersey, followed the chest instead of the pelvis. The pelvis, chest and head are
- * now three separately oriented groups, and the joints that used to leave visible
- * seams -- hips, ankles and the neck -- are filled in. */
+ * The body used to be primitives: a lathe, cylinders for every bone, and a sphere
+ * wedged into every joint to cover the gap two cylinder ends leave between them. Nothing
+ * bent, so nothing could be soft where a body is soft, and nothing carried a profile,
+ * so a thigh, a calf and a forearm all tapered linearly from one radius to another.
+ *
+ * The trunk, both legs and both arms are now `Skin`s: tubes of rings threaded on a curve
+ * that is re-solved every frame. The knee and the elbow are surface rather than a ball
+ * parked in a gap, and the five joint spheres that used to be needed are gone. */
 /** Twelve complexions, each with the hair tone that reads with it.
  *
  * Skin used to be four tones picked with `number % 4`, and because the broadcast
@@ -35,33 +40,41 @@ const complexion = (side: "home" | "away", number: number) => {
 	return COMPLEXIONS[(number * stride + offset) % COMPLEXIONS.length]!;
 };
 
+/** A bone's share of its own limb, so the rings are spaced evenly across the joint. */
+const LEG_SPLIT = splitOf(RIG.thigh, RIG.shin), ARM_SPLIT = splitOf(RIG.upperArm, RIG.forearm);
+
 export class PlayerModel {
 	readonly root = new T.Group();
 	pose!: Pose;
 	private spine = new SpineCurve();
-	private trunks: Trunk[] = [];
+	/** One curve per limb, re-solved every frame and shared by everything worn on it. */
+	private legs = [new LimbCurve(), new LimbCurve()];
+	private arms = [new LimbCurve(), new LimbCurve()];
+	private palms = [new LimbCurve(), new LimbCurve()];
+	private thumbs = [new LimbCurve(), new LimbCurve()];
+	private trunkSkins: Skin[] = [];
+	private legSkins: Skin[][] = [];
+	private armSkins: Skin[][] = [];
 	private head = new T.Group();
 	private neck: T.Mesh;
-	private limbs: T.Mesh[][] = [];
 	private shoes: T.Mesh[] = [];
-	private hands: T.Mesh[] = [];
-	private joints: T.Mesh[][] = [];
-	private bands: T.Mesh[] = [];
-	private sleeves: T.Mesh[] = [];
-	private shortLegs: T.Mesh[] = [];
+	private handSkins: Skin[][] = [];
+	private bands: Skin[] = [];
+	private scratch = new T.Vector3();
 	constructor(readonly side: "home" | "away", readonly number: number) {
 		const jersey = material(palette[side]), shorts = material(side === "home" ? 0x453437 : 0x233e51);
 		const [tone, hairTone] = complexion(side, number);
 		const skin = material(tone);
 		const sole = material(0xb7bcb9), shoe = material(0xf1f0e8), hair = material(hairTone);
+		const armband = material(0xffdc85);
 		this.root.add(this.head);
 		// The kit is rings of one curve rather than three solids hung off one origin: see
 		// `trunk.ts` for what the old waist did the moment the shoulders turned.
 		const print = new T.MeshBasicMaterial({ map: textTexture(String(number), "#f7f1e6", 180), transparent: true });
-		this.trunks.push(new Trunk({ profile: SHORTS, radial: 24, flatten: .66 }, shorts, this.root));
-		this.trunks.push(new Trunk({ profile: JERSEY, radial: 28, flatten: .66 }, jersey, this.root));
-		this.trunks.push(new Trunk(numberPanel(true), print, this.root));
-		this.trunks.push(new Trunk(numberPanel(false), print, this.root));
+		this.trunkSkins.push(new Skin({ profile: SHORTS, radial: 26, flatten: .66 }, shorts, this.root));
+		this.trunkSkins.push(new Skin({ profile: JERSEY, radial: 30, flatten: .66 }, jersey, this.root));
+		this.trunkSkins.push(new Skin(numberPanel(true), print, this.root));
+		this.trunkSkins.push(new Skin(numberPanel(false), print, this.root));
 		// The neck spans chest to head in world space: a stabilised head no longer
 		// carries its own neck away from the collar it is supposed to sit in.
 		this.neck = mesh(new T.CylinderGeometry(.062, .082, 1, 16), skin, this.root);
@@ -71,26 +84,26 @@ export class PlayerModel {
 		for (const sign of [-1, 1]) {
 			mesh(new T.SphereGeometry(.026, 12, 10), skin, this.head, [sign * .124, -.008, 0]).scale.set(.55, 1, .8);
 			mesh(new T.SphereGeometry(.008, 10, 8), hair, this.head, [sign * .043, .024, -.121]);
-			const list: T.Mesh[] = [];
-			for (const [name, top, bottom, mat] of [["thigh", .087, .069, skin], ["shin", .061, .045, skin], ["upper-arm", .068, .059, skin], ["forearm", .054, .037, skin]] as const) {
-				const limb = mesh(new T.CylinderGeometry(top, bottom, 1, 16), mat, this.root); limb.name = `${sign < 0 ? "left" : "right"}-${name}`; list.push(limb);
-			}
-			this.limbs.push(list);
-			this.sleeves.push(mesh(new T.CylinderGeometry(.076, .071, 1, 20), jersey, this.root));
-			this.shortLegs.push(mesh(new T.CylinderGeometry(.101, .094, 1, 20), shorts, this.root));
-			// Knee, elbow, shoulder, hip and ankle. The last two used to be open seams.
-			this.joints.push([
-				mesh(new T.SphereGeometry(.066, 16, 12), skin, this.root),
-				mesh(new T.SphereGeometry(.054, 16, 12), skin, this.root),
-				mesh(new T.SphereGeometry(.086, 16, 12), jersey, this.root),
-				mesh(new T.SphereGeometry(.094, 16, 12), shorts, this.root),
-				mesh(new T.SphereGeometry(.047, 14, 10), skin, this.root),
+			// A limb runs into a hip or a hand at one end and a shoe at the other, so
+			// neither end wants a lid. A sleeve and the leg of a pair of shorts do: the
+			// cuff is the ring the arm comes out of.
+			this.legSkins.push([
+				new Skin({ profile: LEG, radial: 18, caps: false }, skin, this.root),
+				new Skin({ profile: SHORT_LEG, radial: 20, flatten: .90, caps: true }, shorts, this.root),
 			]);
-			this.joints.at(-1)![2]!.scale.set(1, .78, .88);
-			this.hands.push(mesh(new T.SphereGeometry(.051, 16, 12), skin, this.root));
+			this.armSkins.push([
+				new Skin({ profile: ARM, radial: 16, caps: false }, skin, this.root),
+				new Skin({ profile: SLEEVE, radial: 20, flatten: .94, caps: true }, jersey, this.root),
+			]);
+			this.handSkins.push([
+				new Skin({ profile: HAND, radial: 14, caps: true }, skin, this.root),
+				new Skin({ profile: THUMB, radial: 10, caps: true }, skin, this.root),
+			]);
 			const foot = mesh(new T.CapsuleGeometry(.06, .11, 8, 16).rotateX(Math.PI / 2).scale(1, .58, 1), shoe, this.root);
 			mesh(new T.BoxGeometry(.126, .018, .24), sole, foot, [0, -.028, 0]); this.shoes.push(foot);
-			this.bands.push(mesh(new T.CylinderGeometry(.073, .071, .055, 16), material(0xffdc85), this.root));
+			// The armband sits on the forearm, below the cuff: worn on the humerus it would
+			// be under the sleeve, which is a band nobody can see.
+			this.bands.push(new Skin({ profile: [[.560, .0524], [.575, .0538], [.625, .0532], [.640, .0512]], radial: 16, caps: false }, armband, this.root));
 		}
 		this.update({ id: String(number), time: 0, speed: 0, distance: 0, action: "idle" });
 	}
@@ -98,7 +111,7 @@ export class PlayerModel {
 		const p = this.pose = solvePose(input);
 		const up = new T.Vector3(0, 1, 0);
 		this.spine.from(p);
-		for (const trunk of this.trunks) trunk.update(this.spine);
+		for (const trunk of this.trunkSkins) trunk.update(this.spine);
 		this.head.position.copy(p.head); this.head.quaternion.copy(p.headQuat);
 		const collar = p.chest.clone().addScaledVector(up.clone().applyQuaternion(p.chestQuat), -.055);
 		const skull = p.head.clone().addScaledVector(up.clone().applyQuaternion(p.headQuat), -.075);
@@ -106,30 +119,56 @@ export class PlayerModel {
 		this.neck.quaternion.setFromUnitVectors(up, skull.clone().sub(collar).normalize());
 		this.neck.scale.y = Math.max(.02, collar.distanceTo(skull));
 		for (let i = 0; i < 2; i++) {
-			const links = [[p.hips[i]!, p.knees[i]!], [p.knees[i]!, p.ankles[i]!], [p.shoulders[i]!, p.elbows[i]!], [p.elbows[i]!, p.hands[i]!]];
-			links.forEach(([a, b], j) => {
-				const segment = this.limbs[i]![j]!;
-				segment.position.copy(a!).lerp(b!, .5);
-				segment.quaternion.setFromUnitVectors(up, a!.clone().sub(b!).normalize());
-				segment.scale.y = a!.distanceTo(b!);
-			});
-			for (const [part, start, end, fraction] of [[this.sleeves[i]!, p.shoulders[i]!, p.elbows[i]!, .52], [this.shortLegs[i]!, p.hips[i]!, p.knees[i]!, .58]] as const) {
-				part.position.copy(start).lerp(end, fraction / 2); part.quaternion.setFromUnitVectors(up, start.clone().sub(end).normalize()); part.scale.y = start.distanceTo(end) * fraction;
-			}
-			this.joints[i]![0]!.position.copy(p.knees[i]!); this.joints[i]![1]!.position.copy(p.elbows[i]!);
-			// The deltoid sits slightly inboard of the joint, or it reads as a pauldron.
-			this.joints[i]![2]!.position.copy(p.shoulders[i]!).lerp(p.chest, .18);
-			this.joints[i]![2]!.quaternion.copy(p.chestQuat);
-			this.joints[i]![3]!.position.copy(p.hips[i]!); this.joints[i]![4]!.position.copy(p.ankles[i]!);
-			this.hands[i]!.position.copy(p.hands[i]!);
+			const sign = i ? 1 : -1;
+			// Which way the joint opens when the limb is straight and its own fold plane
+			// says nothing. The knee tracks the toe, as it does in the pose solver; the
+			// elbow points back along the chest.
+			const kneeward = this.scratch.set(0, 0, -1).applyAxisAngle(up, p.footYaw[i]!).add(new T.Vector3(sign * .05, 0, 0)).normalize();
+			this.legs[i]!.set(p.hips[i]!, p.knees[i]!, p.ankles[i]!, kneeward, LEG_SPLIT);
+			for (const layer of this.legSkins[i]!) layer.update(this.legs[i]!);
+			const elbowward = new T.Vector3(0, 0, 1).applyQuaternion(p.chestQuat);
+			this.arms[i]!.set(p.shoulders[i]!, p.elbows[i]!, p.hands[i]!, elbowward, ARM_SPLIT);
+			for (const layer of this.armSkins[i]!) layer.update(this.arms[i]!);
+			this.hand(i, p.handCurl[i]!);
 			const pitch = p.footPitch[i]!;
 			this.shoes[i]!.rotation.set(pitch, p.footYaw[i]!, 0, "YXZ");
 			const soleHeight = RIG.soleDrop * Math.abs(Math.cos(pitch)) + RIG.soleHalf * Math.abs(Math.sin(pitch));
 			this.shoes[i]!.position.copy(p.feet[i]!).add(new T.Vector3(0, soleHeight, -.018));
-			const band = this.bands[i]!; band.visible = warden;
-			band.position.copy(p.shoulders[i]!).lerp(p.elbows[i]!, .40); band.quaternion.copy(this.limbs[i]![2]!.quaternion);
+			const band = this.bands[i]!; band.mesh.visible = warden;
+			if (warden) band.update(this.arms[i]!);
 		}
 		return p;
+	}
+	/** The hand, off the end of the forearm the arm curve already solved.
+	 *
+	 * A hand used to be a ball five centimetres across parked on the IK target, which is
+	 * neither the size nor the shape of one and is the first thing the eye goes to on a
+	 * carry or a block. The wrist takes the forearm's own frame -- which is already rolled
+	 * so that the palm faces the way a palm faces -- the knuckles continue it, and the
+	 * fingers fold off them by however much the pose says the hand is closed. */
+	private hand(i: number, curl: number) {
+		const wristQuat = new T.Quaternion(), wrist = new T.Vector3();
+		this.arms[i]!.at(1, wrist, wristQuat);
+		const along = new T.Vector3(0, 1, 0).applyQuaternion(wristQuat);
+		const back = new T.Vector3(0, 0, 1).applyQuaternion(wristQuat);
+		const across = new T.Vector3(1, 0, 0).applyQuaternion(wristQuat);
+		// The IK target is the middle of the hand, not the wrist joint, so the chain is
+		// stood back off it: an arm that grew a hand's length would reach a ball it should
+		// not, and every carry and contest offset above was authored against the target.
+		wrist.addScaledVector(along, -.030);
+		const knuckles = wrist.clone().addScaledVector(along, .070);
+		// Fingers fold toward the palm, which is the side the elbow does not point at.
+		const fingers = along.clone().applyAxisAngle(across, -(.14 + curl * 1.62));
+		this.palms[i]!.set(wrist, knuckles, knuckles.clone().addScaledVector(fingers, .082), back, .460);
+		// The thumb leaves the radial edge of the palm and closes across it, a good deal
+		// less than the fingers do: a thumb folded like a finger is a mitten.
+		const radial = across.clone().multiplyScalar(i ? -1 : 1);
+		const base = wrist.clone().addScaledVector(along, .032).addScaledVector(radial, .024);
+		const first = base.clone().addScaledVector(along, .030).addScaledVector(radial, .020).addScaledVector(back, -.008);
+		const tip = first.clone().addScaledVector(along.clone().addScaledVector(radial, -.30).addScaledVector(back, -.55 - curl * .70).normalize(), .046);
+		this.thumbs[i]!.set(base, first, tip, back, .46);
+		this.handSkins[i]![0]!.update(this.palms[i]!);
+		this.handSkins[i]![1]!.update(this.thumbs[i]!);
 	}
 	setWireframe(enabled: boolean) {
 		this.root.traverse(o => { if (o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial) o.material.wireframe = enabled; });
