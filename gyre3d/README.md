@@ -126,7 +126,11 @@ is holding against their own skull. `turns no segment faster than the joint
 under it can` is the same question about rotation, which points cannot see: a
 head is a sphere on the end of a neck and can spin through a half-turn while its
 centre moves two centimetres, and a high gather had one doing a thousand degrees
-a second.
+a second; it holds the pelvis, the chest and the head, and the angles the rig
+carries as numbers rather than as frames -- the foot's pitch, yaw and roll and
+the hand's roll and curl, where a step launched early took a whole push-off in
+one frame and the grip a throw opens snapped back onto the idle carriage as the
+engine's window closed.
 
 ## Verification
 

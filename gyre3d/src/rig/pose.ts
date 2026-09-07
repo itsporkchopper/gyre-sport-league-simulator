@@ -1129,8 +1129,13 @@ export function solvePose(input: PoseInput): Pose {
 			// The throwing hand has the ball right up to the release and opens through the
 			// follow-through; the free hand never had it, so it keeps the carriage it had.
 			if (throwing) {
-				curl = mix(curl, mix(.86, .22, M.smoothstep(age, 0, .15)), holding);
-				roll = mix(roll, -sign * mix(1.05, .30, M.smoothstep(age, 0, .18)), holding);
+				// And gives them back. The trunk, the hips and both hand positions all unwind
+				// onto the free pose over `recovery`, and the grip did not: it held the throw's
+				// open palm to the last frame of the engine's window and then snapped
+				// fifty-four degrees back onto the idle carriage on the frame after it.
+				const gripping = holding * (1 - recovery);
+				curl = mix(curl, mix(.86, .22, M.smoothstep(age, 0, .15)), gripping);
+				roll = mix(roll, -sign * mix(1.05, .30, M.smoothstep(age, 0, .18)), gripping);
 			}
 			// The throwing elbow starts high and outboard of the aim and drops through it.
 			// Each arm's pole in its own frame: the throwing one on the bearing the ball

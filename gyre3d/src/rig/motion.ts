@@ -29,7 +29,7 @@ export interface MotionFrame { time: number; distance: number; cycle: number; fa
  velocity: [number,number,number]; accel: [number,number,number] }
 export interface PlayerMotion extends MotionFrame { samples?: MotionFrame[] }
 export type MotionSample = Record<string,PlayerMotion>;
-interface StepPlan { foot: TrackedFoot; from: V; start: number; land: number; next: number; stride: number; duty: number; pace: number; yawFrom: number; target: V;
+interface StepPlan { foot: TrackedFoot; from: V; start: number; land: number; next: number; stride: number; duty: number; pace: number; yawFrom: number; pitchFrom: number; rollFrom: number; plantPitch: number; plantRoll: number; target: V;
  /** Where this foot and the hips were at the instant the athlete left the floor. A
   * leaping foot has no gait to follow: it holds its place under the body and rides
   * the leap, so it lands in the same relation to the hips it took off in. */
@@ -145,10 +145,10 @@ export class MotionTrack {
       const leads=(i+first)%2===0;
       if(!running){
        const point=lateral.clone().add(pos).addScaledVector(direction,sampleFoot(stancePhase(leads),pace,posture).travel*posture.sideways);
-       plans.push({foot:{point:point.toArray(),contact:true,pitch:0,yaw:facing,roll:0,step:0},from:point,start:t,land:t,next:t+(leads?0:period*.5),stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target:point.clone(),air:null});
+       plans.push({foot:{point:point.toArray(),contact:true,pitch:0,yaw:facing,roll:0,step:0},from:point,start:t,land:t,next:t+(leads?0:period*.5),stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:0,rollFrom:0,plantPitch:0,plantRoll:0,target:point.clone(),air:null});
       }else if(leads){
        const point=pos.clone().add(lateral).addScaledVector(direction,-reach);
-       plans.push({foot:{point:point.toArray(),contact:true,pitch:sampleFoot(profile.duty,pace,posture).pitch,yaw:facing,roll:edge(i)*sampleFoot(profile.duty,pace,posture).roll,step:0},from:point.clone(),start:t,land:t,next:t,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target:point.clone(),air:null});
+       plans.push({foot:{point:point.toArray(),contact:true,pitch:sampleFoot(profile.duty,pace,posture).pitch,yaw:facing,roll:edge(i)*sampleFoot(profile.duty,pace,posture).roll,step:0},from:point.clone(),start:t,land:t,next:t,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:0,rollFrom:0,plantPitch:0,plantRoll:0,target:point.clone(),air:null});
       }else{
        // Half a period from its next lift, so it touches down in period*(.5-duty).
        const settle=period*(.5-profile.duty), u=M.clamp(.5/(1-profile.duty),0,1), phase=profile.duty+(1-profile.duty)*u;
@@ -157,7 +157,7 @@ export class MotionTrack {
        const target=pos.clone().add(lateral).addScaledVector(velocity,settle).addScaledVector(direction,reach);
        const point=from.clone().lerp(target,M.smoothstep(u,0,1));
        point.y=sampled.lift;
-       plans.push({foot:{point:point.toArray(),contact:false,pitch:sampled.pitch,yaw:facing,roll:edge(i)*sampled.roll,step:0},from,start:t-period*.5,land:t+settle,next:t+period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target,air:null});
+       plans.push({foot:{point:point.toArray(),contact:false,pitch:sampled.pitch,yaw:facing,roll:edge(i)*sampled.roll,step:0},from,start:t-period*.5,land:t+settle,next:t+period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:sampled.pitch,rollFrom:edge(i)*sampled.roll,plantPitch:0,plantRoll:0,target,air:null});
       }
      }
     }
@@ -185,10 +185,14 @@ export class MotionTrack {
       continue;
      }
      if(plan.air){
-      plan.air=null;foot.point[1]=0;foot.contact=true;foot.pitch=0;foot.yaw=facing;foot.roll=0;
+      // Landing keeps the attitude it came down in. Forcing the foot flat and then
+      // handing it to the stance curve on the next frame put six degrees of roll into one
+      // of them; a foot lands the way it was held in the air and settles from there.
+      plan.air=null;foot.point[1]=0;foot.contact=true;foot.yaw=facing;
+      plan.plantPitch=foot.pitch;plan.plantRoll=foot.roll;
       // Land, then let the gait start again from the feet the landing actually left,
       // half a support apart so the first step out of it is a step and not a hop.
-      plan.from.set(...foot.point);plan.target.set(...foot.point);plan.start=t;plan.land=t;plan.yawFrom=facing;
+      plan.from.set(...foot.point);plan.target.set(...foot.point);plan.start=t;plan.land=t;plan.yawFrom=facing;plan.pitchFrom=foot.pitch;plan.rollFrom=foot.roll;
       plan.stride=profile.stride;plan.duty=profile.duty;plan.pace=pace;
       plan.next=t+(profile.stride/Math.max(.15,pace))*profile.duty*(i?1:.5);
      }
@@ -217,7 +221,7 @@ export class MotionTrack {
      const overextended=new V(...foot.point).distanceTo(pos)>overCap;
      if(foot.contact && ((pace>.12 && t>=plan.next) || overextended) && (profile.run>.5 || other.foot.contact || overextended)){
       const recovering=pace<=.12,stepProfile=recovering ? gaitProfile(1,posture):profile,stepPeriod=recovering ? .7:period;
-      plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=t+stepPeriod*(1-stepProfile.duty);plan.yawFrom=foot.yaw;foot.contact=false;foot.step++;plan.target=clearOf(pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(reachCap,plan.stride*plan.duty*footLead(stepProfile.run,posture))*M.smoothstep(pace,0,.3)));
+      plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=t+stepPeriod*(1-stepProfile.duty);plan.yawFrom=foot.yaw;plan.pitchFrom=foot.pitch;plan.rollFrom=foot.roll;foot.contact=false;foot.step++;plan.target=clearOf(pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(reachCap,plan.stride*plan.duty*footLead(stepProfile.run,posture))*M.smoothstep(pace,0,.3)));
      }
      if(!foot.contact){
       const u=M.clamp((t-plan.start)/(plan.land-plan.start),0,1);
@@ -251,14 +255,24 @@ export class MotionTrack {
       // ten centimetres of ankle in one frame, and a knee that snapped through the
       // hip-to-ankle line with it, on the first stride out of every start.
       foot.point=point.toArray();
-      const held=sampleFoot(cyclePhase,pace,posture);
-      foot.pitch=held.pitch;foot.roll=edge(i)*held.roll+slideRoll;
+      // And it leaves the floor pointed the way it was ON the floor. The swing curve
+      // starts at the toe-off angle, which is where a stance that ran its course leaves
+      // the foot -- but a step can be launched early, by a foot the stride has left
+      // behind rather than by the clock, and then the foot was still flat. It answered
+      // by taking the whole fifty-four degrees in one frame: six thousand degrees a
+      // second, on the stride out of every leap landing. The yaw has always been carried
+      // across this seam; the pitch and the roll are the same fact about the same foot.
+      const held=sampleFoot(cyclePhase,pace,posture),leaving=M.smoothstep(u,0,.16);
+      foot.pitch=M.lerp(plan.pitchFrom,held.pitch,leaving);
+      foot.roll=M.lerp(plan.rollFrom,edge(i)*held.roll+slideRoll,leaving);
       foot.yaw=plan.yawFrom+delta(plan.yawFrom,facing)*blend;
-      if(u===1 && point.distanceTo(target)<.00001){foot.contact=true;foot.point[1]=0;plan.next=t+(plan.stride/Math.max(.15,plan.pace))*plan.duty;}
+      if(u===1 && point.distanceTo(target)<.00001){foot.contact=true;foot.point[1]=0;plan.next=t+(plan.stride/Math.max(.15,plan.pace))*plan.duty;
+       plan.plantPitch=foot.pitch;plan.plantRoll=foot.roll;}
      }else{
       const stance=M.clamp(1-(plan.next-t)/Math.max(.001,(plan.stride/Math.max(.15,plan.pace))*plan.duty),0,1);
-      const planted=sampleFoot(stance*plan.duty,pace,posture);
-      foot.pitch=planted.pitch;foot.roll=edge(i)*planted.roll+slideRoll;
+      const planted=sampleFoot(stance*plan.duty,pace,posture),settled=M.smoothstep(stance,0,.14);
+      foot.pitch=M.lerp(plan.plantPitch,planted.pitch,settled);
+      foot.roll=M.lerp(plan.plantRoll,edge(i)*planted.roll+slideRoll,settled);
      }
     }
     samples.push({time:t,distance:(old?.frame.distance??0)+(continuous?travel*a:0),cycle,facing,speed:pace,feet:plans.map(p=>cloneFoot(p.foot)),
