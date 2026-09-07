@@ -71,6 +71,7 @@ describe("locomotion contracts",()=>{
 });
 
 import { sampleScenario, SCENARIOS } from "../src/playerlab/scenarios";
+import { CLIPS, sampleClip } from "../src/playerlab/clips";
 import { Vector3 } from "three";
 describe("recorded locomotion scenarios",()=>{
  it.each([1.4,4,6,8])("preserves the authored support rhythm in production at %s m/s",speed=>{
@@ -348,6 +349,34 @@ describe("nothing moves faster than a body can",()=>{
  ];
  const SPEED: Record<string,number> = { steadyWalk:1.4, steadyJog:2.8, steadySprint:7, strafeLeft:1.3,
   strafeRight:1.3, slideCut:1.4, backpedal:2.2, openUp:2.6, standingLeap:0 };
+ // The same question of the actions the engine rules, which are not gaits and are a
+ // good deal more explosive: a contest goes up and comes down inside a quarter of a
+ // second, and a floor gather takes a metre of head and shoulders in the same. Their own
+ // bounds, because a bound loose enough to cover a block would not see a walk.
+ const ACTION_LIMITS: [string, (p:ReturnType<typeof solvePose>)=>Vector3[], number][] = [
+  ["trunk", p=>[p.chest,p.head], 11],
+  ["knee", p=>p.knees, 16],
+  ["ankle", p=>p.ankles, 21],
+  ["hand", p=>p.hands, 20],
+  // The free arm unwinding out of a throw is the fastest thing in the rig, and it is a
+  // whip rather than a jump: eight, eleven, fourteen, nineteen, twenty-three, nineteen,
+  // twelve metres a second on consecutive frames. The engine gives the whole release
+  // .35 s and the unwind is the last .15 of it.
+  ["elbow", p=>p.elbows, 27],
+ ];
+ it.each(["block","pass","shot","wallPass","releaseRecover","lowGather","wideGather","highGather",
+  "hold","carry","walk","sprint","chase","procedure"])("keeps every joint of the %s action inside one too",clip=>{
+  let previous:Vector3[][]|undefined;
+  for(let f=0;f<=2*120;f++){
+   const p=solvePose(sampleClip(clip,f/120,CLIPS[clip]!.speed,'action-audit').input);
+   const now=ACTION_LIMITS.map(([,pick])=>pick(p).map(j=>j.clone().sub(p.pelvis)));
+   if(previous)ACTION_LIMITS.forEach(([name,,limit],k)=>{
+    for(let i=0;i<now[k]!.length;i++)
+     expect(now[k]![i]!.distanceTo(previous![k]![i]!)*120,`${clip} ${name} ${i} at ${(f/120).toFixed(2)}s`).toBeLessThan(limit);
+   });
+   previous=now;
+  }
+ });
  it.each(Object.keys(SCENARIOS))("keeps every joint of %s inside a limb's own top speed",clip=>{
   const speed=SPEED[clip]??4;
   // From half a second in. The track seeds its step plans on the first frame it sees an

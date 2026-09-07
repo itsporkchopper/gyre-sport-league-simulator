@@ -159,6 +159,47 @@ const turnToward = (from: V, to: V, t: number) => {
 	return a.applyAxisAngle(axis.normalize(), Math.acos(dot) * t);
 };
 
+/** Take a pole from one to another around the arm, in the plane the elbow swings in.
+ *
+ * `twoBone` uses only the part of a pole perpendicular to the shoulder-to-hand axis, so
+ * a pole that passes near-parallel to that axis has almost nothing of it left, and the
+ * plane the elbow bends in is then whatever the remainder happens to point at. On a
+ * folded arm the elbow's own circle about that axis is a third of a metre across, so
+ * what that reads as is an elbow swinging ninety degrees round the arm between two
+ * frames -- fifty metres a second of it, on a hand that is barely moving.
+ *
+ * Rotating the pole about the arm keeps it a full-length direction the whole way, and
+ * the angle is signed, so the elbow circles the arm rather than crossing it. */
+const poleToward = (arm: V, from: V, to: V, t: number, aside: V) => {
+	const axis = arm.lengthSq() > 1e-12 ? arm.clone().normalize() : FORWARD.clone();
+	const flat = (v: V) => {
+		const out = v.clone().normalize();
+		return out.addScaledVector(axis, -out.dot(axis));
+	};
+	// A stable direction in the same plane, to lean on wherever the poles do not pick one
+	// out: the athlete's own outboard, and failing that their up. Each is filled in by
+	// the next in proportion to how little of it survived the projection, so the choice
+	// is continuous rather than a threshold the arm can cross between two frames.
+	const detour = flat(aside);
+	detour.addScaledVector(flat(UP), Math.max(0, 1 - detour.length()));
+	detour.lengthSq() > 1e-12 ? detour.normalize() : detour.copy(RIGHT);
+	// A pole nearly along the arm has almost nothing of it left in the plane, and what is
+	// left is rounding error: normalising that is a bend plane that spins. Top each pole
+	// up with the detour by exactly what the projection took off it, then normalise.
+	const lean = (v: V) => {
+		const out = flat(v);
+		out.addScaledVector(detour, Math.max(0, 1 - out.length()));
+		return out.lengthSq() > 1e-12 ? out.normalize() : detour.clone();
+	};
+	// Opposed poles sum to nothing halfway between them, and a pole of nothing is a bend
+	// plane picked off rounding error -- which on a folded arm is an elbow swinging a
+	// third of a metre round the arm between two frames. The same detour is added in
+	// exactly as far as the sum has collapsed, so the elbow travels round the arm rather
+	// than through it, and it is zero wherever the sum is a full direction of its own.
+	const pole = lean(from).multiplyScalar(1 - t).addScaledVector(lean(to), t);
+	return pole.addScaledVector(detour, Math.max(0, 1 - pole.length()));
+};
+
 /** Take a hand from one place to another around the shoulder rather than through it.
  *
  * A hand overhead and a hand at the hip are on opposite sides of the shoulder, so the
@@ -867,6 +908,8 @@ export function solvePose(input: PoseInput): Pose {
 			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .50, guard) - cross + mix(0, .15, reachUp) + breath * .010,
 			mix(.05, .24, run), mix(mix(bend, 1.30, guard), leading ? .30 : .46, reachUp));
 		let target = swing.hand, pole2 = swing.elbow.clone().sub(shoulder);
+		// Which way is out, for the pole solver to lean on. See `poleToward`.
+		const outboard = axisOf(chestQuat, new V(sign, 0, 0));
 		// A runner's hands are not open and not clenched: they close a little as the pace
 		// rises and the arms start to drive, and a guard's stay readier than either.
 		let curl = mix(mix(.38, .56, run), .26, guard);
@@ -877,9 +920,8 @@ export function solvePose(input: PoseInput): Pose {
 		let roll = -sign * mix(1.24, 1.42, run);
 		const grip = (ball: V, lift: number) => ball.clone().addScaledVector(axisOf(chestQuat, new V(sign * .082, lift, 0)), 1);
 		if (input.action === "block") {
-			// Eased across the whole .25 s the engine gives, not yanked down in the middle
-			// of it: the old window put the fastest part of a 1.2 m fall at .16 s, which is
-			// an arm being dropped rather than an athlete recovering from a contest.
+			// The same curve the rest of the contest is on: up over the first half of the
+			// engine's quarter second and down over the second, and zero at both ends.
 			const up = contesting;
 			const raised = armSwing(sign, chestQuat, shoulder, 2.42, .58, -.30, .62);
 			let lift = raised.hand, liftPole = raised.elbow.clone().sub(shoulder);
@@ -892,7 +934,8 @@ export function solvePose(input: PoseInput): Pose {
 				lift = lift.lerp(input.contact, near);
 				liftPole = liftPole.lerp(axisOf(chestQuat, new V(sign * .78, -.52, .18)), near);
 			}
-			target = reachToward(shoulder, target, lift, up); pole2 = turnToward(pole2, liftPole, up);
+			target = reachToward(shoulder, target, lift, up);
+			pole2 = poleToward(target.clone().sub(shoulder), pole2, liftPole, up, outboard);
 			// A ball is contested with the fingers, not with two fists.
 			curl = mix(curl, .06, up); roll = mix(roll, -sign * .22, up);
 		}
@@ -907,26 +950,30 @@ export function solvePose(input: PoseInput): Pose {
 			// that is not the same place for both: the free arm was already running, so
 			// starting it on the ball would jump it back onto a ball it had let go of.
 			const holding = throwing ? 1 : 1 - (carry?.tuck ?? 0);
-			const from = target.clone().lerp(grip(reach ?? releaseOrigin, -.015), holding);
-			from.lerp(throwing ? releaseOrigin.clone().addScaledVector(aimGround, .04).add(new V(0, -.02, 0))
+			// Every one of these is a hand going from one place to another about the same
+			// shoulder, and every one of them can cross it: a release point on the
+			// athlete's own axis at head height is directly above the joint, and the free
+			// swing it comes from and returns to hangs directly below it.
+			let from = reachToward(shoulder, target, grip(reach ?? releaseOrigin, -.015), holding);
+			from = reachToward(shoulder, from, throwing ? releaseOrigin.clone().addScaledVector(aimGround, .04).add(new V(0, -.02, 0))
 				: shoulder.clone().addScaledVector(aimGround, .28).addScaledVector(aimSide, sign * .10).add(new V(0, .10, 0)), launch);
 			// A pass finishes across the body and down; a shot holds the wrist up and over.
 			const follow = throwing ? releaseOrigin.clone().addScaledVector(aimVec, shooting ? .34 : .40)
 				.addScaledVector(aimSide, -sign * .12).add(new V(0, shooting ? -.08 : -.34, 0))
 				: shoulder.clone().addScaledVector(aimGround, -.06).addScaledVector(aimSide, sign * .22).add(new V(0, -.36, 0));
-			from.lerp(follow, M.smoothstep(age, 0, .20));
-			target = from.lerp(target, recovery);
-			// The throwing elbow starts high and outboard of the aim and drops through it.
+			from = reachToward(shoulder, from, follow, M.smoothstep(age, 0, .20));
+			target = reachToward(shoulder, from, target, recovery);
 			// The throwing hand has the ball right up to the release and opens through the
 			// follow-through; the free hand never had it, so it keeps the carriage it had.
 			if (throwing) {
 				curl = mix(curl, mix(.86, .22, M.smoothstep(age, 0, .15)), holding);
 				roll = mix(roll, -sign * mix(1.05, .30, M.smoothstep(age, 0, .18)), holding);
 			}
+			// The throwing elbow starts high and outboard of the aim and drops through it.
 			const throwPole = aimSide.clone().multiplyScalar(sign * (throwing ? .78 : .70))
 				.addScaledVector(aimGround, throwing ? -.35 : .25)
 				.add(new V(0, throwing ? mix(.45, -.30, M.smoothstep(age, .02, .16)) : -.45, 0));
-			pole2 = turnToward(throwPole, pole2, Math.max(recovery, 1 - holding));
+			pole2 = poleToward(target.clone().sub(shoulder), throwPole, pole2, Math.max(recovery, 1 - holding), outboard);
 		} else if (reach && carry) {
 			// One hand keeps the ball at every speed; the other lets go of it as the
 			// athlete breaks into a run. Welding both hands to the possession point was
@@ -936,7 +983,7 @@ export function solvePose(input: PoseInput): Pose {
 			// The carrying elbow tucks in to the ribs as the cradle becomes a tuck.
 			const cradle = axisOf(chestQuat, new V(sign * mix(.62, .34, carry.tuck), mix(-.72, -.92, carry.tuck), mix(.42, .26, carry.tuck)));
 			target = reachToward(shoulder, target, grip(reach, -.015), holding);
-			pole2 = turnToward(pole2, cradle, holding);
+			pole2 = poleToward(target.clone().sub(shoulder), pole2, cradle, holding, outboard);
 			// Only as far as a ball allows: a hand on a ball is a wide grip, not a fist.
 			curl = mix(curl, .60, holding * carry.settle);
 		}
