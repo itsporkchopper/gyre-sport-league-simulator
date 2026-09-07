@@ -1,8 +1,9 @@
 import { RIG } from "./dimensions";
 import * as T from "three";
 import { material, mesh, palette, textTexture } from "../arena";
-import { solvePose } from "./pose";
+import { SpineCurve, solvePose } from "./pose";
 import type { Pose, PoseInput } from "./pose";
+import { JERSEY, numberPanel, SHORTS, Trunk } from "./trunk";
 
 /** Production geometry, shared verbatim by the broadcast and Player Lab.
  *
@@ -37,8 +38,8 @@ const complexion = (side: "home" | "away", number: number) => {
 export class PlayerModel {
 	readonly root = new T.Group();
 	pose!: Pose;
-	private torso = new T.Group();
-	private seat = new T.Group();
+	private spine = new SpineCurve();
+	private trunks: Trunk[] = [];
 	private head = new T.Group();
 	private neck: T.Mesh;
 	private limbs: T.Mesh[][] = [];
@@ -53,16 +54,14 @@ export class PlayerModel {
 		const [tone, hairTone] = complexion(side, number);
 		const skin = material(tone);
 		const sole = material(0xb7bcb9), shoe = material(0xf1f0e8), hair = material(hairTone);
-		this.root.add(this.torso, this.seat, this.head);
-		// Matching waist profiles meet at one seam without intersecting cylinders.
-		// The old profile pinched to a .08 collar right where the shoulder joints sit, so
-		// the arms hung off two floating balls. It now carries a shoulder shelf.
-		mesh(new T.LatheGeometry([[.16, 0], [.175, .12], [.205, .30], [.215, .40], [.208, .452], [.155, .482], [.075, .50]].map(([r, y]) => new T.Vector2(r!, y! * RIG.torso / .5)), 28), jersey, this.torso, [0, 0, 0]).scale.z = .66;
-		mesh(new T.CylinderGeometry(.163, .197, .17, 24), shorts, this.seat, [0, -.085, 0]).scale.z = .66;
-		mesh(new T.CylinderGeometry(.16, .16, .025, 24), shorts, this.seat, [0, -.0125, 0]).scale.z = .665;
+		this.root.add(this.head);
+		// The kit is rings of one curve rather than three solids hung off one origin: see
+		// `trunk.ts` for what the old waist did the moment the shoulders turned.
 		const print = new T.MeshBasicMaterial({ map: textTexture(String(number), "#f7f1e6", 180), transparent: true });
-		mesh(new T.PlaneGeometry(.16, .09), print, this.torso, [0, .34, -.143]).rotation.y = Math.PI;
-		mesh(new T.PlaneGeometry(.22, .12), print, this.torso, [0, .35, .143]);
+		this.trunks.push(new Trunk({ profile: SHORTS, radial: 24, flatten: .66 }, shorts, this.root));
+		this.trunks.push(new Trunk({ profile: JERSEY, radial: 28, flatten: .66 }, jersey, this.root));
+		this.trunks.push(new Trunk(numberPanel(true), print, this.root));
+		this.trunks.push(new Trunk(numberPanel(false), print, this.root));
 		// The neck spans chest to head in world space: a stabilised head no longer
 		// carries its own neck away from the collar it is supposed to sit in.
 		this.neck = mesh(new T.CylinderGeometry(.062, .082, 1, 16), skin, this.root);
@@ -98,8 +97,8 @@ export class PlayerModel {
 	update(input: PoseInput, warden = false): Pose {
 		const p = this.pose = solvePose(input);
 		const up = new T.Vector3(0, 1, 0);
-		this.torso.position.copy(p.pelvis); this.torso.quaternion.copy(p.chestQuat);
-		this.seat.position.copy(p.pelvis); this.seat.quaternion.copy(p.pelvisQuat);
+		this.spine.from(p);
+		for (const trunk of this.trunks) trunk.update(this.spine);
 		this.head.position.copy(p.head); this.head.quaternion.copy(p.headQuat);
 		const collar = p.chest.clone().addScaledVector(up.clone().applyQuaternion(p.chestQuat), -.055);
 		const skull = p.head.clone().addScaledVector(up.clone().applyQuaternion(p.headQuat), -.075);

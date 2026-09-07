@@ -299,3 +299,69 @@ describe("blocking", () => {
   expect(worst, "no jump through the block").toBeLessThan(.09);
  });
 });
+
+import { spineFrame } from "../src/rig/pose";
+describe("the trunk between the hips and the ribs", () => {
+ // A run at pace is the pose that used to shear the waist: the pelvis turns with the
+ // swinging leg and the shoulder girdle turns against it, about one shared origin.
+ const running = solvePose({ id: "spine-audit", speed: 6, distance: 0, cycle: .18, time: 0, action: "run" });
+ const throwing = solvePose({ id: "spine-audit", speed: 0, distance: 0, time: 0, action: "pass", actionTime: .18,
+  releaseOrigin: new Vector3(0, 1.7, 0), releaseDirection: new Vector3(0, .1, -1).normalize() });
+
+ it("ends exactly where the rigid rod ended, so nothing hung off the chest moves", () => {
+  for (const pose of [running, throwing, solvePose(idle)]) {
+   expect(spineFrame(pose, 0).point.distanceTo(pose.pelvis)).toBeLessThan(1e-9);
+   expect(spineFrame(pose, 1).point.distanceTo(pose.chest)).toBeLessThan(1e-9);
+   expect(spineFrame(pose, 0).quat.angleTo(pose.pelvisQuat)).toBeLessThan(1e-6);
+   expect(spineFrame(pose, 1).quat.angleTo(pose.chestQuat)).toBeLessThan(1e-6);
+  }
+ });
+ it("leaves the pelvis along the pelvis and arrives at the chest along the chest", () => {
+  // A surface tangent to neither end creases at both. The tangent is the segment's own
+  // up axis, which is what makes the waistband sit flat on the hips.
+  const e = 1e-4;
+  for (const pose of [running, throwing]) {
+   for (const [t, quat] of [[0, pose.pelvisQuat], [1, pose.chestQuat]] as const) {
+    const step = spineFrame(pose, t + (t ? -e : e)).point.sub(spineFrame(pose, t).point).normalize();
+    const axis = new Vector3(0, 1, 0).applyQuaternion(quat).multiplyScalar(t ? -1 : 1);
+    expect(step.dot(axis), `tangent at ${t}`).toBeGreaterThan(.9995);
+   }
+  }
+ });
+ it("spends the bend low and the twist high, as a spine does", () => {
+  // Flexion is mostly lumbar and axial rotation mostly thoracic. Spending both evenly
+  // up the trunk is what makes a bending body read as a hosepipe.
+  const half = spineFrame(throwing, .5).quat;
+  const bendAt = (q: typeof half) => new Vector3(0, 1, 0).applyQuaternion(q).angleTo(new Vector3(0, 1, 0).applyQuaternion(throwing.pelvisQuat));
+  const total = bendAt(throwing.chestQuat);
+  expect(total, "the throw folds the trunk").toBeGreaterThan(.15);
+  expect(bendAt(half) / total, "half way up, most of the fold is done").toBeGreaterThan(.55);
+  const twistAt = (q: typeof half) => {
+   const across = new Vector3(1, 0, 0).applyQuaternion(q);
+   const base = new Vector3(1, 0, 0).applyQuaternion(throwing.pelvisQuat);
+   return Math.abs(Math.atan2(across.x * base.z - across.z * base.x, across.x * base.x + across.z * base.z));
+  };
+  const turned = twistAt(throwing.chestQuat);
+  expect(turned, "and turns it").toBeGreaterThan(.15);
+  expect(twistAt(half) / turned, "half way up, most of the turn is still to come").toBeLessThan(.45);
+ });
+ it("moves smoothly up the trunk and smoothly through a stride", () => {
+  for (const pose of [running, throwing]) {
+   let previous = spineFrame(pose, -.42);
+   for (let i = -41; i <= 100; i++) {
+    const now = spineFrame(pose, i / 100);
+    expect(now.point.distanceTo(previous.point), `step at ${i / 100}`).toBeLessThan(.014);
+    expect(now.quat.angleTo(previous.quat), `turn at ${i / 100}`).toBeLessThan(.05);
+    previous = now;
+   }
+  }
+  for (const t of [-.3, 0, .25, .5, .75, 1]) {
+   let previous = spineFrame(solvePose({ id: "spine-audit", speed: 6, distance: 0, cycle: 0, time: 0, action: "run" }), t);
+   for (let f = 1; f <= 120; f++) {
+    const now = spineFrame(solvePose({ id: "spine-audit", speed: 6, distance: 0, cycle: f / 120, time: 0, action: "run" }), t);
+    expect(now.point.distanceTo(previous.point), `${t} frame ${f}`).toBeLessThan(.03);
+    previous = now;
+   }
+  }
+ });
+});

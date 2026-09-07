@@ -747,3 +747,76 @@ export function solvePose(input: PoseInput): Pose {
 	return { pelvis, chest, head, hips, knees, ankles, feet, shoulders, elbows, hands, handTargets, contacts, footPitch, footYaw, phase, pelvisQuat, chestQuat, headQuat,
 		carry: reach ?? null, ballShift: reach && held ? reach.clone().sub(held) : null };
 }
+
+/** How much of the trunk's bend and of its twist has been spent by height `t`.
+ *
+ * Flexion and side-bend are mostly lumbar and axial rotation mostly thoracic, so the
+ * two are not one curve up the spine: a runner's counter-rotation happens almost
+ * entirely in the ribs, while a thrower folds at the waist. Spending both evenly is
+ * what makes a bending trunk read as a hosepipe. */
+const BEND_ALONG = (t: number) => t ** .70, TWIST_ALONG = (t: number) => t ** 1.55;
+const IDENTITY = new Q();
+
+/** The trunk's path from the pelvis to the chest, sampled at any height.
+ *
+ * The trunk used to be a rigid rod and nothing else. The chest's orientation was
+ * applied at the pelvis, so a sprinter's thirteen degrees of counter-rotation twisted
+ * the waistband rather than the ribs; and because the shorts were oriented by the
+ * pelvis and the jersey by the chest about that one shared origin, the two
+ * cross-sections sheared apart at the seam and the waist opened up.
+ *
+ * The chord is untouched -- the chest is exactly where the rod put it, so no shoulder,
+ * arm or head term moves -- and what this adds is the path between the two ends: a
+ * cubic Hermite whose end tangents are the two segments' own up axes, so the curve
+ * leaves the pelvis along the pelvis and arrives at the chest along the chest, and the
+ * surface stays tangent to both instead of creasing at either.
+ *
+ * Held as an object rather than a function because the swing/twist split costs more
+ * than the sample does, and every ring of a trunk shares one: fourteen athletes with a
+ * dozen rings apiece would otherwise decompose the same rotation three hundred times a
+ * frame, and allocate four quaternions each time it did. */
+export class SpineCurve {
+	private readonly pelvis = new V();
+	private readonly chest = new V();
+	private readonly rise = new V();
+	private readonly top = new V();
+	private readonly base = new Q();
+	private readonly swing = new Q();
+	private readonly twist = new Q();
+	private readonly bend = new Q();
+	private readonly turn = new Q();
+	from(pose: Pose): this {
+		this.pelvis.copy(pose.pelvis); this.chest.copy(pose.chest);
+		this.base.copy(pose.pelvisQuat);
+		this.rise.set(0, 1, 0).applyQuaternion(pose.pelvisQuat);
+		this.top.set(0, 1, 0).applyQuaternion(pose.chestQuat);
+		// Swing/twist about the pelvis' own up axis, so the two halves of the trunk's
+		// rotation can be spent up the spine on their own curves.
+		const relative = this.base.clone().invert().multiply(pose.chestQuat);
+		const along = UP.dot(new V(relative.x, relative.y, relative.z));
+		this.twist.set(0, along, 0, relative.w);
+		this.twist.lengthSq() < 1e-12 ? this.twist.set(0, 0, 0, 1) : this.twist.normalize();
+		this.swing.copy(relative).multiply(this.twist.clone().invert());
+		return this;
+	}
+	/** `t` is measured in torso lengths off the pelvis: 0 at the pelvis, 1 at the chest,
+	 * negative below the waistband, where the trunk simply continues along the pelvis. */
+	at(t: number, point: V, quat: Q): void {
+		if (t <= 0) { point.copy(this.pelvis).addScaledVector(this.rise, t * RIG.torso); quat.copy(this.base); return; }
+		if (t >= 1) { point.copy(this.chest).addScaledVector(this.top, (t - 1) * RIG.torso); quat.copy(this.base).multiply(this.swing).multiply(this.twist); return; }
+		quat.copy(this.base)
+			.multiply(this.bend.copy(IDENTITY).slerp(this.swing, BEND_ALONG(t)))
+			.multiply(this.turn.copy(IDENTITY).slerp(this.twist, TWIST_ALONG(t)));
+		const t2 = t * t, t3 = t2 * t;
+		point.copy(this.pelvis).multiplyScalar(2 * t3 - 3 * t2 + 1)
+			.addScaledVector(this.rise, (t3 - 2 * t2 + t) * RIG.torso)
+			.addScaledVector(this.chest, -2 * t3 + 3 * t2)
+			.addScaledVector(this.top, (t3 - t2) * RIG.torso);
+	}
+}
+/** One sample, for callers who want a height rather than a whole trunk. */
+export const spineFrame = (pose: Pose, t: number) => {
+	const point = new V(), quat = new Q();
+	new SpineCurve().from(pose).at(t, point, quat);
+	return { point, quat };
+};
