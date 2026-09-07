@@ -40,7 +40,17 @@ import { goldenRequests } from "./fixtures/teams";
 // instead. Every drawn outcome the old resolvers produced is gone, so the
 // whole stream moved. All twenty strict bands and every liveness band pass at
 // 400 matches (README).
-export const GOLDEN = "0374e3d7";
+// 2026-09-06, the leap (TDD 6.5): the engine gained a vertical. A ball above
+// BALL_CONTACT_HEIGHT used to pass over every athlete standing under it --
+// sixteen per cent of all flight time -- and section 6.5, a law entirely about
+// jumping, had nothing to rule on. An athlete now leaves the floor for a ball
+// he cannot take standing and a leap does reach, carries the velocity he took
+// off with, steers nothing, places worse at full stretch, and owes a beat on
+// landing. About 115 leaps a match; contests that could not happen at all now
+// happen, so the whole stream moved. Shots fall 87.9 -> 84.8 and points 30.9
+// -> 29.0 as the defence gains a dimension. Every strict and liveness band
+// passes at 400 matches.
+export const GOLDEN = "8893db25";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));
