@@ -5,6 +5,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 
 const output = new URL("../artifacts/", import.meta.url);
+// Headless Chromium rasterises in software, where the composited look renders at
+// about one frame per second and every actionability check then takes tens of
+// seconds. These tests verify spectator flows, not the picture, so they pin the
+// plain pipeline; `look` screenshots are taken separately at the real tier.
+const BROADCAST = "http://127.0.0.1:4173/broadcast.html?render=plain";
 await mkdir(output, { recursive: true });
 const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4173", "--strictPort"], { stdio: "pipe" });
 let serverLog = "";
@@ -25,7 +30,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 	page.on("pageerror", error => errors.push(error.message));
 	page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
-	await page.goto("http://127.0.0.1:4173/broadcast.html");
+	await page.goto(BROADCAST);
 	// The worker boots the whole engine; on a loaded machine the first frames can take a while.
 	await page.getByRole("button", { name: "Watch the match" }).waitFor({ timeout: 120000 });
 	await page.screenshot({ path: new URL("intro.png", output).pathname });
@@ -135,7 +140,7 @@ try {
 	record("Restarting the same seed and format reproduces the complete browser result");
 	const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 1 });
 	mobile.on("pageerror", error => errors.push(error.message));
-	await mobile.goto("http://127.0.0.1:4173/broadcast.html");
+	await mobile.goto(BROADCAST);
 	await mobile.getByRole("button", { name: "Watch the match" }).click();
 	await mobile.waitForTimeout(800);
 	await mobile.screenshot({ path: new URL("mobile.png", output).pathname });
@@ -151,7 +156,7 @@ try {
 	await mobile.close();
 	const recovery = await browser.newPage({ viewport: { width: 1100, height: 760 } });
 	await recovery.route("**/assets/simulation.worker-*.js", route => route.abort());
-	await recovery.goto("http://127.0.0.1:4173/broadcast.html");
+	await recovery.goto(BROADCAST);
 	await recovery.locator("#error").waitFor();
 	assert.match(await recovery.locator("#error-message").innerText(), /worker could not run/);
 	await recovery.unroute("**/assets/simulation.worker-*.js");
@@ -166,7 +171,7 @@ try {
 			return kind === "webgl2" ? null : getContext.call(this, kind, ...args);
 		};
 	});
-	await noGraphics.goto("http://127.0.0.1:4173/broadcast.html");
+	await noGraphics.goto(BROADCAST);
 	await noGraphics.locator("#error").waitFor();
 	assert.match(await noGraphics.locator("#error-message").innerText(), /WebGL 2/);
 	record("Unavailable WebGL shows an actionable error instead of an empty screen");
