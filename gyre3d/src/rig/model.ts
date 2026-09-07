@@ -1,4 +1,4 @@
-import { RIG } from "./dimensions";
+import { RIG, soleLift } from "./dimensions";
 import * as T from "three";
 import { material, mesh, palette } from "../arena";
 import { SpineCurve, solvePose } from "./pose";
@@ -182,10 +182,9 @@ export class PlayerModel {
 			this.arms[i]!.set(p.shoulders[i]!, p.elbows[i]!, p.hands[i]!, elbowward, ARM_SPLIT);
 			for (const layer of this.armSkins[i]!) layer.update(this.arms[i]!);
 			this.hand(i, p.handCurl[i]!, p.handRoll[i]!);
-			const pitch = p.footPitch[i]!;
-			this.shoes[i]!.rotation.set(pitch, p.footYaw[i]!, 0, "YXZ");
-			const soleHeight = RIG.soleDrop * Math.abs(Math.cos(pitch)) + RIG.soleHalf * Math.abs(Math.sin(pitch));
-			this.shoes[i]!.position.copy(p.feet[i]!).add(new T.Vector3(0, soleHeight, -.018));
+			const pitch = p.footPitch[i]!, roll = p.footRoll[i]!;
+			this.shoes[i]!.rotation.set(pitch, p.footYaw[i]!, roll, "YXZ");
+			this.shoes[i]!.position.copy(p.feet[i]!).add(new T.Vector3(0, soleLift(pitch, roll), -.018));
 			const band = this.bands[i]!; band.mesh.visible = warden;
 			if (warden) band.update(this.arms[i]!);
 		}

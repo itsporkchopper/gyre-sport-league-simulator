@@ -48,7 +48,7 @@ export class Athlete {
    // carries the arc, so the athlete's own position record is never a lie about height.
    lift: motion?.lift, liftRate: motion?.liftRate,
    accel: motion ? new T.Vector3(...motion.accel).applyQuaternion(inverse) : undefined, lookAt: watching,
-   footTargets: motion?.feet.map(foot=>({point:new T.Vector3(...foot.point).sub(this.root.position).applyQuaternion(inverse),contact:foot.contact,pitch:foot.pitch,yaw:(facing-foot.yaw)*Math.PI/180})),
+   footTargets: motion?.feet.map(foot=>({point:new T.Vector3(...foot.point).sub(this.root.position).applyQuaternion(inverse),contact:foot.contact,pitch:foot.pitch,roll:foot.roll,yaw:(facing-foot.yaw)*Math.PI/180})),
   }, p.isWarden);
   // Where the drawn ball has to go to stay in the hands that hold it. The engine's own
   // point is a possession record; see `rig/carry.ts`. A release keeps the shift for the

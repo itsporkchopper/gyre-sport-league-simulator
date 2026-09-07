@@ -141,7 +141,18 @@ export function sampleFoot(phase: number, speed: number, posture: Posture = ALIG
  const heelOff = M.lerp(.42, .55, run);
  const pitch = speed < .01 ? 0 : contact ? strike*(1-M.smoothstep(stance,0,.22)) - push*M.smoothstep(stance,heelOff,1)
   : M.lerp(-push,strike,M.smoothstep(u,.18,1));
- return { travel, lift, pitch: pitch * M.smoothstep(speed,0,.4), contact };
+ // Positive is inversion: the outside edge of the foot goes down. A stride lands on the
+ // lateral border and pronates flat over the first third of the stance, and leaves off
+ // the inside of the forefoot, which is a small inversion again at toe-off. A foot that
+ // arrives, stands and leaves perfectly flat is a foot on the end of a stick.
+ // A backpedal barely rolls at all -- it is played square on the ball of the foot -- and
+ // a slide's roll is not a phase of the cycle but a fact about which way the athlete is
+ // travelling, so it is added where that direction is known rather than here.
+ const land = M.lerp(.050,.105,run) * M.lerp(1,.30,posture.backward) * M.lerp(1,.55,posture.sideways);
+ const off = M.lerp(.018,.045,run) * M.lerp(1,.40,posture.backward);
+ const roll = contact ? land*(1-M.smoothstep(stance,.02,.34)) + off*M.smoothstep(stance,.52,1)
+  : M.lerp(off,land,M.smoothstep(u,.22,.95));
+ return { travel, lift, pitch: pitch * M.smoothstep(speed,0,.4), roll: roll * M.smoothstep(speed,0,.5), contact };
 }
 /** The widest the foot travel of one cycle gets against the hips, which is not
  * `stride * duty`: the swing overshoots its landing point and comes back to it, so

@@ -6,7 +6,11 @@ interface TrackedPlayer { id: string; pos: { x: number; y: number }; visible: bo
   * Absent is an athlete on the floor, and every term keyed on it is an exact no-op
   * there. Upstream owns the curve; the track only keeps the feet honest under it. */
  lift?: number }
-export interface TrackedFoot { point: [number,number,number]; contact: boolean; pitch: number; yaw: number; step: number }
+export interface TrackedFoot { point: [number,number,number]; contact: boolean; pitch: number; yaw: number; step: number;
+ /** How far the foot is rolled about its own long axis, positive lifting the athlete's
+  * right edge of it. The gait gives an inversion -- outside edge down -- which is the
+  * same shape on both feet and opposite in world terms, so the side is applied here. */
+ roll: number }
 export interface MotionFrame { time: number; distance: number; cycle: number; facing: number; speed: number; feet: TrackedFoot[];
  /** Hip height off the standing gait, m, and its rate. A leap is the one part of a
   * body's path the gait curves cannot describe: they are all written against a hip
@@ -97,6 +101,12 @@ export class MotionTrack {
     // every distance the planner measures off the body has to widen with it: a foot
     // parked at a slide's own base is not an overextended foot.
     const half=stanceHalfOf(pace,posture,.09);
+   // Which way an inversion goes in the world: the outside edge of the right foot is on
+   // the athlete's right and of the left foot on their left, so one curve serves both.
+   // A slide is played on the edges too, but for a different reason -- the push is across
+   // the body -- so that part is a fact about the direction of travel, not about phase.
+   const edge=(i:number)=>i?-1:1;
+   const slideRoll=-Math.sign(direction.dot(rightAxis))*posture.sideways*.20*M.smoothstep(pace,.2,1.4);
     const reachCap=M.lerp(STEP_REACH,Math.max(STEP_REACH,half),posture.sideways);
     // A slide's foot reaches the base plus its own excursion from the hips -- the base
     // IS the excursion plus a margin -- so a foot at full stretch is twice the base
@@ -130,10 +140,10 @@ export class MotionTrack {
       const leads=(i+first)%2===0;
       if(!running){
        const point=lateral.clone().add(pos).addScaledVector(direction,sampleFoot(stancePhase(leads),pace,posture).travel*posture.sideways);
-       plans.push({foot:{point:point.toArray(),contact:true,pitch:0,yaw:facing,step:0},from:point,start:t,land:t,next:t+(leads?0:period*.5),stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target:point.clone(),air:null});
+       plans.push({foot:{point:point.toArray(),contact:true,pitch:0,yaw:facing,roll:0,step:0},from:point,start:t,land:t,next:t+(leads?0:period*.5),stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target:point.clone(),air:null});
       }else if(leads){
        const point=pos.clone().add(lateral).addScaledVector(direction,-reach);
-       plans.push({foot:{point:point.toArray(),contact:true,pitch:sampleFoot(profile.duty,pace,posture).pitch,yaw:facing,step:0},from:point.clone(),start:t,land:t,next:t,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target:point.clone(),air:null});
+       plans.push({foot:{point:point.toArray(),contact:true,pitch:sampleFoot(profile.duty,pace,posture).pitch,yaw:facing,roll:edge(i)*sampleFoot(profile.duty,pace,posture).roll,step:0},from:point.clone(),start:t,land:t,next:t,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target:point.clone(),air:null});
       }else{
        // Half a period from its next lift, so it touches down in period*(.5-duty).
        const settle=period*(.5-profile.duty), u=M.clamp(.5/(1-profile.duty),0,1), phase=profile.duty+(1-profile.duty)*u;
@@ -142,7 +152,7 @@ export class MotionTrack {
        const target=pos.clone().add(lateral).addScaledVector(velocity,settle).addScaledVector(direction,reach);
        const point=from.clone().lerp(target,M.smoothstep(u,0,1));
        point.y=sampled.lift;
-       plans.push({foot:{point:point.toArray(),contact:false,pitch:sampled.pitch,yaw:facing,step:0},from,start:t-period*.5,land:t+settle,next:t+period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target,air:null});
+       plans.push({foot:{point:point.toArray(),contact:false,pitch:sampled.pitch,yaw:facing,roll:edge(i)*sampled.roll,step:0},from,start:t-period*.5,land:t+settle,next:t+period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,target,air:null});
       }
      }
     }
@@ -166,11 +176,11 @@ export class MotionTrack {
       const point=pos.clone().add(new V().lerpVectors(plan.air.foot.clone().sub(plan.air.body),lateral,gather));
       point.y=plan.air.foot.y*(1-gather)+airborneFoot.lift;
       foot.point=point.toArray();foot.contact=false;
-      foot.pitch=M.lerp(foot.pitch,airborneFoot.pitch,gather);foot.yaw=facing;
+      foot.pitch=M.lerp(foot.pitch,airborneFoot.pitch,gather);foot.yaw=facing;foot.roll=M.lerp(foot.roll,0,gather);
       continue;
      }
      if(plan.air){
-      plan.air=null;foot.point[1]=0;foot.contact=true;foot.pitch=0;foot.yaw=facing;
+      plan.air=null;foot.point[1]=0;foot.contact=true;foot.pitch=0;foot.yaw=facing;foot.roll=0;
       // Land, then let the gait start again from the feet the landing actually left,
       // half a support apart so the first step out of it is a step and not a hop.
       plan.from.set(...foot.point);plan.target.set(...foot.point);plan.start=t;plan.land=t;plan.yawFrom=facing;
@@ -200,12 +210,14 @@ export class MotionTrack {
       point.y=sampleFoot(cyclePhase,plan.pace,posture).lift;
       const movement=point.clone().sub(new V(...foot.point)),limit=subDt*Math.max(8,plan.pace*2.5+4);
       if(subDt && movement.length()>limit) point.copy(new V(...foot.point).add(movement.setLength(limit)));
-      foot.point=point.toArray();foot.pitch=sampleFoot(cyclePhase,plan.pace,posture).pitch;
+      const swung=sampleFoot(cyclePhase,plan.pace,posture);
+      foot.point=point.toArray();foot.pitch=swung.pitch;foot.roll=edge(i)*swung.roll+slideRoll;
       foot.yaw=plan.yawFrom+delta(plan.yawFrom,facing)*blend;
       if(u===1 && point.distanceTo(target)<.00001){foot.contact=true;foot.point[1]=0;plan.next=t+(plan.stride/Math.max(.15,plan.pace))*plan.duty;}
      }else{
       const stance=M.clamp(1-(plan.next-t)/Math.max(.001,(plan.stride/Math.max(.15,plan.pace))*plan.duty),0,1);
-      foot.pitch=pace<.12 ? 0:sampleFoot(stance*plan.duty,plan.pace,posture).pitch;
+      const planted=sampleFoot(stance*plan.duty,plan.pace,posture);
+      foot.pitch=pace<.12 ? 0:planted.pitch;foot.roll=pace<.12 ? 0:edge(i)*planted.roll+slideRoll;
      }
     }
     samples.push({time:t,distance:(old?.frame.distance??0)+(continuous?travel*a:0),cycle,facing,speed:pace,feet:plans.map(p=>cloneFoot(p.foot)),
@@ -223,7 +235,7 @@ export class MotionTrack {
    let hi=1;while(hi<samples.length-1 && samples[hi]!.time<time)hi++;
    const x=samples[Math.max(0,hi-1)]!,y=samples[Math.min(hi,samples.length-1)]!;
    const u=y.time>x.time ? M.clamp((time-x.time)/(y.time-x.time),0,1):0;
-   const feet=x.feet.map((foot,i)=>{const after=y.feet[i]!;return{point:new V(...foot.point).lerp(new V(...after.point),u).toArray(),contact:foot.contact && after.contact,pitch:M.lerp(foot.pitch,after.pitch,u),yaw:foot.yaw+delta(foot.yaw,after.yaw)*u,step:u===1?after.step:foot.step};});
+   const feet=x.feet.map((foot,i)=>{const after=y.feet[i]!;return{point:new V(...foot.point).lerp(new V(...after.point),u).toArray(),contact:foot.contact && after.contact,pitch:M.lerp(foot.pitch,after.pitch,u),roll:M.lerp(foot.roll,after.roll,u),yaw:foot.yaw+delta(foot.yaw,after.yaw)*u,step:u===1?after.step:foot.step};});
    const pair=(a:[number,number,number],b:[number,number,number]):[number,number,number]=>[M.lerp(a[0],b[0],u),M.lerp(a[1],b[1],u),M.lerp(a[2],b[2],u)];
    return[id,{time,distance:M.lerp(p.distance,next.distance,alpha),cycle:M.lerp(x.cycle,y.cycle,u),facing:x.facing+delta(x.facing,y.facing)*u,speed:M.lerp(x.speed,y.speed,u),feet,
     lift:M.lerp(x.lift,y.lift,u),liftRate:M.lerp(x.liftRate,y.liftRate,u),

@@ -1,4 +1,4 @@
-import { RIG } from "./dimensions";
+import { RIG, soleLift } from "./dimensions";
 import { Euler, MathUtils as M, Quaternion as Q, Vector3 as V } from "three";
 import { footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, TAKEOFF_LIFT, traitOf } from "./gait";
 import { carryFrame } from "./carry";
@@ -56,7 +56,7 @@ export interface PoseInput {
 	 * engine gave no touch to reach for and the athlete plays a generic guard. */
 	contact?: V;
 	/** Recorded foot targets, in athlete space. */
-	footTargets?: { point: V; pitch: number; yaw: number; contact: boolean }[];
+	footTargets?: { point: V; pitch: number; yaw: number; roll?: number; contact: boolean }[];
 }
 export interface Pose {
 	pelvis: V; chest: V; head: V; hips: V[]; knees: V[]; ankles: V[]; feet: V[];
@@ -69,7 +69,7 @@ export interface Pose {
 	 * elbow's frame alone comes out palm-forward, which on a running arm is a paddle
 	 * held out flat; a runner's palms face each other. */
 	handRoll: number[];
-	contacts: boolean[]; footPitch: number[]; footYaw: number[]; phase: number;
+	contacts: boolean[]; footPitch: number[]; footYaw: number[]; footRoll: number[]; phase: number;
 	/** Segment orientations. The mesh needs the trunk twist that points alone cannot carry. */
 	pelvisQuat: Q; chestQuat: Q; headQuat: Q;
 	/** Where the athlete's hands have the ball, in athlete space, or null when they
@@ -118,11 +118,14 @@ const HIP_GIVE = .02;
  * rises over the sole's half-length as the foot pitches, and the ankle swings on its
  * own offset from that origin. Exact at pitch zero, so a standing athlete is posed
  * exactly as they were before this was written down. */
-const ankleTarget = (foot: V, pitch: number) => {
+const ankleTarget = (foot: V, pitch: number, roll: number) => {
 	const cos = Math.cos(pitch), sin = Math.sin(pitch);
-	return foot.clone().add(new V(0,
-		RIG.soleDrop + RIG.soleHalf * Math.abs(sin) + RIG.ankleUp * cos - RIG.ankleBack * sin,
-		RIG.ankleUp * sin + RIG.ankleBack * cos));
+	// Roll first, then pitch, which is the order the shoe's own transform applies them
+	// in. A rolled foot carries its ankle off the shoe's centreline, and the shoe rises
+	// over the half-width of its sole to keep the low edge on the floor.
+	return foot.clone().add(new V(-RIG.ankleUp * Math.sin(roll),
+		soleLift(pitch, roll) + RIG.ankleUp * Math.cos(roll) * cos - RIG.ankleBack * sin,
+		RIG.ankleUp * Math.cos(roll) * sin + RIG.ankleBack * cos));
 };
 
 /** A pole controls the anatomical bend; both segment lengths remain fixed. */
@@ -265,7 +268,11 @@ export function solvePose(input: PoseInput): Pose {
 	// The feet of a slide and a backpedal stay pointed where the athlete is looking,
 	// turned a little further out for a base that has to hold against a cut.
 	const toeOut = mix(.17 * mix(.60, 1.36, build), .02, moving) + mix(.10, .06, run) * moving * Math.max(posture.sideways, posture.backward);
-	const feet: V[] = [], contacts: boolean[] = [], footPitch: number[] = [], footYaw: number[] = [];
+	// A slide is played on the edges of the feet -- the push is across the body -- which
+	// is a fact about which way the athlete is travelling rather than a phase of a cycle,
+	// so the gait cannot say it and this does. Zero for anyone running where they look.
+	const slideRoll = -Math.sign(direction.x) * posture.sideways * .20 * M.smoothstep(input.speed, .2, 1.4);
+	const feet: V[] = [], contacts: boolean[] = [], footPitch: number[] = [], footYaw: number[] = [], footRoll: number[] = [];
 	for (let i = 0; i < 2; i++) {
 		const sign = i ? 1 : -1;
 		const f = sampleFoot((phase + i * .5) % 1, input.speed, posture);
@@ -275,6 +282,9 @@ export function solvePose(input: PoseInput): Pose {
 		if (target) feet[i]!.copy(target.point);
 		contacts.push(target?.contact ?? f.contact);
 		footPitch.push(target?.pitch ?? f.pitch); footYaw.push(target?.yaw ?? -sign * toeOut);
+		// The outside edge of the right foot is on the athlete's right and of the left foot
+		// on their left, so one inversion curve serves both and only the sign differs.
+		footRoll.push(target?.roll ?? (sign > 0 ? -f.roll : f.roll) + slideRoll);
 	}
 	// With no recorded footfalls the leap has to make its own. `rig/motion.ts` does this
 	// in the world, where it also has a take-off to hold the feet against; here there is
@@ -284,6 +294,7 @@ export function solvePose(input: PoseInput): Pose {
 		for (let i = 0; i < 2; i++) {
 			feet[i]!.y = mix(feet[i]!.y, airborneFoot.lift, aloft);
 			footPitch[i] = mix(footPitch[i]!, airborneFoot.pitch, aloft);
+			footRoll[i] = mix(footRoll[i]!, 0, aloft);
 			if (aloft > .5) contacts[i] = false;
 		}
 	}
@@ -360,8 +371,16 @@ export function solvePose(input: PoseInput): Pose {
 	// Both are written against the stance the athlete stands in rather than as absolute
 	// heights, so a change to the leg moves the whole gait with it instead of leaving
 	// the curves describing an anatomy that no longer exists.
-	const walkingHeight = RIG.standHip + .018 - .046 * spread * spread;
-	const runningHeight = RIG.standHip - .021 - mix(.045, .060, sprint) * Math.sin(Math.PI * stance ** .86) + .050 * flight;
+	// Both sit lower than they did, and the drop is not a taste. The solver used to place
+	// the ankle a flat `soleDrop` above the floor whatever the foot was doing, while the
+	// mesh levered the shoe over the sole it is standing on; at a toe-off of fifty degrees
+	// those two disagree by fourteen millimetres, and every hip curve here was tuned
+	// against the higher of them. With the ankle put where the shoe actually is, the
+	// trailing leg can no longer span its own push-off from the old height, and the step
+	// planner's foot is dragged off the floor at the end of every stance. A run is two
+	// centimetres lower and a walk one; the leg pays for the truth about the shoe.
+	const walkingHeight = RIG.standHip + .008 - .046 * spread * spread;
+	const runningHeight = RIG.standHip - .040 - mix(.045, .060, sprint) * Math.sin(Math.PI * stance ** .86) + .050 * flight;
 	// A slide and a backpedal are both played out of a sunk stance, and the ability to
 	// go back the other way on the next step is what the sinking buys. An athlete stood
 	// up in either of them is not defending, they are walking sideways. The base of a
@@ -595,7 +614,7 @@ export function solvePose(input: PoseInput): Pose {
 	for (let i = 0; i < 2; i++) {
 		if (!contacts[i]) continue;
 		const sign = i ? 1 : -1;
-		const anchor = ankleTarget(feet[i]!, footPitch[i]!).sub(axisOf(pelvisQuat, new V(sign * RIG.hipHalf, -.015, 0)));
+		const anchor = ankleTarget(feet[i]!, footPitch[i]!, footRoll[i]!).sub(axisOf(pelvisQuat, new V(sign * RIG.hipHalf, -.015, 0)));
 		const flat = Math.hypot(anchor.x - pelvis.x, anchor.z - pelvis.z);
 		// Further away in plan than the whole leg, and no height reaches it at all; the
 		// square root runs out rather than the term disappearing, so the answer stays
@@ -650,7 +669,7 @@ export function solvePose(input: PoseInput): Pose {
 	for (let i = 0; i < 2; i++) {
 		const sign = i ? 1 : -1;
 		const hip = pelvis.clone().addScaledVector(axisOf(pelvisQuat, new V(sign * RIG.hipHalf, -.015, 0)), 1);
-		const ankle = ankleTarget(feet[i]!, footPitch[i]!);
+		const ankle = ankleTarget(feet[i]!, footPitch[i]!, footRoll[i]!);
 		// A swing foot that the leg cannot reach is a swing foot that is too low. This is
 		// what used to read as skating: the arch dropped the foot to the floor while it
 		// was still reaching past its landing point and the hips were still at the top of
@@ -814,7 +833,7 @@ export function solvePose(input: PoseInput): Pose {
 		shoulders.push(shoulder); elbows.push(elbow); hands.push(hand); handTargets.push(target);
 		handCurl.push(M.clamp(curl, 0, 1)); handRoll.push(roll);
 	}
-	return { pelvis, chest, head, hips, knees, ankles, feet, shoulders, elbows, hands, handTargets, handCurl, handRoll, contacts, footPitch, footYaw, phase, pelvisQuat, chestQuat, headQuat,
+	return { pelvis, chest, head, hips, knees, ankles, feet, shoulders, elbows, hands, handTargets, handCurl, handRoll, contacts, footPitch, footYaw, footRoll, phase, pelvisQuat, chestQuat, headQuat,
 		carry: reach ?? null, ballShift: reach && held ? reach.clone().sub(held) : null };
 }
 

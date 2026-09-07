@@ -12,7 +12,7 @@ export const RIG = {
 	 * entered the heel, and the leg was asked to span four centimetres it should never
 	 * have been asked for. `ankle` is the two heights added, which is the standing
 	 * ankle height, and every term here is exact at pitch zero. */
-	soleDrop: .037, soleHalf: .12, ankleUp: .028, ankleBack: .035,
+	soleDrop: .037, soleHalf: .12, soleHalfWidth: .046, ankleUp: .028, ankleBack: .035,
 	/** Half-widths of the joint roots, measured on the pelvis and chest frames. */
 	hipHalf: .105, shoulderHalf: .170, shoulderDrop: .085,
 	/** Ready-stance hip height and half-stance width.
@@ -38,3 +38,17 @@ export const RIG = {
 	 * Standing tall on locked knees reads as a mannequin, so the flexion is real. */
 	standHip: .985, standHalf: .175,
 } as const;
+
+/** How far the shoe's own origin sits above the plane it is standing on, given how the
+ * foot is pitched and rolled. The shoe levers over the half-length of its sole when it
+ * pitches and over the half-width when it rolls, so a foot on its outside edge is a
+ * shoe held higher than a flat one -- and the pose solver and the mesh have to agree
+ * about that to the millimetre, or the ankle leaves the shoe it is welded to. One
+ * function, read by both.
+ *
+ * `soleHalfWidth` is the flat of the outsole rather than the widest the shoe gets:
+ * the sole's own section is a lens, so its edge is above the ground and the lever a
+ * roll actually turns over is the patch that was touching. */
+export const soleLift = (pitch: number, roll: number) =>
+	RIG.soleDrop * Math.abs(Math.cos(pitch) * Math.cos(roll))
+	+ RIG.soleHalf * Math.abs(Math.sin(pitch)) + RIG.soleHalfWidth * Math.abs(Math.sin(roll));
