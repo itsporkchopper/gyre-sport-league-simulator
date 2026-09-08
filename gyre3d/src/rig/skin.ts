@@ -14,6 +14,10 @@
  * without the skinning, the weights or the bind pose.
  */
 import * as T from "three";
+import { boundsOf, pushOut } from "../soft/collide";
+import type { Collider } from "../soft/collide";
+import { SKIN_GIVE } from "../soft/constants";
+import type { TissueClass } from "../soft/constants";
 
 /** Anything a skin can be threaded on: fill `point` and `quat` for the parameter `t`.
  * The ring's own plane is the local xz plane, and local +y runs along the curve. */
@@ -66,10 +70,19 @@ export interface SkinOptions {
 	 * moves every frame, so the bounds are declared once rather than recomputed: culling
 	 * on a stale sphere is a body that vanishes at the edge of frame. */
 	bounds?: number;
+	/** What this piece is worn over, for `soft/tissue.ts`: how the flesh under it moves
+	 * and how much of a footfall reaches it. Absent is a rigid piece, which is what
+	 * every piece was before there was any flesh. */
+	soft?: { cls: TissueClass; weight: number };
 }
 
 export class Skin {
 	readonly mesh: T.Mesh;
+	readonly soft: SkinOptions["soft"];
+	/** How much of the flesh each ring carries: none at either end, where the piece is
+	 * joined to whatever is next to it, and all of it through the belly of the tube. */
+	private readonly belly: Float32Array;
+	private readonly bounds: T.Sphere;
 	private readonly rings: Profile;
 	private readonly radial: number;
 	private readonly across: number;
@@ -88,7 +101,9 @@ export class Skin {
 		const { profile, radial } = options;
 		const from = options.from ?? 0, to = options.to ?? Math.PI * 2;
 		const closed = to - from >= Math.PI * 2 - 1e-6;
-		this.rings = profile; this.radial = radial;
+		this.rings = profile; this.radial = radial; this.soft = options.soft;
+		this.belly = new Float32Array(profile.length);
+		for (let k = 0; k < profile.length; k++) this.belly[k] = profile.length > 1 ? Math.sin(Math.PI * k / (profile.length - 1)) : 0;
 		this.capped = options.caps ?? closed;
 		// A closed tube shares its seam vertex; an arc needs both edges.
 		const across = this.across = closed ? radial : radial + 1;
@@ -144,7 +159,7 @@ export class Skin {
 		geometry.setAttribute("normal", new T.BufferAttribute(new Float32Array(this.restNormal.length), 3));
 		if (uv) geometry.setAttribute("uv", new T.BufferAttribute(uv, 2));
 		geometry.setIndex(indices);
-		geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 1, 0), options.bounds ?? 1.6);
+		geometry.boundingSphere = this.bounds = new T.Sphere(new T.Vector3(0, 1, 0), options.bounds ?? 1.6);
 		this.mesh = new T.Mesh(geometry, material);
 		// A printed number is a transparent panel: casting a solid shadow off one is the
 		// number appearing on the floor beside the athlete.
@@ -181,5 +196,48 @@ export class Skin {
 			}
 		}
 		position.needsUpdate = true; normal.needsUpdate = true;
+	}
+
+	/** The soft pass, after `update`: carry the flesh, then press the surface out of
+	 * whatever is in it. `tissue` is the flesh's displacement in the athlete's frame and
+	 * `colliders` are in that frame too. Nothing at all happens with nothing to do, so
+	 * the buffer `update` wrote is the buffer that is drawn. */
+	deform(colliders: readonly Collider[], tissue: T.Vector3 | null): void {
+		const flesh = tissue && tissue.lengthSq() > 0 ? tissue : null;
+		const near: Collider[] = [];
+		for (const collider of colliders) {
+			boundsOf(collider, this.reach);
+			if (this.reach.r === Number.POSITIVE_INFINITY || this.reach.c.distanceTo(this.bounds.center) < this.reach.r + this.bounds.radius) near.push(collider);
+		}
+		if (!flesh && near.length === 0) return;
+		const position = this.mesh.geometry.attributes.position as T.BufferAttribute;
+		const normal = this.mesh.geometry.attributes.normal as T.BufferAttribute;
+		const out = position.array as Float32Array, normals = normal.array as Float32Array;
+		const side = this.rings.length * this.across;
+		for (let k = 0; k < this.rings.length; k++) {
+			const carry = flesh ? this.belly[k]! : 0;
+			for (let j = 0; j < this.across; j++) this.vertex((k * this.across + j) * 3, carry, flesh, near, out, normals);
+		}
+		if (this.capped) { this.vertex(side * 3, 0, null, near, out, normals); this.vertex((side + 1) * 3, 0, null, near, out, normals); }
+		position.needsUpdate = true; normal.needsUpdate = true;
+	}
+	private readonly reach = { c: new T.Vector3(), r: 0 };
+	private readonly push = new T.Vector3();
+	private vertex(at: number, carry: number, flesh: T.Vector3 | null, near: readonly Collider[], out: Float32Array, normals: Float32Array): void {
+		this.point.set(out[at]!, out[at + 1]!, out[at + 2]!);
+		if (flesh && carry > 0) this.point.addScaledVector(flesh, carry);
+		let pushed = 0;
+		for (const collider of near) {
+			const f = pushOut(this.point, collider, SKIN_GIVE, this.push);
+			if (f > pushed) { pushed = f; this.scratch.copy(this.push); }
+		}
+		out[at] = this.point.x; out[at + 1] = this.point.y; out[at + 2] = this.point.z;
+		if (pushed > 0) {
+			// A dent faces the thing that made it: the normal turns toward the push by
+			// however hard the vertex was pushed, so the dimple shades as a dimple.
+			this.push.set(normals[at]!, normals[at + 1]!, normals[at + 2]!).lerp(this.scratch, pushed);
+			if (this.push.lengthSq() > 1e-12) this.push.normalize(); else this.push.copy(this.scratch);
+			normals[at] = this.push.x; normals[at + 1] = this.push.y; normals[at + 2] = this.push.z;
+		}
 	}
 }

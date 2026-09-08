@@ -9,6 +9,11 @@ import { girth, Skin } from "./skin";
 import { ARM, CUFF, FINGERS, LEG, LimbCurve, PALM, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
 import { BEARD, BEARD_ARC, HAIRCUTS, HAIR_DRAPE, NECK, SKULL, SKULL_LINE } from "./head";
 import { SHOE, SHOE_LINE, SOLE, SOLE_ARC } from "./foot";
+import { capsulesOf } from "../soft/bodies";
+import type { BodyCapsule } from "../soft/bodies";
+import type { Collider } from "../soft/collide";
+import { tissueAt } from "../soft/tissue";
+import type { TissueDrive } from "../soft/tissue";
 
 /** Production geometry, shared verbatim by the broadcast and Player Lab.
  *
@@ -107,6 +112,12 @@ export class PlayerModel {
 	private shoes: T.Group[] = [];
 	private handSkins: Skin[][] = [];
 	private bands: Skin[] = [];
+	/** Every piece the soft pass can press on, in athlete space, with which foot's
+	 * footfall its flesh takes: a leg takes its own, and the trunk and the arms take a
+	 * share of both. The head, the hair and the shoes live in frames of their own. */
+	private softSkins: { skin: Skin; foot: 0 | 1 | null }[] = [];
+	private tissue = new T.Vector3();
+	private legDrive: TissueDrive = { accel: new T.Vector3(), feet: [] };
 	private scratch = new T.Vector3();
 	private scratchQuat = new T.Quaternion();
 	/** Eyes and irises, for the one thing on a body that moves while the body does not. */
@@ -147,9 +158,9 @@ export class PlayerModel {
 			return new Skin(panel, new T.MeshBasicMaterial({
 				map: numberTexture(number, across / (rings.at(-1)![0] - rings[0]![0]), kit.ink), transparent: true }), this.root);
 		};
-		this.trunkSkins.push(new Skin({ profile: girth(SHORTS, build), radial: 26, flatten: .66 }, shorts, this.root));
+		this.trunkSkins.push(new Skin({ profile: girth(SHORTS, build), radial: 26, flatten: .66, soft: { cls: "soft", weight: .35 } }, shorts, this.root));
 		// The jersey hem is loose and the waistband under it is not.
-		this.trunkSkins.push(new Skin({ profile: girth(JERSEY, build), radial: 30, flatten: .66, drape: [.235, .020, .34] }, jersey, this.root));
+		this.trunkSkins.push(new Skin({ profile: girth(JERSEY, build), radial: 30, flatten: .66, drape: [.235, .020, .34], soft: { cls: "soft", weight: .35 } }, jersey, this.root));
 		this.trunkSkins.push(new Skin({ profile: girth(COLLAR, build), radial: 26 }, shorts, this.root));
 		this.trunkSkins.push(printed(true), printed(false));
 		// The neck spans collar to skull in world space: a stabilised head no longer
@@ -216,18 +227,18 @@ export class PlayerModel {
 			// neither end wants a lid. A sleeve and the leg of a pair of shorts do: the
 			// cuff is the ring the arm comes out of.
 			this.legSkins.push([
-				new Skin({ profile: girth(LEG, build), radial: 18, caps: false }, skin, this.root),
+				new Skin({ profile: girth(LEG, build), radial: 18, caps: false, soft: { cls: "firm", weight: 1 } }, skin, this.root),
 				// The hem swings, but not further than it has room to. A hem that takes the whole
 				// drape moves three centimetres, and it stands three from the thigh: a swing leg
 				// put its own thigh out through the front of the shorts, a tongue of skin above
 				// the hem, on every stride of every carry.
-				new Skin({ profile: girth(SHORT_LEG, build), radial: 20, flatten: .90, caps: true, drape: [.230, .438, .70] }, shorts, this.root),
+				new Skin({ profile: girth(SHORT_LEG, build), radial: 20, flatten: .90, caps: true, drape: [.230, .438, .70], soft: { cls: "firm", weight: .7 } }, shorts, this.root),
 			]);
 			this.armSkins.push([
-				new Skin({ profile: girth(ARM, build), radial: 16, caps: false }, skin, this.root),
+				new Skin({ profile: girth(ARM, build), radial: 16, caps: false, soft: { cls: "firm", weight: .35 } }, skin, this.root),
 				// A cuff that takes the whole drape moves two centimetres and stands one and a
 				// quarter off the arm inside it, so a driving arm came through its own sleeve.
-				new Skin({ profile: girth(SLEEVE, build), radial: 20, flatten: .94, caps: true, drape: [.150, .352, .45] }, jersey, this.root),
+				new Skin({ profile: girth(SLEEVE, build), radial: 20, flatten: .94, caps: true, drape: [.150, .352, .45], soft: { cls: "firm", weight: .35 } }, jersey, this.root),
 				new Skin({ profile: girth(CUFF, build), radial: 20, flatten: .94, caps: false, drape: [.150, .352, .45] }, shorts, this.root),
 			]);
 			this.handSkins.push([
@@ -249,6 +260,14 @@ export class PlayerModel {
 		// courtside range an athlete standing through a stoppage without one is a
 		// waxwork. Every athlete has their own rate and their own offset in it, so a
 		// stopped clock is not fourteen people blinking in time.
+		for (const skin of this.trunkSkins) this.softSkins.push({ skin, foot: null });
+		this.softSkins.push({ skin: this.neck, foot: null });
+		for (let i = 0; i < 2; i++) {
+			for (const skin of this.legSkins[i]!) this.softSkins.push({ skin, foot: i as 0 | 1 });
+			for (const skin of this.armSkins[i]!) this.softSkins.push({ skin, foot: null });
+			for (const skin of this.handSkins[i]!) this.softSkins.push({ skin, foot: null });
+			this.softSkins.push({ skin: this.bands[i]!, foot: null });
+		}
 		this.blinkEvery = 3.4 + (number * 7 % 11) / 11 * 3.6;
 		this.blinkAt = (number * 5 % 13) / 13 * this.blinkEvery;
 		this.update({ id: String(number), time: 0, speed: 0, distance: 0, action: "idle" });
@@ -340,6 +359,26 @@ export class PlayerModel {
 		this.handSkins[i]![2]!.update(this.fingers[i]![1]!);
 		this.handSkins[i]![3]!.update(this.thumbs[i]!);
 	}
+	/** The soft pass, after `update` has threaded every piece: carry the flesh and press
+	 * the surfaces out of whatever is in them. `colliders` are in athlete space. Nothing
+	 * happens to a piece with nothing to do, so with no colliders and no drive the body
+	 * is the body `update` drew. */
+	deform(soft: { colliders: readonly Collider[]; tissue: TissueDrive | null }): void {
+		for (const { skin, foot } of this.softSkins) {
+			let flesh: T.Vector3 | null = null;
+			if (soft.tissue && skin.soft) {
+				let drive = soft.tissue;
+				if (foot !== null) {
+					const own = soft.tissue.feet[foot];
+					this.legDrive.accel.copy(soft.tissue.accel); this.legDrive.feet = own ? [own] : []; drive = this.legDrive;
+				}
+				flesh = tissueAt(skin.soft.cls, skin.soft.weight, drive, this.tissue);
+			}
+			skin.deform(soft.colliders, flesh);
+		}
+	}
+	/** The body as capsules, in athlete space, for `soft/bodies.ts`. */
+	capsules(out: BodyCapsule[]): BodyCapsule[] { return capsulesOf(this.pose, out); }
 	setWireframe(enabled: boolean) {
 		this.root.traverse(o => { if (o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial) o.material.wireframe = enabled; });
 	}
