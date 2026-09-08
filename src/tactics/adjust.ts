@@ -56,6 +56,12 @@ export const IMPOSE_COST: Record<FormationId, number> = { sweep: 0, doubleShelf:
 export const PROACTIVE_GAP = 0.08;
 /** Matches of league scouting at which the tendency read carries its full weight. */
 export const SCOUT_REPORT_FULL = 6;
+/**
+ * Share of the opponent's shots coming from beyond the Pivot ring (intel's
+ * radius read, not the slot read behind `SHELF_EVIDENCE`) above which the
+ * defence stops guarding the axis and goes out to meet them.
+ */
+export const SHELF_HEAVY_SHARE = 0.6;
 /** Deficit entering the last Turn at which the rotation tightens to the best seven. */
 export const TIGHTEN_DEFICIT = 5;
 /** Own points per play needed above the anchor before the coach leans the book that way. */
@@ -63,6 +69,48 @@ export const PLAY_LEAN_GAIN = 0.15;
 
 /** Fold evidence into a prior at a learning rate that shrinks with Turns seen and grows with adaptability. */
 const fold = (prior: number, evidence: number, alpha: number): number => prior + (evidence - prior) * alpha;
+
+/**
+ * Turning a scouted RATE into an attribute read.
+ *
+ * The first version of this fold wrote the evidence as `50 + gain * (rate -
+ * anchor)` with the gain picked by eye. Both halves were wrong. A read of
+ * `shelfThreat` is folded into a prior that is `mean(S1.lobShot, S2.lobShot)`
+ * -- a quantity whose population centre is 62.8, not 50 -- so evidence centred
+ * on 50 dragged every Shelf read 12.8 points below the truth however clean the
+ * sample was. And the gain has a correct value rather than a chosen one: it is
+ * the ratio of the attribute's population spread to the rate's, so a club one
+ * standard deviation above the league in a rate reads one standard deviation
+ * above the league in the attribute behind it.
+ *
+ * Every number below is measured over 160 club-matches of generated teams
+ * (seeds `shelf:0..79`), the rate and its prior taken from the same matches.
+ * The rate spreads are single-match spreads, so they carry the night's noise
+ * as well as the club's identity; using them makes the fold UNDER-react to a
+ * long sample, which is the safe direction and is already shrunk further by
+ * the sample weight `w`.
+ */
+export interface RateEvidence {
+	/** Population mean of the rate. */
+	rateCenter: number;
+	/** Single-match standard deviation of the rate. */
+	rateSd: number;
+	/** Population mean of the attribute the rate is evidence for. */
+	attrCenter: number;
+	/** Population standard deviation of that attribute. */
+	attrSd: number;
+}
+
+/** Shelf shot share -> `mean(S1.lobShot, S2.lobShot)`. */
+export const SHELF_EVIDENCE: RateEvidence = { rateCenter: 0.478, rateSd: 0.138, attrCenter: 62.8, attrSd: 5.86 };
+/** Inside-Cinder shot share (`1 - twoShare`) -> `mean(P1, P2, W .jabShot)`. */
+export const JAB_EVIDENCE: RateEvidence = { rateCenter: 0.472, rateSd: 0.103, attrCenter: 51.6, attrSd: 3.53 };
+/** Spout press rate -> `mean(A.workRate, R.workRate)`. */
+export const PRESS_EVIDENCE: RateEvidence = { rateCenter: 0.304, rateSd: 0.191, attrCenter: 52.9, attrSd: 4.73 };
+
+/** The attribute read a rate implies, clamped to the attribute scale. */
+export const readFromRate = (rate: number, e: RateEvidence): number =>
+	clamp(e.attrCenter + (e.attrSd / e.rateSd) * (rate - e.rateCenter), 1, 99);
 
 /** The noiseless read of a lineup: what a perfect staff would see. */
 export const truthScout = (slots: Record<SlotId, string>, attrs: Record<string, GyreAttributes>): Omit<Scout, "confidence"> => {
@@ -125,8 +173,9 @@ export const formMatchPlan = (
 	// with a weight that grows with the sample and with the staff's quality (low scoutNoise).
 	if (report && report.matches > 0) {
 		const w = Math.min(1, report.matches / SCOUT_REPORT_FULL) * (1 - profile.scoutNoise / 0.3) * 0.7;
-		scout.pressPropensity = fold(scout.pressPropensity, 50 + 50 * (report.pressRate - 0.3), w);
-		scout.shelfThreat = fold(scout.shelfThreat, 50 + 40 * (report.twoShare - 0.5), w);
+		scout.pressPropensity = fold(scout.pressPropensity, readFromRate(report.pressRate, PRESS_EVIDENCE), w);
+		scout.shelfThreat = fold(scout.shelfThreat, readFromRate(report.shelfShare, SHELF_EVIDENCE), w);
+		scout.jabThreat = fold(scout.jabThreat, readFromRate(1 - report.twoShare, JAB_EVIDENCE), w);
 		scout.confidence = Math.min(0.92, scout.confidence + 0.3 * w);
 	}
 	const scored = (["sweep", "doubleShelf", "highPivot", "wideSweep"] as FormationId[]).map((f) => ({ f, s: formationScore(f, profile, scout) + (f === profile.formation ? PROACTIVE_GAP : 0) }));
@@ -270,11 +319,11 @@ export const adjustBetweenTurns = (
 	const scout: Scout = { ...plan.scout, confidence: Math.min(0.92, plan.scout.confidence + 0.2) };
 	if (intel) {
 		const pressRate = oppSpoutPressRate(intel);
-		scout.pressPropensity = fold(scout.pressPropensity, 50 + 50 * (pressRate - 0.3), alpha);
+		scout.pressPropensity = fold(scout.pressPropensity, readFromRate(pressRate, PRESS_EVIDENCE), alpha);
 		const edge = oppEdgeRatio(intel);
 		if (edge > 1.5) out.shadeLead = clamp(out.shadeLead + 0.1 * alpha, 0.2, 0.95);
 		const shelf = oppShelfShare(intel);
-		out.ownAxis = clamp(out.ownAxis + (shelf > 0.6 ? -0.05 : 0.05) * alpha, 0.2, 0.95);
+		out.ownAxis = clamp(out.ownAxis + (shelf > SHELF_HEAVY_SHARE ? -0.05 : 0.05) * alpha, 0.2, 0.95);
 		// Lean the defence toward the set that has conceded least, and the attack toward what has scored.
 		const playbook = { ...(out.playbook ?? {}) };
 		for (const set of DEFENCE_PLAYS) {

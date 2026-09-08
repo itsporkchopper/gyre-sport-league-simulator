@@ -15,7 +15,7 @@ import type { MatchResult } from "../engine/types";
 import { labels } from "../rng/labels";
 import { checkConservation } from "../stats/invariants";
 import { disciplineFor } from "./discipline";
-import { applyInjury, recoverKnocks, rollInjuries, tickAbsence } from "./injuries";
+import { addFragility, applyInjury, injuryPhrase, recoverKnocks, rollInjuries, tickAbsence, type InjuryContext } from "./injuries";
 import { updateSingleMatchRecords } from "./records";
 import { isHuman } from "./roster";
 import type { CompletedResult } from "./standings";
@@ -128,14 +128,19 @@ export const ingestResult = (state: LeagueState, prepared: PreparedMatch, result
 
 	// Injuries on the fixture's own fork.
 	const rng = seasonRng(state).fork(labels.leagueInjury(box.fixtureId));
-	const robustnessOf = (pid: string): number => {
+	const contextOf = (pid: string): InjuryContext => {
 		const p = state.players[pid];
-		return p ? resolveComposites(p.raw, p.anthro).robustness : 50;
+		const ctx: InjuryContext = { robustness: p ? resolveComposites(p.raw, p.anthro).robustness : 50 };
+		if (p) ctx.age = p.age;
+		const fragility = state.careers[pid]?.fragility;
+		if (fragility !== undefined) ctx.fragility = fragility;
+		return ctx;
 	};
 	const appeared = new Set(result.players.filter((l) => l.secondsPlayed > 0).map((l) => l.playerId));
-	for (const roll of rollInjuries(rng, result.players, robustnessOf, season, box.fixtureId)) {
+	for (const roll of rollInjuries(rng, result.players, contextOf, season, box.fixtureId)) {
 		const career = state.careers[roll.playerId];
 		if (!career) continue;
+		addFragility(career, roll.injury.kind);
 		const teamId = career.teamId ?? (result.players.find((l) => l.playerId === roll.playerId)?.side === "home" ? home : away);
 		applyInjury(career, structuredClone(roll.injury));
 		pushTransaction(state, { kind: "injury", season, fixtureId: box.fixtureId, teamId, playerId: roll.playerId, injury: structuredClone(roll.injury) });
@@ -144,8 +149,8 @@ export const ingestResult = (state: LeagueState, prepared: PreparedMatch, result
 			category: "injury",
 			text:
 				roll.injury.kind === "knock"
-					? `${playerName(state, roll.playerId)} (${teamAbbrev(state, teamId)}) picked up a knock.`
-					: `${playerName(state, roll.playerId)} (${teamAbbrev(state, teamId)}) out ${roll.injury.matchesOut} with a ${roll.injury.kind} injury.`,
+					? `${playerName(state, roll.playerId)} (${teamAbbrev(state, teamId)}) picked up ${injuryPhrase(roll.injury)}.`
+					: `${playerName(state, roll.playerId)} (${teamAbbrev(state, teamId)}) out ${roll.injury.matchesOut} with ${injuryPhrase(roll.injury)}.`,
 			teamIds: [teamId],
 			playerIds: [roll.playerId],
 			matchday: box.matchday,

@@ -5,8 +5,15 @@
  * draft age (so the age curve already makes rookies raw); the lottery is a
  * weighted draw without replacement over the non-playoff clubs; the order
  * puts the rest worst-first and the playoff clubs by how early they went
- * out. A CPU pick is value plus youth plus need plus a little noise on the
- * club's own fork, so adding a club never shifts another's pick.
+ * out. A CPU pick is value plus youth plus need plus the club's own read of
+ * the man, so adding a club never shifts another's pick.
+ *
+ * A class has a shape. It is stronger or weaker than the last one, it has a
+ * top tier and a long tail rather than one bell curve, and it is short of one
+ * role and long on another -- so the scarcity term in `cpuPick` measures a
+ * shortage that exists rather than one the draw happened not to produce. The
+ * tiers are chosen to leave the class MEAN and SPREAD where they were, so this
+ * redistributes the same population instead of moving league balance.
  */
 
 import type { GyreAttributes } from "../attributes/derive";
@@ -15,7 +22,29 @@ import type { Rng } from "../rng/Rng";
 import { labels } from "../rng/labels";
 import { attrsOfPlayer } from "../team/generate";
 import { roleFit } from "../team/roles";
-import { DRAFT_AGE_RANGE, DRAFT_HORIZON_MIN, DRAFT_PICK_NOISE_SD, DRAFT_QUALITY_SD, DRAFT_SCARCITY_GAIN, DRAFT_SCARCITY_POOL, GROWTH_CLAMP, LOTTERY_PICKS, LOTTERY_WEIGHTS, TRADE_YOUTH_AGE, TRADE_YOUTH_PREMIUM } from "./constants";
+import {
+	DRAFT_AGE_RANGE,
+	DRAFT_BOARD_NOISE_SD,
+	DRAFT_CLASS_STRENGTH_CLAMP,
+	DRAFT_CLASS_STRENGTH_SD,
+	DRAFT_HORIZON_MIN,
+	DRAFT_QUALITY_RANGE,
+	DRAFT_ROLE_GLUT_MULT,
+	DRAFT_ROLE_SCARCE_MULT,
+	DRAFT_SCARCITY_GAIN,
+	DRAFT_SCARCITY_POOL,
+	DRAFT_TIERS,
+	GROWTH_CLAMP,
+	LOTTERY_DECAY,
+	LOTTERY_FLAT_TOP,
+	LOTTERY_MIN_WEIGHT,
+	LOTTERY_PICKS_MAX,
+	LOTTERY_PICKS_SHARE,
+	LOTTERY_TOP_WEIGHT,
+	TRADE_YOUTH_AGE,
+	TRADE_YOUTH_PREMIUM,
+} from "./constants";
+import { MOLDS, type ArchetypeId, type IntendedRole } from "../player/archetypes";
 import { horizonOf } from "./frontOffice";
 import { teamOf } from "./roster";
 import { standingsTable } from "./standings";
@@ -25,15 +54,58 @@ import { growthRead, projectedValue, valueOfAttrs, weakestSlot } from "./value";
 
 const idOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** The roles a class is short of and long on, and how far above or below the league it is. */
+export interface DraftClassShape {
+	strength: number;
+	scarce: IntendedRole;
+	glut: IntendedRole;
+}
+
+const SHAPED_ROLES: readonly IntendedRole[] = ["W", "P", "S", "A", "R"];
+
+/**
+ * The shape of a class, drawn once on the class's own fork so a club minted
+ * later cannot move it. `scarce` and `glut` are always distinct.
+ */
+export const draftClassShape = (rng: Rng): DraftClassShape => {
+	const strength = rng.gaussClamped(0, DRAFT_CLASS_STRENGTH_SD, -DRAFT_CLASS_STRENGTH_CLAMP, DRAFT_CLASS_STRENGTH_CLAMP);
+	const scarce = SHAPED_ROLES[Math.min(SHAPED_ROLES.length - 1, Math.floor(rng.next() * SHAPED_ROLES.length))]!;
+	const others = SHAPED_ROLES.filter((r) => r !== scarce);
+	const glut = others[Math.min(others.length - 1, Math.floor(rng.next() * others.length))]!;
+	return { strength, scarce, glut };
+};
+
+/** Draw a prospect's talent tier, then his quality inside it. */
+export const drawQuality = (rng: Rng, strength: number): number => {
+	const roll = rng.next();
+	let acc = 0;
+	for (const tier of DRAFT_TIERS) {
+		acc += tier.share;
+		if (roll < acc || tier === DRAFT_TIERS[DRAFT_TIERS.length - 1]) {
+			return rng.gaussTruncated(tier.center + strength, tier.sd, DRAFT_QUALITY_RANGE[0], DRAFT_QUALITY_RANGE[1]);
+		}
+	}
+	return 1;
+};
+
+/** The mold mix for a class: the scarce role rarer, the glut role commoner. */
+export const drawMold = (rng: Rng, shape: DraftClassShape): ArchetypeId =>
+	rng.weightedPick(
+		MOLDS,
+		MOLDS.map((m) => m.weight * (m.role === shape.scarce ? DRAFT_ROLE_SCARCE_MULT : m.role === shape.glut ? DRAFT_ROLE_GLUT_MULT : 1)),
+	).id;
+
 /** Mint `size` prospects for `draftSeason`; returns their ids. */
 export const mintDraftClass = (state: LeagueState, draftSeason: number, size: number): string[] => {
 	const root = seasonRng(state);
+	const shape = draftClassShape(root.fork(labels.draftClass(draftSeason)));
 	const ids: string[] = [];
 	for (let i = 0; i < size; i++) {
 		const seq = state.nextProspectSeq++;
 		const id = `d${draftSeason}-${String(seq).padStart(4, "0")}`;
-		const quality = root.fork(labels.draftQuality(id)).gaussTruncated(1, DRAFT_QUALITY_SD, 0.75, 1.25);
-		const player = generatePlayer(root.fork(labels.genPlayer(id)), { id, quality, ageRange: [DRAFT_AGE_RANGE[0], DRAFT_AGE_RANGE[1]] });
+		const quality = drawQuality(root.fork(labels.draftQuality(id)), shape.strength);
+		const archetype = drawMold(root.fork(labels.draftMold(id)), shape);
+		const player = generatePlayer(root.fork(labels.genPlayer(id)), { id, quality, archetype, ageRange: [DRAFT_AGE_RANGE[0], DRAFT_AGE_RANGE[1]] });
 		const career: PlayerCareer = {
 			playerId: id,
 			status: "active",
@@ -48,6 +120,21 @@ export const mintDraftClass = (state: LeagueState, draftSeason: number, size: nu
 	}
 	return ids;
 };
+
+/**
+ * A club's lottery weight by its place in the non-playoff order, worst first.
+ *
+ * The worst few share the top weight so there is no prize for finishing last
+ * rather than third-last, then the odds decay geometrically to a floor. This
+ * is generated rather than listed, so a league of any size has real odds all
+ * the way down instead of a tail of clubs that all weigh 1.
+ */
+export const lotteryWeight = (index: number): number =>
+	index < LOTTERY_FLAT_TOP ? LOTTERY_TOP_WEIGHT : Math.max(LOTTERY_MIN_WEIGHT, Math.round(LOTTERY_TOP_WEIGHT * LOTTERY_DECAY ** (index - LOTTERY_FLAT_TOP + 1) * 10) / 10);
+
+/** Picks drawn by lottery, as a share of the entrants; three at the usual eight. */
+export const lotteryPicks = (entrants: number): number =>
+	Math.max(1, Math.min(LOTTERY_PICKS_MAX, Math.min(entrants, Math.round(entrants * LOTTERY_PICKS_SHARE))));
 
 /** Weighted draw without replacement; returns the winners in draw order. */
 export const runLottery = (rng: Rng, entrants: readonly { teamId: string; weight: number }[], picks: number): string[] => {
@@ -81,8 +168,8 @@ export const draftOrderOf = (state: LeagueState, outcome: SeasonOutcome, draftSe
 		.filter((t) => t !== outcome.champion && t !== outcome.runnerUp)
 		.sort((a, b) => (outcome.eliminatedRound[a] ?? 0) - (outcome.eliminatedRound[b] ?? 0) || (rankOf.get(b) ?? 0) - (rankOf.get(a) ?? 0) || idOrder(a, b));
 	const playoffOrder = [...rest, outcome.runnerUp, outcome.champion].filter((t, i, arr) => arr.indexOf(t) === i);
-	const entrants = nonPlayoff.map((teamId, i) => ({ teamId, weight: LOTTERY_WEIGHTS[i] ?? 1 }));
-	const winners = runLottery(seasonRng(state).fork(labels.lottery(draftSeason)), entrants, Math.min(LOTTERY_PICKS, entrants.length));
+	const entrants = nonPlayoff.map((teamId, i) => ({ teamId, weight: lotteryWeight(i) }));
+	const winners = runLottery(seasonRng(state).fork(labels.lottery(draftSeason)), entrants, lotteryPicks(entrants.length));
 	const lottery: LotteryResult = { season: draftSeason, entrants, winners };
 	const roundOne = [...winners, ...nonPlayoff.filter((t) => !winners.includes(t)), ...playoffOrder];
 	const laterRounds = [...nonPlayoff, ...playoffOrder];
@@ -111,9 +198,19 @@ export const buildDraftSlots = (order: DraftOrder, rounds: number, ownerOf: (rou
 /**
  * A CPU pick: value at the club's horizon (a rebuilder sees four seasons of
  * growth, a contender two), youth by the club's taste, need at the weakest
- * role, scarcity of that role in what is left of the class, and scouting
- * noise that a good staff shrinks. The neutral front office reproduces the
- * old value-plus-youth pick.
+ * role, scarcity of that role in what is left of the class, and the club's own
+ * read of the man. The neutral front office reproduces the old
+ * value-plus-youth pick.
+ *
+ * `rng` is the club's BOARD for this draft, not the slot's stream. The
+ * scouting error on a prospect used to be drawn from the pick's own stream in
+ * list order, so as prospects came off the board the error on everyone left
+ * was re-rolled and a club's opinion of a player changed with every pick made
+ * anywhere in the room -- there was no such thing as a reach, and no such
+ * thing as a bust, only a fresh coin flip per selection. Forking per prospect
+ * off a per-(club, draft) root fixes the club's read once: a club that
+ * over-rates a man over-rates him when his turn comes, and two clubs disagree
+ * about him consistently.
  */
 export const cpuPick = (rng: Rng, state: LeagueState, teamId: string, prospects: readonly string[]): string => {
 	const team = state.teams[teamId]!.roster.length >= 7 ? teamOf(state, teamId) : undefined;
@@ -132,7 +229,7 @@ export const cpuPick = (rng: Rng, state: LeagueState, teamId: string, prospects:
 		const growth = fo ? growthRead(state.careers[id]?.growth ?? 0, fo.scouting) : 0;
 		const value = horizon > 0 ? (1 - horizon / (horizon + 2)) * valueOfAttrs(attrs) + (horizon / (horizon + 2)) * projectedValue(p, growth, horizon) : valueOfAttrs(attrs);
 		const youth = TRADE_YOUTH_PREMIUM * (fo ? 0.5 + fo.youth : 1) * Math.max(0, TRADE_YOUTH_AGE - p.age);
-		const noise = rng.gauss(0, DRAFT_PICK_NOISE_SD * (fo ? 1.2 - fo.scouting : 1));
+		const noise = rng.fork(labels.prospect(id)).gauss(0, DRAFT_BOARD_NOISE_SD * (fo ? 1.2 - fo.scouting : 1));
 		let score = value + youth + noise;
 		if (need) {
 			const gain = Math.max(0, roleFit(attrs, need.role) - need.fit);

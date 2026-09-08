@@ -13,7 +13,7 @@
 import type { Player } from "../player/types";
 import { buildTeam } from "../team/generate";
 import type { Team } from "../team/types";
-import { WAIVE_CHARGE_SHARE } from "./constants";
+import { waiveCharges } from "./contracts";
 import type { FranchiseState, LeagueState } from "./types";
 
 export const sortIds = (ids: string[]): string[] => ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -78,16 +78,26 @@ export const isHuman = (state: LeagueState, teamId: string): boolean => state.co
 export const freeAgentIds = (state: LeagueState): string[] =>
 	sortIds(Object.values(state.careers).filter((c) => c.status === "active" && !c.teamId).map((c) => c.playerId));
 
-/** Waive: off the roster, contract gone, half this season's amount charged to the cap. Returns the charge. */
+/**
+ * Waive: off the roster, contract gone, dead money on the books.
+ *
+ * The charge used to be half of this season and nothing else, whatever was
+ * left on the deal, so cutting a four-year contract cost what cutting a
+ * one-year contract cost. `waiveCharges` books the same share against every
+ * guaranteed season, so a bad long signing follows the club forward. Returns
+ * the total across all of them; a deal with nothing guaranteed past today
+ * charges exactly what it always did.
+ */
 export const waiveFromRoster = (state: LeagueState, teamId: string, playerId: string, chargeSeason: number): number => {
 	const career = state.careers[playerId];
 	const team = state.teams[teamId];
 	if (!career || !team) return 0;
 	const contract = career.contract;
-	const charge = contract && contract.endSeason >= chargeSeason ? Math.round(contract.amount * WAIVE_CHARGE_SHARE * 100) / 100 : 0;
+	const charges = contract ? waiveCharges(contract, playerId, chargeSeason) : [];
+	const charge = Math.round(charges.reduce((a, c) => a + c.amount, 0) * 100) / 100;
 	removeFromRoster(state, teamId, playerId);
 	delete career.contract;
-	if (charge > 0) team.capCharges.push({ season: chargeSeason, amount: charge, playerId });
+	for (const c of charges) team.capCharges.push(c);
 	state.transactions.push({ kind: "waive", season: chargeSeason, teamId, playerId, charge });
 	state.news.push({
 		season: state.season,

@@ -1,10 +1,17 @@
 /**
  * Box score and match summary printers, including the TDD section 12.2
  * derived statistics block.
+ *
+ * The basic table is counting stats and prints one line per player. The
+ * advanced table beside it prints the numbers the fold has always produced and
+ * nobody ever saw -- drops, wall passes, still shots, exclusions, band
+ * switches, ground covered -- together with the rates that make a reserve
+ * comparable to a starter. A box score that hides two thirds of what the
+ * engine records is a box score you cannot argue with.
  */
 
 import type { MatchResult } from "../engine/types";
-import { deriveTeam } from "../stats/derived";
+import { derivePlayers, deriveTeam, type DerivedPlayerStats } from "../stats/derived";
 import type { PlayerStatLine } from "../stats/types";
 
 const pct = (v: number | null): string => (v === null ? "  n/a" : `${(v * 100).toFixed(0).padStart(4)}%`);
@@ -29,6 +36,40 @@ const row = (p: PlayerStatLine, nameOf: (id: string) => string): string => {
 		(p.wardenOrbitDeg / 360).toFixed(1).padStart(6),
 		(p.plusMinus >= 0 ? `+${p.plusMinus}` : String(p.plusMinus)).padStart(4),
 	].join(" ");
+};
+
+const advancedRow = (p: PlayerStatLine, d: DerivedPlayerStats, nameOf: (id: string) => string): string => {
+	const still = p.stillShotAttempts > 0 ? `${p.stillShotMade}-${p.stillShotAttempts}` : "-";
+	const wall = p.wallPasses > 0 ? `${p.wallPassesComplete}-${p.wallPasses}` : "-";
+	return [
+		nameOf(p.playerId).padEnd(18).slice(0, 18),
+		String(p.minutes).padStart(3),
+		num(d.pointsPer, 1).padStart(6),
+		num(d.pointsPerShot, 2).padStart(5),
+		pct(d.usageRate),
+		`${p.passesComplete}-${p.passes}`.padStart(8),
+		wall.padStart(6),
+		still.padStart(6),
+		String(p.drops).padStart(4),
+		num(d.turnoverPerShot, 2).padStart(5),
+		`${p.bandsIn}/${p.bandsOut}`.padStart(6),
+		String(p.exclusions).padStart(4),
+		Math.round(p.distanceM).toString().padStart(6),
+	].join(" ");
+};
+
+/** The second table: rates and the counters the basic line has no room for. */
+export const renderAdvancedBox = (result: MatchResult, nameOf: (id: string) => string, teamName: (side: "home" | "away") => string): string[] => {
+	const out: string[] = [];
+	const derived = derivePlayers(result);
+	const header = ["Player".padEnd(18), "MIN", "PTS/45", "  P/S", "  USG", " PASSES", "  WALL", " STILL", " DRP", " TO/S", " BANDS", " EXC", "  DIST"].join(" ");
+	for (const side of ["home", "away"] as const) {
+		out.push(`${teamName(side)}  advanced`);
+		out.push(header);
+		for (const p of result.players.filter((x) => x.side === side)) out.push(advancedRow(p, derived[p.playerId]!, nameOf));
+		out.push("");
+	}
+	return out;
 };
 
 export const renderBoxScore = (result: MatchResult, nameOf: (id: string) => string, teamName: (side: "home" | "away") => string): string[] => {
@@ -72,6 +113,14 @@ export const renderMatchSummary = (result: MatchResult, teamName: (side: "home" 
 	// 5% is a reason to change the sport, so a reader of a box score should see them.
 	line("wall-pass completion", pct(h.wallPassCompletion), pct(a.wallPassCompletion), "14 coping height");
 	line("steps/seconds share", pct(h.stepsSecondsShare), pct(a.stepsSecondsShare), "14 four-and-four");
+	// Pace: two clubs on the same points are not the same club if one of them
+	// needed forty more possessions to get there.
+	line("points per possession", num(h.pointsPerPossession), num(a.pointsPerPossession), "");
+	line("shots per possession", num(h.shotsPerPossession), num(a.shotsPerPossession), "");
+	line("possessions per Turn", num(h.possessionsPerTurn, 1), num(a.possessionsPerTurn, 1), "");
+	line("seconds per possession", num(h.secondsPerPossession, 1), num(a.secondsPerPossession, 1), "12.2 one revolution");
+	line("turnover rate", pct(h.turnoverRate), pct(a.turnoverRate), "");
+	line("assisted share", pct(h.assistRate), pct(a.assistRate), "");
 	line("turnovers", String(result.home.turnovers), String(result.away.turnovers), "");
 	line("fouls (majors)", `${result.home.fouls} (${result.home.foulsMajor})`, `${result.away.fouls} (${result.away.foulsMajor})`, "7.8");
 	return out;

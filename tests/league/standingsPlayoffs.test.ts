@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bracketOrder, createBracket, isBracketComplete, nextGames, recordSeriesResult, roundName } from "../../src/league/playoffs";
-import { standingsTable, type CompletedResult } from "../../src/league/standings";
+import { pythagoreanWinPct, standingsTable, type CompletedResult } from "../../src/league/standings";
 
 const result = (matchday: number, home: string, away: string, homePts: number, awayPts: number): CompletedResult => ({
 	fixtureId: `s1:m${matchday}:${home}-${away}`,
@@ -97,5 +97,54 @@ describe("playoffs", () => {
 	it("rejects a non-power-of-two field and an even best-of", () => {
 		expect(() => createBracket({ season: 1, seeds: ["a", "b", "c"], bestOf: [3, 3] })).toThrow();
 		expect(() => createBracket({ season: 1, seeds: ["a", "b"], bestOf: [4] })).toThrow();
+	});
+});
+
+describe("table context", () => {
+	it("reports scoring rates so clubs with unequal games played compare", () => {
+		const rows = standingsTable(["a", "b"], [result(1, "a", "b", 20, 10), result(2, "a", "b", 24, 14)]);
+		const a = rows.find((r) => r.teamId === "a")!;
+		expect(a.pointsForPerGame).toBeCloseTo(22, 6);
+		expect(a.pointsAgainstPerGame).toBeCloseTo(12, 6);
+	});
+
+	it("says what the points deserved, not just what the record was", () => {
+		// A club outscored two to one has a Pythagorean win share of 8/9 whatever its luck.
+		const rows = standingsTable(["a", "b"], [result(1, "a", "b", 20, 10), result(2, "b", "a", 20, 10)]);
+		const a = rows.find((r) => r.teamId === "a")!;
+		expect(a.winPct).toBeCloseTo(0.5, 6);
+		expect(a.pythagoreanWinPct).toBeCloseTo(0.5, 6);
+		expect(pythagoreanWinPct(40, 20)).toBeCloseTo(8 / 9, 6);
+		expect(pythagoreanWinPct(0, 0)).toBe(0);
+	});
+
+	it("counts games behind in halves and gives the leader none", () => {
+		const rows = standingsTable(["a", "b", "c"], [
+			result(1, "a", "b", 20, 10),
+			result(2, "a", "c", 20, 10),
+			result(3, "b", "c", 20, 10),
+		]);
+		expect(rows[0]!.teamId).toBe("a");
+		expect(rows[0]!.gamesBehind).toBe(0);
+		// b is 1-1 against a's 2-0: one win behind and one loss ahead.
+		expect(rows.find((r) => r.teamId === "b")!.gamesBehind).toBe(1);
+		expect(rows.find((r) => r.teamId === "c")!.gamesBehind).toBe(2);
+	});
+
+	it("does not let a club depress the record of the very teams it beat", () => {
+		// `a` beats `b` twice; `b` beats `c` twice. Read naively, a's schedule looks
+		// even because b finished 2-2. With a's own results removed, b is 2-0
+		// against the rest and a's schedule reads as the hardest in the league;
+		// c, whose only opponent was 0-2 against everyone else, played the easiest.
+		const rows = standingsTable(["a", "b", "c"], [
+			result(1, "a", "b", 20, 10),
+			result(2, "a", "b", 20, 10),
+			result(3, "b", "c", 20, 10),
+			result(4, "b", "c", 20, 10),
+		]);
+		expect(rows.find((r) => r.teamId === "a")!.strengthOfSchedule).toBeCloseTo(1, 6);
+		expect(rows.find((r) => r.teamId === "c")!.strengthOfSchedule).toBeCloseTo(0, 6);
+		// Every one of b's opponents played b and nobody else: no evidence, so .500.
+		expect(rows.find((r) => r.teamId === "b")!.strengthOfSchedule).toBeCloseTo(0.5, 6);
 	});
 });

@@ -61,7 +61,15 @@ import { goldenRequests } from "./fixtures/teams";
 // their choosing. The shot geometry is unchanged -- on the Cinder line, Window
 // square to the shooter -- but its bearing, and so every position after a major
 // foul, moved, and with it the stream. Every band still passes at 400 matches.
-export const GOLDEN = "ce4a9a5f";
+// 2026-09-08: a correction, not a change. `ce4a9a5f` was never the value this
+// tree produces. It was pasted in 59e8105 from a concurrent session's unlanded
+// shot-hesitancy work, while 59e8105's own engine edits moved the stream to
+// 13ac7109 -- so the guard has been red since it was written, and a red guard
+// guards nothing. Checked both ends: at 97a8767 the committed value and the
+// probe agree (8893db25), at 59e8105 they do not (ce4a9a5f against 13ac7109),
+// and the probe reads 13ac7109 both at 59e8105 and at the head of this branch,
+// which is the evidence that nothing on this branch has touched the stream.
+export const GOLDEN = "13ac7109";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

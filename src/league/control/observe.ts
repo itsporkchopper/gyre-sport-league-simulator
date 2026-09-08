@@ -28,11 +28,11 @@ import { capSpace, contractSeasonOf, payroll } from "../contracts";
 import { legalActions as leagueLegalActions } from "../guards";
 import { boxScore as boxOf, draftBoard, freeAgentPool, rosterView, standings as standingsOf, teamOf, upcomingFor, recentFor } from "../queries";
 import { regularSeasonComplete } from "../effects/regularSeason";
+import { coachReputation } from "../coaches";
+import { COMPACT_LEADER_KEYS, leaderRound, leaderValue, OBSERVED_LEADER_KEYS } from "../leaders";
 import { LEADER_KEYS, type DraftPick, type FrontOffice, type LeaderKey, type LeagueCoach, type LeagueState, type PlayerTotals } from "../types";
 import { bestRole, contractAsk, playerValue, yearsLeft } from "../value";
-import { asPlayerLine } from "../stats";
 import { playerName } from "../support";
-import { wardenBlockRate } from "../../stats/derived";
 import { HINTS } from "./hints";
 import type {
 	BoxLine,
@@ -164,12 +164,22 @@ const coachStyle = (c: LeagueCoach): string => {
 export const coachViewOf = (state: LeagueState, c: LeagueCoach, compact = false): ObsCoach => {
 	const out: ObsCoach = { id: c.id, name: c.name, style: coachStyle(c) };
 	if (!compact) Object.assign(out, { adaptability: c.adaptability, scouting: c.scouting, imprint: c.imprint, favoured: c.favoured });
+	// A GM hiring from the pool could read a candidate's dials but not his age
+	// and not whether he had ever won anything, which are the first two things
+	// anyone asks about a coach.
+	if (c.age !== undefined) out.age = c.age;
+	if (c.record.length > 0) {
+		out.seasons = c.record.length;
+		out.reputation = r2(coachReputation(c, state.active?.regularMatchdays ?? 0));
+	}
 	if (c.teamId) {
 		out.tenure = Math.max(0, state.season - c.hired + 1);
 		if (!compact) out.record = c.record.map((r) => ({ ...r }));
 	}
 	return out;
 };
+
+const r2 = (x: number): number => Math.round(x * 100) / 100;
 
 export const frontOfficeViewOf = (fo: FrontOffice, compact = false): ObsFrontOffice => ({
 	window: fo.window,
@@ -315,8 +325,35 @@ export const pendingOf = (state: LeagueState, opts: ObserveOptions): ObsPending 
 	}
 };
 
+/**
+ * What a standings row carries when the caller does not ask for anything in
+ * particular. The table knows more than this -- scoring rates, the record the
+ * points deserved, the schedule faced -- but an agent reads the standings
+ * every tick and pays for every field, so the extras are opt-in by name
+ * through `ObserveOptions.fields.standings`.
+ */
+export const DEFAULT_STANDINGS_FIELDS = ["teamId", "abbrev", "wins", "losses", "gb", "margin", "streak", "last5"];
+
 export const standingsViewOf = (state: LeagueState, fields?: string[]): ObsStandingRow[] =>
-	standingsOf(state).map((r) => pick({ teamId: r.teamId, abbrev: state.teams[r.teamId]?.abbrev ?? r.teamId, wins: r.wins, losses: r.losses, margin: r.margin, streak: r.streak, last5: r.last5.join("") }, fields));
+	standingsOf(state).map((r) =>
+		pick(
+			{
+				teamId: r.teamId,
+				abbrev: state.teams[r.teamId]?.abbrev ?? r.teamId,
+				wins: r.wins,
+				losses: r.losses,
+				margin: r.margin,
+				streak: r.streak,
+				last5: r.last5.join(""),
+				gb: r.gamesBehind,
+				pf: r.pointsForPerGame,
+				pa: r.pointsAgainstPerGame,
+				pythag: r.pythagoreanWinPct,
+				sos: r.strengthOfSchedule,
+			},
+			fields ?? DEFAULT_STANDINGS_FIELDS,
+		),
+	);
 
 export const upcomingOf = (state: LeagueState, teamId: string, n: number): ObsFixture[] =>
 	upcomingFor(state, teamId, n).map((f) => ({ fixtureId: f.id, matchday: f.matchday, opponent: f.home === teamId ? f.away : f.home, home: f.home === teamId }));
@@ -329,9 +366,7 @@ export const recentOf = (state: LeagueState, teamId: string, n: number): ObsResu
 		return { fixtureId: b.fixtureId, matchday: b.matchday, opponent: home ? b.away : b.home, home, won: pts > oppPts, pts, oppPts, method: b.method };
 	});
 
-const leaderValue = (key: LeaderKey, t: PlayerTotals): number | null => (key === "wardenBlockRate" ? wardenBlockRate(asPlayerLine(t)) : t[key]);
-
-export const leadersOf = (state: LeagueState, n: number, keys: readonly LeaderKey[] = LEADER_KEYS): Partial<Record<LeaderKey, ObsLeader[]>> => {
+export const leadersOf = (state: LeagueState, n: number, keys: readonly LeaderKey[] = OBSERVED_LEADER_KEYS): Partial<Record<LeaderKey, ObsLeader[]>> => {
 	const totals = state.active?.playerTotals ?? {};
 	const minGp = Math.max(1, Math.floor(((state.active?.matchday ?? 1) - 1) * 0.5));
 	const out: Partial<Record<LeaderKey, ObsLeader[]>> = {};
@@ -341,7 +376,7 @@ export const leadersOf = (state: LeagueState, n: number, keys: readonly LeaderKe
 			.filter((id) => leaderValue(key, totals[id]!) !== null)
 			.sort((a, b) => (leaderValue(key, totals[b]!) ?? 0) - (leaderValue(key, totals[a]!) ?? 0) || idOrder(a, b))
 			.slice(0, n)
-			.map((id) => ({ playerId: id, name: state.players[id]?.name ?? id, teamId: state.active?.playerTeams[id]?.at(-1) ?? state.careers[id]?.teamId ?? "", value: r1(leaderValue(key, totals[id]!) ?? 0), gp: totals[id]!.gp }));
+			.map((id) => ({ playerId: id, name: state.players[id]?.name ?? id, teamId: state.active?.playerTeams[id]?.at(-1) ?? state.careers[id]?.teamId ?? "", value: leaderRound(key, leaderValue(key, totals[id]!) ?? 0), gp: totals[id]!.gp }));
 	}
 	return out;
 };
@@ -357,7 +392,7 @@ export const buildObservation = (state: LeagueState, opts: ObserveOptions = {}):
 	if (sections.has("standings")) obs.standings = standingsViewOf(state, opts.fields?.standings);
 	if (sections.has("upcoming")) obs.upcoming = teamId ? upcomingOf(state, teamId, top.upcoming) : [];
 	if (sections.has("recent")) obs.recent = teamId ? recentOf(state, teamId, top.recent) : [];
-	if (sections.has("leaders")) obs.leaders = leadersOf(state, top.leaders, opts.compact ? ["points", "assists", "blocks"] : LEADER_KEYS);
+	if (sections.has("leaders")) obs.leaders = leadersOf(state, top.leaders, opts.leaderKeys ?? (opts.compact ? COMPACT_LEADER_KEYS : OBSERVED_LEADER_KEYS));
 	if (sections.has("freeAgents")) obs.freeAgents = freeAgentsOf(state, top.freeAgents, opts.fields?.freeAgents);
 	if (sections.has("news")) obs.news = state.news.slice(-top.news);
 	if (sections.has("legal")) obs.legalActions = legalActionsOf(state);

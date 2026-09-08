@@ -10,7 +10,7 @@
 
 import { labels } from "../../rng/labels";
 import { CONTRACT_YEARS_MAX, LOYALTY_PREMIUM, REBUILD_VETERAN_AGE, RESIGN_CAP_HEADROOM, RESIGN_KEEP_VALUE, RESIGN_NOISE_SD, RESIGN_STARTER_PREMIUM, ROTATION_SIZE } from "../constants";
-import { payroll } from "../contracts";
+import { payroll, signContract } from "../contracts";
 import { frontOfficeOf } from "../frontOffice";
 import { teamOf } from "../roster";
 import { SLOT_IDS } from "../../team/types";
@@ -39,7 +39,7 @@ export const expiringPlayers = (state: LeagueState, teamId: string): string[] =>
 
 export const resignAsk = (state: LeagueState, playerId: string): Contract => {
 	const p = state.players[playerId]!;
-	return makeContract(contractAsk(playerValue(p)), askYears(p.age), state.season + 1);
+	return signContract(state, contractAsk(playerValue(p)), askYears(p.age), state.season + 1);
 };
 
 export const keepPlayer = (state: LeagueState, teamId: string, playerId: string, contract: Contract): void => {
@@ -109,7 +109,7 @@ export const cpuResignVerdict = (state: LeagueState, teamId: string, playerId: s
 	let years = ask.endSeason - ask.startSeason + 1;
 	if (fo.window === "rebuild" && p.age <= 25) years = Math.min(CONTRACT_YEARS_MAX, years + 1);
 	if (fo.window === "contend" && p.age >= 30) years = Math.max(1, years - 1);
-	return { keep: true, contract: makeContract(ask.amount, years, season), reason: rank === 0 ? "a starter we want to keep" : "rotation depth at a fair price" };
+	return { keep: true, contract: signContract(state, ask.amount, years, season), reason: rank === 0 ? "a starter we want to keep" : "rotation depth at a fair price" };
 };
 
 const cpuDecide = (state: LeagueState, teamId: string, playerId: string): void => {

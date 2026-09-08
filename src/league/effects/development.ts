@@ -9,7 +9,7 @@
  */
 
 import { labels } from "../../rng/labels";
-import { makeContract } from "../contracts";
+import { makeContract, signContract } from "../contracts";
 import type { PhaseDefinition } from "../definitions";
 import { developPlayer } from "../development";
 import { offseasonRecovery } from "../injuries";
@@ -36,7 +36,7 @@ export const enforceCpuRosterBand = (state: LeagueState, contractSeason: number)
 			const pool = freeAgentIds(state).sort((a, b) => horizonValue(state, teamId, b) - horizonValue(state, teamId, a) || idOrder(a, b));
 			const pid = pool[0];
 			if (!pid) break;
-			const contract = makeContract(state.config.contractMin, askYears(state.players[pid]!.age), contractSeason);
+			const contract = signContract(state, state.config.contractMin, askYears(state.players[pid]!.age), contractSeason);
 			addToRoster(state, teamId, pid);
 			state.careers[pid]!.contract = contract;
 			pushTransaction(state, { kind: "sign", season: contractSeason, teamId, playerId: pid, contract, mechanism: "backfill" });

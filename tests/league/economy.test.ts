@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { signFreeAgent, waivePlayer } from "../../src/league/actions";
-import { HARD_PAYROLL_MAX } from "../../src/league/constants";
-import { canSign, capSpace, contractSeasonOf, makeContract, payroll, rookieContract } from "../../src/league/contracts";
+import { CONTRACT_MIN, HARD_PAYROLL_MAX, SALARY_CAP } from "../../src/league/constants";
+import { canSign, capSpace, contractSeasonOf, guaranteedYears, makeContract, payroll, rookieContract, waiveCharge, waiveCharges } from "../../src/league/contracts";
 import { youOf } from "../../src/league/control/observe";
 import { advanceSeason, advanceToPhase, createLeague } from "../../src/league/engine";
 import { openMarket, runFaRound } from "../../src/league/freeAgency";
@@ -32,15 +32,57 @@ describe("economy", () => {
 	it("rookie scale falls with the pick and the second round is flat", () => {
 		let prev = Infinity;
 		for (let pick = 1; pick <= 16; pick++) {
-			const c = rookieContract(1, pick, 2);
+			const c = rookieContract(1, pick, 2, SALARY_CAP);
 			expect(c.amount).toBeLessThanOrEqual(prev);
 			expect(c.rookie).toBe(true);
 			prev = c.amount;
 		}
-		expect(rookieContract(2, 1, 2).amount).toBe(rookieContract(2, 16, 2).amount);
+		expect(rookieContract(2, 1, 2, SALARY_CAP).amount).toBe(rookieContract(2, 16, 2, SALARY_CAP).amount);
 	});
 
-	it("waiving charges half the contract to this season only", () => {
+	it("scales the rookie deal to the cap the league is playing under", () => {
+		// It used to be absolute currency, so doubling the cap quietly turned the
+		// whole first round into minimum deals.
+		expect(rookieContract(1, 1, 2, SALARY_CAP).amount).toBe(8);
+		expect(rookieContract(1, 1, 2, SALARY_CAP * 2).amount).toBe(16);
+		expect(rookieContract(1, 1, 2, SALARY_CAP * 2).amount / rookieContract(1, 16, 2, SALARY_CAP * 2).amount).toBeCloseTo(
+			rookieContract(1, 1, 2, SALARY_CAP).amount / rookieContract(1, 16, 2, SALARY_CAP).amount,
+			1,
+		);
+	});
+
+	it("guarantees a first-round deal, so drafting a bust costs something", () => {
+		const c = rookieContract(1, 1, 2, SALARY_CAP);
+		expect(c.guaranteedThrough).toBe(c.endSeason);
+		expect(waiveCharge(c, 2)).toBeCloseTo(c.amount * 0.5 * 3, 5);
+	});
+
+	it("charges a long guaranteed deal more to walk away from than a short one", () => {
+		// The old charge was half of ONE season whatever was left on the deal, so
+		// cutting a four-year contract cost exactly what cutting a one-year one did.
+		const short = makeContract(10, 1, 2, 1);
+		const long = makeContract(10, 4, 2, 4);
+		expect(waiveCharge(long, 2)).toBeGreaterThan(waiveCharge(short, 2));
+		expect(waiveCharges(long, "p", 2).map((c) => c.season)).toEqual([2, 3, 4, 5]);
+		// Dead money is booked against the seasons it is owed in, not all at once.
+		expect(waiveCharges(long, "p", 4).map((c) => c.season)).toEqual([4, 5]);
+	});
+
+	it("charges exactly what it always did when nothing is guaranteed past today", () => {
+		const c = makeContract(10, 4, 2);
+		expect(c.guaranteedThrough).toBeUndefined();
+		expect(waiveCharge(c, 2)).toBeCloseTo(5, 5);
+		expect(waiveCharges(c, "p", 2)).toHaveLength(1);
+	});
+
+	it("guarantees more of a deal the more it pays", () => {
+		expect(guaranteedYears(CONTRACT_MIN, 4, SALARY_CAP, CONTRACT_MIN)).toBe(1);
+		expect(guaranteedYears(SALARY_CAP * 0.15, 4, SALARY_CAP, CONTRACT_MIN)).toBe(4);
+		expect(guaranteedYears(SALARY_CAP * 0.08, 4, SALARY_CAP, CONTRACT_MIN)).toBeGreaterThan(1);
+		expect(guaranteedYears(SALARY_CAP * 0.08, 4, SALARY_CAP, CONTRACT_MIN)).toBeLessThan(4);
+	});
+
+	it("waiving charges half the contract to every season it is owed in", () => {
 		const s = smallLeague("waive");
 		const t = s.teamIds[0]!;
 		const pid = s.teams[t]!.roster[0]!;
@@ -50,10 +92,14 @@ describe("economy", () => {
 		const before2 = payroll(s, t, 2);
 		const r = waivePlayer(s, t, pid);
 		expect(r.ok).toBe(true);
-		if (r.ok) expect(r.value.charge).toBeCloseTo(amount / 2, 5);
+		const owedThrough = Math.min(contract.endSeason, Math.max(1, contract.guaranteedThrough ?? 1));
+		const seasons = owedThrough - 1 + 1;
+		if (r.ok) expect(r.value.charge).toBeCloseTo((amount / 2) * seasons, 5);
 		expect(payroll(s, t)).toBeCloseTo(before - amount + amount / 2, 5);
-		// Next season carries no charge; the contract only counted there if it ran that long.
-		expect(payroll(s, t, 2)).toBeCloseTo(before2 - (contract.endSeason >= 2 ? amount : 0), 5);
+		// Next season carries the contract's own money only if it ran that long, plus
+		// dead money only if that season was guaranteed.
+		const dead2 = owedThrough >= 2 ? amount / 2 : 0;
+		expect(payroll(s, t, 2)).toBeCloseTo(before2 - (contract.endSeason >= 2 ? amount : 0) + dead2, 5);
 		expect(s.careers[pid]!.teamId).toBeUndefined();
 		expect(freeAgentIds(s)).toContain(pid);
 	});

@@ -18,6 +18,7 @@ import type { Player } from "../player/types";
 import type { RngState } from "../rng/Rng";
 import type { PlayerStatLine, TeamStatLine } from "../stats/types";
 import type { CoachIdentity } from "../tactics/coach";
+import type { InjurySiteId } from "./constants";
 import type { TacticalMemory } from "./memory";
 import type { TacticsOverride } from "../tactics/types";
 import type { SlotId } from "../team/types";
@@ -47,12 +48,21 @@ export interface Contract {
 	startSeason: number;
 	endSeason: number;
 	rookie?: true;
+	/**
+	 * Last season whose money the club owes whether or not the player is on the
+	 * roster. Absent means only the season being played is owed, which is what
+	 * every contract meant before guarantees existed and what a restored save
+	 * still means.
+	 */
+	guaranteedThrough?: number;
 }
 
 export type InjuryKind = "knock" | "minor" | "major";
 
 export interface Injury {
 	kind: InjuryKind;
+	/** Where it happened. Absent on an injury restored from before sites existed. */
+	site?: InjurySiteId;
 	/** Matches still to miss; a knock has 0 and plays through `knocks`. */
 	matchesOut: number;
 	/** Multiplicative composite penalties while playing hurt; deleted at full recovery. */
@@ -86,7 +96,17 @@ export interface PlayerSeasonLine {
 	playoffs?: PlayerTotals;
 }
 
-export type AwardId = "mvp" | "bestWarden" | "rookieOfYear" | "finalsMvp" | "allLeague" | "champion";
+export type AwardId =
+	| "mvp"
+	| "bestWarden"
+	| "rookieOfYear"
+	| "finalsMvp"
+	| "allLeague"
+	| "allLeagueSecond"
+	| "allRookie"
+	| "defender"
+	| "mostImproved"
+	| "champion";
 
 export interface AwardRef {
 	season: number;
@@ -110,6 +130,12 @@ export interface PlayerCareer {
 	contract?: Contract;
 	/** Hidden development scalar drawn once at creation. */
 	growth: number;
+	/**
+	 * 0..1; what the body remembers of past injuries. Rises with every knock
+	 * and decays over the summer. Absent is a clean bill of health and
+	 * reproduces the hazard from before the model carried anything forward.
+	 */
+	fragility?: number;
 	draft?: DraftOrigin;
 	injury?: Injury;
 	suspension?: Suspension;
@@ -171,6 +197,15 @@ export interface LeagueCoach extends CoachIdentity {
 	teamId?: string;
 	hired: number;
 	record: CoachSeasonLine[];
+	/**
+	 * Age in seasons. Optional: a coach restored from a save written before
+	 * coaches had careers never ages out, which is the old behaviour exactly.
+	 */
+	age?: number;
+	/** Season he was minted; with `age` it is how the pool ages out. */
+	born?: number;
+	/** Set when he has left the game; he is never hired again. */
+	retiredSeason?: number;
 }
 
 export interface DraftPick {
@@ -358,7 +393,31 @@ export interface NewsItem {
 	playerIds: string[];
 }
 
-export const LEADER_KEYS = ["points", "scores2", "assists", "intercepts", "strips", "blocks", "stillShotMade", "wardenBlockRate"] as const;
+/**
+ * The leader races. `leaders.ts` carries what each one measures, divides by
+ * and demands as a minimum; this list is only the names, kept here because
+ * `SeasonAwards` and the observation are both keyed by it.
+ */
+export const LEADER_KEYS = [
+	"points",
+	"scores2",
+	"assists",
+	"intercepts",
+	"strips",
+	"blocks",
+	"stillShotMade",
+	"plusMinus",
+	"spoutsCollected",
+	"pointsPerGame",
+	"assistsPerGame",
+	"blocksPerGame",
+	"wardenBlockRate",
+	"conversion2",
+	"coneConversion",
+	"pointsPerShot",
+	"passCompletion",
+	"wallPassCompletion",
+] as const;
 export type LeaderKey = (typeof LEADER_KEYS)[number];
 
 export interface LeaderEntry {
@@ -368,13 +427,42 @@ export interface LeaderEntry {
 	gp: number;
 }
 
+/** One name on a ballot: the score it posted and its share of the race. */
+export interface AwardVote {
+	playerId: string;
+	teamId: string;
+	score: number;
+	/** Softmax share of the field at one standard deviation; sums to 1 over the ballot. */
+	share: number;
+}
+
+/** The races a ballot is published for. */
+export type BallotId = "mvp" | "bestWarden" | "rookieOfYear" | "defender" | "mostImproved";
+
+export interface CoachAward {
+	coachId: string;
+	teamId: string;
+	wins: number;
+	/** Wins the roster's strength said to expect. */
+	expected: number;
+}
+
 export interface SeasonAwards {
 	season: number;
 	mvp: string;
 	bestWarden: string;
 	rookieOfYear?: string;
 	finalsMvp?: string;
+	/** The best open-play defender; Best Warden already honours the bands. */
+	defender?: string;
+	/** Biggest gain in points-a-match-equivalent over last season. */
+	mostImproved?: string;
 	allLeague: Record<SlotId, string>;
+	allLeagueSecond?: Record<SlotId, string>;
+	allRookie?: Record<SlotId, string>;
+	coachOfYear?: CoachAward;
+	/** Top finishers in each race, so a reader can see how close it was. */
+	ballots?: Partial<Record<BallotId, AwardVote[]>>;
 	leaders: Record<LeaderKey, LeaderEntry[]>;
 }
 

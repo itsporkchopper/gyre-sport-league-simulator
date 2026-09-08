@@ -57,3 +57,4 @@ export {
 } from "./engine";
 export * from "./actions";
 export * from "./queries";
+export { splits, careerTotals, versus, MATCHDAYS_PER_MONTH, type Split, type SplitBy } from "./splits";

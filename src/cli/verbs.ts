@@ -32,7 +32,7 @@ export interface VerbOutcome {
 }
 
 const FLAGS = {
-	strings: ["team", "partner", "sections", "engine", "seed", "pbp-window", "mode"],
+	strings: ["team", "partner", "sections", "engine", "seed", "pbp-window", "mode", "by", "season"],
 	numbers: ["top", "from", "to", "max", "shards", "teams"],
 	booleans: ["compact", "full", "strict", "force", "json-indent"],
 	multiple: ["fields", "top-sections"],
@@ -130,6 +130,18 @@ export const runVerb = async (ctx: VerbContext, verb: string, argv: readonly str
 			if (!id) throw new UsageError("inspect needs a playerId");
 			const detail = c.inspectPlayer(id);
 			return { output: detail ?? { error: `Unknown player ${id}` }, mutated: false };
+		}
+		case "splits": {
+			const id = argv[0];
+			if (!id) throw new UsageError("splits needs a playerId");
+			const args = parseVerbArgs(argv.slice(1));
+			const by = args.str("by") ?? "venue";
+			if (!["venue", "opponent", "month", "result", "stage"].includes(by)) throw new UsageError(`splits --by expects venue|opponent|month|result|stage, got ${by}`);
+			const opts: { by: "venue" | "opponent" | "month" | "result" | "stage"; season?: number | "all" } = { by: by as "venue" };
+			const season = args.str("season");
+			if (season === "all") opts.season = "all";
+			else if (season !== undefined) opts.season = Number(season);
+			return { output: c.splits(id, opts), mutated: false };
 		}
 		case "box": {
 			const id = argv[0];

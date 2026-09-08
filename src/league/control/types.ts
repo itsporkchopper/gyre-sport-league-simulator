@@ -136,6 +136,14 @@ export interface ObsCoach {
 	/** Seasons coached here and the win record against expectation. */
 	tenure?: number;
 	record?: { season: number; wins: number; expected: number }[];
+	/** How old he is, and how many seasons he has coached anywhere. */
+	age?: number;
+	seasons?: number;
+	/**
+	 * -1..1: career wins over expectation per match. A GM hiring from the pool
+	 * could see a candidate's dials but not whether he had ever won anything.
+	 */
+	reputation?: number;
 }
 
 export interface ObsFrontOffice {
@@ -179,6 +187,8 @@ export interface ObserveOptions {
 	top?: ObsTop;
 	/** Drop fits, attribute detail and per-member season lines. */
 	compact?: boolean;
+	/** Leader races to carry; the default is the headline set, not all eighteen. */
+	leaderKeys?: readonly LeaderKey[];
 }
 
 export interface ObsClock {
@@ -273,6 +283,14 @@ export interface ObsStandingRow {
 	margin: number;
 	streak: number;
 	last5: string;
+	/** Games behind the leader. */
+	gb: number;
+	/** Points for and against per match. Off the default view; ask by field name. */
+	pf?: number;
+	pa?: number;
+	/** The win percentage the points deserved, and the mean record of the opponents faced. */
+	pythag?: number;
+	sos?: number;
 }
 
 export interface ObsFixture {

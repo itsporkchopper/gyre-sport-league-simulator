@@ -15,7 +15,7 @@ import type { TacticsOverride } from "../tactics/types";
 import { SLOT_IDS } from "../team/types";
 import { labels } from "../rng/labels";
 import { BENCH_MAX, CONTRACT_YEARS_MAX, FA_ROUNDS } from "./constants";
-import { canSign, contractSeasonOf, makeContract } from "./contracts";
+import { canSign, contractSeasonOf, makeContract, signContract } from "./contracts";
 import { cpuPick } from "./draft";
 import { makeDraftPick, remainingProspects, stepDraft } from "./effects/draft";
 import { setFaPending } from "./effects/freeAgency";
@@ -176,7 +176,7 @@ export const signFreeAgent = (state: LeagueState, teamId: string, playerId: stri
 	if (!(yrs >= 1 && yrs <= CONTRACT_YEARS_MAX)) return fail("contractInvalid", `Years must be 1..${CONTRACT_YEARS_MAX}.`);
 	const check = canSign(state, teamId, amount, { season });
 	if (!check.ok) return check as ActionResult<Contract>;
-	const contract = makeContract(amount, yrs, season);
+	const contract = signContract(state, amount, yrs, season);
 	addToRoster(state, teamId, playerId);
 	career.contract = contract;
 	pushTransaction(state, { kind: "sign", season, teamId, playerId, contract, mechanism: isHuman(state, teamId) ? "human" : "market" });
@@ -325,7 +325,7 @@ export const autoResolvePending = (state: LeagueState): void => {
 			const left = remainingProspects(state);
 			if (left.length === 0) return;
 			const slot = state.pendingDraft?.order.find((o) => o.overall === pending.overall) ?? { round: pending.round, teamId: human };
-			const pick = cpuPick(seasonRng(state).fork(labels.draftPick(pending.season, slot)), state, human, left);
+			const pick = cpuPick(seasonRng(state).fork(labels.draftBoard(pending.season, human)), state, human, left);
 			delete state.pending;
 			makeDraftPick(state, pick);
 			stepDraft(state);
@@ -365,7 +365,7 @@ export const autoResolvePending = (state: LeagueState): void => {
 						.sort((a, b) => playerValue(state.players[b]!) - playerValue(state.players[a]!) || idOrder(a, b));
 					const pid = pool.find(() => canSign(state, human, state.config.contractMin, { season }).ok);
 					if (!pid) return;
-					const contract = makeContract(state.config.contractMin, askYears(state.players[pid]!.age), season);
+					const contract = signContract(state, state.config.contractMin, askYears(state.players[pid]!.age), season);
 					addToRoster(state, human, pid);
 					state.careers[pid]!.contract = contract;
 					pushTransaction(state, { kind: "sign", season, teamId: human, playerId: pid, contract, mechanism: "backfill" });

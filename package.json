@@ -22,7 +22,9 @@
 		"probe:physics": "tsx --no-cache src/calibrate/probePhysics.ts",
 		"gm": "tsx --no-cache src/cli/gm.ts",
 		"web": "npm --prefix gyre3d run dev --",
-		"web:build": "npm --prefix gyre3d run build"
+		"web:build": "npm --prefix gyre3d run build",
+		"probe:standings": "tsx --no-cache src/calibrate/probeStandings.ts",
+		"probe:roleValue": "tsx --no-cache src/calibrate/probeRoleValue.ts"
 	},
 	"devDependencies": {
 		"@types/node": "^25.9.2",

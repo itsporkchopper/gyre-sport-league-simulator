@@ -27,6 +27,7 @@ export const VERB_DOCS: readonly VerbDoc[] = [
 	{ name: "advance", usage: "advance <save.json> <matchday|week|toDecision|toPlayoffs|season|nextPhase> [--shards k]", description: "Move time forward; stops at your decisions.", mutating: true, needsSave: true },
 	{ name: "undo", usage: "undo <save.json>", description: "Swap the save with the copy taken before the last mutating verb.", mutating: true, needsSave: true },
 	{ name: "inspect", usage: "inspect <save.json> <playerId>", description: "Full detail on one player.", mutating: false, needsSave: true },
+	{ name: "splits", usage: "splits <save.json> <playerId> [--by venue|opponent|month|result|stage] [--season n|all]", description: "One player's season cut by venue, opponent, stretch, result or stage, plus his career line.", mutating: false, needsSave: true },
 	{ name: "box", usage: "box <save.json> <fixtureId>", description: "Box score of a played fixture.", mutating: false, needsSave: true },
 	{ name: "pbp", usage: "pbp <save.json> <fixtureId> [--full] [--max 400]", description: "Play-by-play where events were retained (your fixtures, positional engine).", mutating: false, needsSave: true },
 	{ name: "standings", usage: "standings <save.json>", description: "The table.", mutating: false, needsSave: true },

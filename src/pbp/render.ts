@@ -3,10 +3,24 @@
  * phrase variety comes from hashing the event index. Runs a running context
  * (score, lead, Warden, exclusions, possession) over every event regardless
  * of mode so highlights read consistently.
+ *
+ * The call reads the SITUATION as well as the event. A score inside the last
+ * three minutes of a close match, a score in a match already gone, and a score
+ * that extends a run are three different moments, and the renderer says so by
+ * preferring a situational bank when one exists. The thresholds are the
+ * engine's own -- a clutch moment here is the same moment the decision layer
+ * calls clutch -- so the commentary and the coaching agree about when a match
+ * is tight.
+ *
+ * `dirOf` and `offsetFromHeading` used to sit at the bottom of the loop behind
+ * `void`, waiting to turn a bearing into a leading or trailing edge. They are
+ * gone: `MatchEvent.offsetDeg` is ALREADY signed against the rotation at the
+ * source (positive is the leading edge in either direction), so applying the
+ * direction again here would have inverted every counter-clockwise Turn.
  */
 
-import { offsetFromHeading } from "../geometry/angles";
 import type { MatchEvent, RotationDirection, Side } from "../engine/events";
+import { CLUTCH_MARGIN, CLUTCH_SECONDS } from "../engine/positional/constants";
 import type { Role } from "../engine/types";
 import { fnv1a, FNV_OFFSET } from "../replay/fingerprint";
 import { clockWord, prefix, turnLabel } from "./format";
@@ -23,6 +37,20 @@ export interface RenderOptions {
 }
 
 const HIGHLIGHT_KINDS = new Set<MatchEvent["kind"]>(["turnStart", "turnEnd", "score", "stillShot", "dismissal", "band", "matchEnd", "spin"]);
+
+/** The situations a bank may have a variant for. */
+export type Situation = "clutch" | "blowout" | "run";
+
+/** The last Turn of regulation (TDD 1.1: three), after which a close match is live. */
+export const LAST_REGULATION_TURN = 3;
+/**
+ * Margin at which a match has gone. Twice `CLUTCH_MARGIN` plus the value of a
+ * two-pointer: far enough that a side would need three unanswered scores just
+ * to make the match close again.
+ */
+export const BLOWOUT_MARGIN = 2 * CLUTCH_MARGIN + 2;
+/** Consecutive scores by one side before the call starts calling it a run. */
+export const RUN_LENGTH = 3;
 
 /**
  * What the Arbiter gives for the foul, stated in full every time: the class,
@@ -48,12 +76,19 @@ export const renderPlayByPlay = (events: readonly MatchEvent[], opts: RenderOpti
 	const mode = opts.mode ?? "full";
 	const showClock = opts.showClockPosition ?? true;
 	const lastPick = new Map<BankId, number>();
-	const pick = (bank: BankId, index: number): string => {
-		const list = BANKS[bank];
+	/**
+	 * A variant from `bank`, or from `bank.situation` when that variant exists.
+	 * The anti-repeat memory is kept per resolved bank, so a clutch line and a
+	 * plain line do not push each other around.
+	 */
+	const pick = (bank: BankId, index: number, situation?: Situation): string => {
+		const id = situation ? (`${bank}.${situation}` as BankId) : bank;
+		const resolved = id in BANKS ? id : bank;
+		const list = BANKS[resolved];
 		if (list.length === 1) return list[0]!;
-		let i = fnv1a(FNV_OFFSET, `${bank}:${index}`) % list.length;
-		if (i === lastPick.get(bank)) i = (i + 1) % list.length;
-		lastPick.set(bank, i);
+		let i = fnv1a(FNV_OFFSET, `${resolved}:${index}`) % list.length;
+		if (i === lastPick.get(resolved)) i = (i + 1) % list.length;
+		lastPick.set(resolved, i);
 		return list[i]!;
 	};
 	const teamName = (side: Side): string => (side === "home" ? opts.homeName : opts.awayName);
@@ -61,11 +96,27 @@ export const renderPlayByPlay = (events: readonly MatchEvent[], opts: RenderOpti
 	const name = (id: string): string => opts.nameOf(id);
 	const roleOf = (id: string, radiusM: number, bearing: number, heading: number): string =>
 		ROLE_WORD[opts.roles?.[id] ?? inferRole(radiusM, bearing, heading)];
-	const dirOf = (e: MatchEvent): 1 | -1 => (direction === "ccw" ? -1 : 1);
-
 	let direction: RotationDirection = "cw";
 	let leader: Side | null = null;
 	let lastScore: [number, number] = [0, 0];
+	/** Consecutive scores by one side, for the run situation. */
+	let runSide: Side | null = null;
+	let runLength = 0;
+
+	/**
+	 * How the moment reads, in the order a caller would weigh it: whether the
+	 * match is still live and close, whether it has gone, and whether one side
+	 * is scoring unanswered. Clutch outranks a run because a run inside a tight
+	 * last Turn is the tight last Turn first.
+	 */
+	const situationOf = (e: MatchEvent, scorer?: Side): Situation | undefined => {
+		const margin = Math.abs(e.score[0] - e.score[1]);
+		const lastTurn = e.turn >= LAST_REGULATION_TURN;
+		if (lastTurn && e.clock <= CLUTCH_SECONDS && margin <= CLUTCH_MARGIN) return "clutch";
+		if (margin >= BLOWOUT_MARGIN) return "blowout";
+		if (scorer && runSide === scorer && runLength >= RUN_LENGTH) return "run";
+		return undefined;
+	};
 	const out: string[] = [];
 	const emit = (e: MatchEvent, text: string, highlight: boolean): void => {
 		if (mode === "highlights" && !highlight) return;
@@ -126,7 +177,14 @@ export const renderPlayByPlay = (events: readonly MatchEvent[], opts: RenderOpti
 					role: roleOf(e.player, e.radiusM, 0, e.heading),
 				};
 				const bank: BankId = e.kicked ? "scoreKicked" : e.deflected ? "scoreDeflected" : e.tipped ? "scoreTipped" : e.points > 1 ? "score2" : "score1";
-				text = fill(pick(bank, index), slots);
+				// This score counts toward the run before the line is chosen, so the
+				// third unanswered score is the first one the call names as a run.
+				if (runSide === e.side) runLength += 1;
+				else {
+					runSide = e.side;
+					runLength = 1;
+				}
+				text = fill(pick(bank, index, situationOf(e, e.side)), slots);
 				if (e.assist) text += ` Assist ${name(e.assist)}.`;
 				if (e.wall) text += " Off the coping.";
 				break;
@@ -135,7 +193,7 @@ export const renderPlayByPlay = (events: readonly MatchEvent[], opts: RenderOpti
 				const slots = { player: name(e.player), radius: metres(e.radiusM), edge: edgeWord(e.offsetDeg), blocker: e.blocker ? name(e.blocker) : "a defender", other: teamName(other(e.side)) };
 				const bank: BankId =
 					e.outcome === "blocked_warden" ? "shotBlockedWarden" : e.outcome === "blocked_other" ? "shotBlockedOther" : e.outcome === "rim" ? "shotRim" : e.outcome === "miss_short" ? "shotShort" : "shotWide";
-				text = fill(pick(bank, index), slots);
+				text = fill(pick(bank, index, situationOf(e)), slots);
 				if (e.outcome === "blocked_warden") highlight = true;
 				break;
 			}
@@ -223,8 +281,6 @@ export const renderPlayByPlay = (events: readonly MatchEvent[], opts: RenderOpti
 				text = fill(pick("matchEnd", index), { home: opts.homeName, away: opts.awayName, hs: e.score[0], as: e.score[1], method: e.method === "regulation" ? "regulation" : e.method === "suddenTurn" ? "the Sudden Turn" : "a Still Shot shootout" });
 				break;
 		}
-		void dirOf;
-		void offsetFromHeading;
 		emit(e, text, highlight);
 		// Lead tracking after the line.
 		if (e.score[0] !== lastScore[0] || e.score[1] !== lastScore[1]) {

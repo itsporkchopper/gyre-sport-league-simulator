@@ -28,7 +28,7 @@ export const makeDraftPick = (state: LeagueState, playerId: string): DraftPickRe
 	const d = state.pendingDraft!;
 	const p = state.draftProgress!;
 	const slot = d.order[p.cursor]!;
-	const contract = rookieContract(slot.round, slot.pick, d.season);
+	const contract = rookieContract(slot.round, slot.pick, d.season, state.config.salaryCap);
 	addToRoster(state, slot.teamId, playerId);
 	const career = state.careers[playerId]!;
 	career.contract = contract;
@@ -74,7 +74,7 @@ export const stepDraft = (state: LeagueState): void => {
 			state.pending = { kind: "draftPick", teamId: slot.teamId, season: d.season, round: slot.round, pick: slot.pick, overall: slot.overall };
 			return;
 		}
-		const pick = cpuPick(root.fork(labels.draftPick(d.season, slot)), state, slot.teamId, left);
+		const pick = cpuPick(root.fork(labels.draftBoard(d.season, slot.teamId)), state, slot.teamId, left);
 		makeDraftPick(state, pick);
 	}
 	finishDraft(state);
