@@ -314,8 +314,35 @@ export const pendingOf = (state: LeagueState, opts: ObserveOptions): ObsPending 
 	}
 };
 
+/**
+ * What a standings row carries when the caller does not ask for anything in
+ * particular. The table knows more than this -- scoring rates, the record the
+ * points deserved, the schedule faced -- but an agent reads the standings
+ * every tick and pays for every field, so the extras are opt-in by name
+ * through `ObserveOptions.fields.standings`.
+ */
+export const DEFAULT_STANDINGS_FIELDS = ["teamId", "abbrev", "wins", "losses", "gb", "margin", "streak", "last5"];
+
 export const standingsViewOf = (state: LeagueState, fields?: string[]): ObsStandingRow[] =>
-	standingsOf(state).map((r) => pick({ teamId: r.teamId, abbrev: state.teams[r.teamId]?.abbrev ?? r.teamId, wins: r.wins, losses: r.losses, margin: r.margin, streak: r.streak, last5: r.last5.join("") }, fields));
+	standingsOf(state).map((r) =>
+		pick(
+			{
+				teamId: r.teamId,
+				abbrev: state.teams[r.teamId]?.abbrev ?? r.teamId,
+				wins: r.wins,
+				losses: r.losses,
+				margin: r.margin,
+				streak: r.streak,
+				last5: r.last5.join(""),
+				gb: r.gamesBehind,
+				pf: r.pointsForPerGame,
+				pa: r.pointsAgainstPerGame,
+				pythag: r.pythagoreanWinPct,
+				sos: r.strengthOfSchedule,
+			},
+			fields ?? DEFAULT_STANDINGS_FIELDS,
+		),
+	);
 
 export const upcomingOf = (state: LeagueState, teamId: string, n: number): ObsFixture[] =>
 	upcomingFor(state, teamId, n).map((f) => ({ fixtureId: f.id, matchday: f.matchday, opponent: f.home === teamId ? f.away : f.home, home: f.home === teamId }));

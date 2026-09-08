@@ -87,7 +87,9 @@ describe("the wider slate", () => {
 		const md = active.regularMatchdays;
 		// Two players with the same season. One was poor last year; the other was
 		// just as good but played half as often. Only the first has improved.
-		const [improved, available] = [s.teams.t01!.roster[2]!, s.teams.t02!.roster[2]!].sort();
+		const pair = [s.teams.t01!.roster[2]!, s.teams.t02!.roster[2]!].sort();
+		const improved = pair[0]!;
+		const available = pair[1]!;
 		for (const pid of [improved, available]) {
 			const t = emptyPlayerTotals(pid);
 			t.gp = md;

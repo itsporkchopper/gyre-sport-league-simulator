@@ -275,6 +275,14 @@ export interface ObsStandingRow {
 	margin: number;
 	streak: number;
 	last5: string;
+	/** Games behind the leader. */
+	gb: number;
+	/** Points for and against per match. Off the default view; ask by field name. */
+	pf?: number;
+	pa?: number;
+	/** The win percentage the points deserved, and the mean record of the opponents faced. */
+	pythag?: number;
+	sos?: number;
 }
 
 export interface ObsFixture {
