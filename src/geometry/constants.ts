@@ -52,3 +52,9 @@ export const SPOUT_ROLL_MIN_M = 3.0;
 
 /** Coefficient of restitution off the reference floor / coping (section 5). */
 export const BALL_COR = 0.58;
+
+/** Mass, kg (section 5): lighter than a handball to keep the coping rebound playable. */
+export const BALL_MASS_KG = 0.4;
+
+/** Inflation, Pa (section 5: 0.40 bar). With the radius, this is the only stiffness the ball has. */
+export const BALL_PRESSURE_PA = 40_000;
