@@ -135,3 +135,12 @@ the words never said: a `shot` is a jab or a lob by the range of the published
 trajectory's first leg, and a `releaseRecover` is a roll rather than a throw at
 half effort. The Player Lab has a clip for each and `npm run pose` photographs
 them.
+
+The contract grows by one more field, `ball.flight.releasePlay`: how set and how
+shielded the carrier was when he let go, so a throw starts from the pose the
+carry was in. With it, every weight the renderer reads now fades over time at
+the seams metres cannot see -- the catch, the release, the decision -- as well
+as over the metres of approach. `gyre3d` spends one weight as three curves (the
+hands lead and overshoot a little, the trunk follows, the hips arrive last),
+holds every stance alive at the athlete's own tempo, and takes a throw from a
+set from the cocked ball on the set's own base.

@@ -5,8 +5,8 @@ import type { BallState, MatchState, PlayerLive, PlayerMode, Vec2 } from "./posi
 import { dist, leapHeightAt, player, polarOf } from "./positional/state";
 import { offsetFromHeading, signedDelta, toPolar, wrapDeg } from "../geometry/angles";
 import { sampleBall } from "./positional/ballMotion";
-import { pressingDefender } from "./positional/contest";
 import { MARK_STANDOFF, PASS_MAX_M, STRIP_RANGE, WARDEN_REST_OFFSET_DEG } from "./positional/constants";
+import { PRESS_FADE_M, carrierPlay, ramp } from "./positional/play";
 
 type FlightState = Extract<BallState, { kind: "flight" }>;
 
@@ -67,7 +67,7 @@ export interface MatchSnapshot {
 		visible: boolean;
 		carrier: string | null;
 		gather: Extract<BallState, { kind: "held" }>["gather"] | null;
-		flight: Pick<FlightState, "purpose" | "by" | "intended" | "releaseT" | "arriveT" | "timeBase" | "trajectory" | "touch" | "hands"> | null;
+		flight: Pick<FlightState, "purpose" | "by" | "intended" | "releaseT" | "arriveT" | "timeBase" | "trajectory" | "touch" | "hands" | "releasePlay"> | null;
 	};
 	players: { id: string; side: Side; pos: Vec2; vel: Vec2; onPitch: boolean; visible: boolean; isWarden: boolean; mode: PlayerMode; facing: number; action: PlayerAction;
 		/** The man or the ball a defensive action is played against; null for everyone else. */
@@ -104,19 +104,17 @@ export interface LiveMatch {
  * anyone inside the Field, not at all for a carrier still out on the Verge.
  */
 const ENGAGE_NEAR_M = 0.6, ENGAGE_FAR_M = 3.0;
-const ramp = (x: number, lo: number, hi: number): number => {
-	const u = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
-	return u * u * (3 - 2 * u);
-};
 const GUARD_NEAR_M = 9, GUARD_FAR_M = 15;
-/** A press engages a little outside the range the hazard is charged at, so the hands are at the ball before it is. */
-const PRESS_FADE_M = 0.5;
-/** How long a carrier takes to get set once the loop has decided he is holding, s. */
-const SET_RISE_SEC = 0.5;
-/** A set is a standing thing: over this band of carrier speed it gives way to the carry. */
-const SET_STILL_MPS = 0.3, SET_MOVING_MPS = 1.2;
 /** A teammate shows for a pass the carrier could throw; over the last metres of `PASS_MAX_M` he stops asking. */
 const SHOW_FADE_M = 4;
+/** How long after a teammate takes the ball a receiver's hands take to come up, and how
+ * long after he lets it go they take to come down, s. Read off the possession record
+ * and the flight's own release: without them every receiver's hands went up on the
+ * frame of the catch and down on the frame of the throw. */
+const SHOW_RISE_SEC = 0.35, SHOW_FADE_SEC = 0.35;
+/** How long the defence takes to set up on a possession, s: a duty a marker already
+ * stood at is taken over a beat, not on the tick the ball changed hands. */
+const DUTY_RISE_SEC = 0.3;
 /** Past this a receiver is running his route rather than standing on it: the word is `cut`, the engagement the same. */
 const CUT_MPS = 1.2;
 /** How long after a strip the snatch is still what the thief's body is doing, s. The
@@ -124,15 +122,16 @@ const CUT_MPS = 1.2;
  * it by the pull-in. */
 const STRIP_WINDOW_SEC = 0.35;
 
-/** The defender pressing the carrier this tick, if the ball is held: resolved state, read once per snapshot. */
-const presserOf = (s: MatchState): string | null =>
-	s.ball.kind === "held" ? pressingDefender(s, player(s, s.ball.by), STRIP_RANGE + PRESS_FADE_M)?.id ?? null : null;
+/** The carrier's play this tick, if the ball is held (`play.ts`): resolved state, read once per snapshot. */
+const playOf = (s: MatchState): ReturnType<typeof carrierPlay> | null =>
+	s.ball.kind === "held" ? carrierPlay(s, player(s, s.ball.by)) : null;
 
 /**
- * What this athlete is doing and against whom. `presser` is the id `presserOf` found,
- * passed in so a fourteen-athlete snapshot reads the carrier's neighbourhood once.
+ * What this athlete is doing and against whom. `play` is what `playOf` found, passed in
+ * so a fourteen-athlete snapshot reads the carrier's neighbourhood once.
  */
-const dutyOf = (s: MatchState, p: PlayerLive, presser: string | null): { action: PlayerAction; engage: PlayerEngage | null } => {
+const dutyOf = (s: MatchState, p: PlayerLive, play: ReturnType<typeof playOf>): { action: PlayerAction; engage: PlayerEngage | null } => {
+	const presser = play?.presser ?? null;
 	const none = (action: PlayerAction) => ({ action, engage: null });
 	if (p.transition) return none("procedure");
 	if (!p.onPitch) return none("off");
@@ -154,22 +153,12 @@ const dutyOf = (s: MatchState, p: PlayerLive, presser: string | null): { action:
 		// -- standing, holding or on the move, since the rig poses the carry off the ball
 		// and not off the word. The same search and the same fade the press reads, so the
 		// two athletes engage on the same frame.
-		if (presser !== null) {
-			const d = player(s, presser);
-			const weight = 1 - ramp(dist(p.pos, d.pos), STRIP_RANGE, STRIP_RANGE + PRESS_FADE_M);
-			if (weight > 1e-6) return { action: "shield", engage: { at: { ...d.pos }, weight } };
-		}
-		if (s.ball.action?.kind === "hold") {
-			// A hold the loop decided is a carrier waiting for the Window: it is priced at
-			// the value of where the ball is when the Window arrives, and the body that
-			// waits for it is set to throw, eyes on the Keep. The weight rises over the
-			// first half second of the hold, because the decision takes one tick and the
-			// body does not, and fades with the carrier's own speed: a running hold is the
-			// carry the rig already draws, and the set arrives as he stops.
-			const speed = Math.hypot(p.vel.x, p.vel.y);
-			const weight = ramp(s.t - s.ball.action.sinceT, 0, SET_RISE_SEC) * (1 - ramp(speed, SET_STILL_MPS, SET_MOVING_MPS));
-			return { action: "set", engage: { at: { x: 0, y: 0 }, weight } };
-		}
+		if (play && play.shield > 1e-6 && presser !== null) return { action: "shield", engage: { at: { ...player(s, presser).pos }, weight: play.shield } };
+		// A hold the loop decided is a carrier waiting for the Window: it is priced at the
+		// value of where the ball is when the Window arrives, and the body that waits for
+		// it is set to throw, eyes on the Keep. `play.ts` owns the rise, the speed fade and
+		// the fade into a carry decided out of the set.
+		if (play && play.set > 1e-6) return { action: "set", engage: { at: { x: 0, y: 0 }, weight: play.set } };
 		if (s.ball.action) return none(s.ball.action.kind);
 		return none("hold");
 	}
@@ -187,12 +176,19 @@ const dutyOf = (s: MatchState, p: PlayerLive, presser: string | null): { action:
 	// broadcast can say which, and the rig draws the same share either way, so nothing
 	// switches at the speed it changes on. A receiver a pass cannot reach is not asking
 	// for one, and the weight fades over the last metres of the pass range.
+	// The hands come up over the first beat of the possession and down over the beat
+	// after the release, read off the possession record and the flight's own release
+	// time, so nothing on a receiver switches on the frame the ball changes hands.
 	if (s.ball.kind === "held") {
 		const c = player(s, s.ball.by);
 		if (c.side === p.side) {
-			const weight = 1 - ramp(dist(p.pos, c.pos), PASS_MAX_M - SHOW_FADE_M, PASS_MAX_M);
+			const weight = (1 - ramp(dist(p.pos, c.pos), PASS_MAX_M - SHOW_FADE_M, PASS_MAX_M)) * ramp(s.t - s.ball.heldSinceT, 0, SHOW_RISE_SEC);
 			if (weight > 1e-6) return { action: speed >= CUT_MPS ? "cut" : "show", engage: { at: { ...c.pos }, weight } };
 		}
+	} else if (s.ball.kind === "flight" && s.ball.side === p.side && s.ball.by !== p.id && s.ball.purpose !== "rebound") {
+		const time = s.ball.timeBase === "elapsed" ? s.elapsedSec : s.t;
+		const weight = (1 - ramp(dist(p.pos, s.ball.from), PASS_MAX_M - SHOW_FADE_M, PASS_MAX_M)) * (1 - ramp(time - s.ball.releaseT, 0, SHOW_FADE_SEC));
+		if (weight > 1e-6) return { action: speed >= CUT_MPS ? "cut" : "show", engage: { at: { ...s.ball.from }, weight } };
 	}
 	// The press outranks the duty: whoever is within a stride of the carrier has his
 	// hands at the ball, whatever the coach had him doing.
@@ -212,6 +208,9 @@ const dutyOf = (s: MatchState, p: PlayerLive, presser: string | null): { action:
 			} else {
 				weight = 1 - ramp(d, MARK_STANDOFF + ENGAGE_NEAR_M, MARK_STANDOFF + ENGAGE_FAR_M);
 			}
+			// And over the first beat of the possession: a duty the defender already stood
+			// at is taken up over it, not on the tick the ball changed hands.
+			weight *= ramp(s.t - s.possession.startT, 0, DUTY_RISE_SEC);
 			if (weight > 1e-6) {
 				const action: PlayerAction = p.duty.kind === "warden" ? "guard" : p.duty.kind === "mark" ? "mark" : "close";
 				return { action, engage: { at: { ...on.pos }, weight } };
@@ -221,7 +220,7 @@ const dutyOf = (s: MatchState, p: PlayerLive, presser: string | null): { action:
 	return none(moving ? "run" : "idle");
 };
 
-const actionOf = (s: MatchState, p: PlayerLive): PlayerAction => dutyOf(s, p, null).action;
+const actionOf = (s: MatchState, p: PlayerLive): PlayerAction => dutyOf(s, p, playOf(s)).action;
 
 /**
  * How much travel across a watching body a slide carries, in m/s. A slide's step
@@ -302,7 +301,7 @@ const facingOf = (s: MatchState, p: PlayerLive, ball: Vec2 | null): number => {
 export const snapshotOf = (s: MatchState): MatchSnapshot => {
 	const b = s.ball;
 	const sampled = sampleBall(s);
-	const presser = presserOf(s);
+	const play = playOf(s);
 	return {
 		t: s.t, elapsedSec: s.elapsedSec, phase: s.phase,
 		turn: s.turn, clock: s.clock, heading: s.heading,
@@ -323,10 +322,11 @@ export const snapshotOf = (s: MatchState): MatchSnapshot => {
 				...(b.hands ? { hands: { ...b.hands } } : {}),
 				...(b.timeBase ? { timeBase: b.timeBase } : {}), ...(b.trajectory ? { trajectory: b.trajectory } : {}),
 				...(b.touch ? { touch: b.touch } : {}),
+				...(b.releasePlay ? { releasePlay: b.releasePlay } : {}),
 			}) : null,
 		},
 		players: [...s.players.values()].map((p) => {
-			const duty = dutyOf(s, p, presser);
+			const duty = dutyOf(s, p, play);
 			return {
 				id: p.id, side: p.side, pos: { ...p.pos }, vel: { ...p.vel },
 				onPitch: p.onPitch, visible: p.onPitch || p.transition !== undefined, isWarden: p.isWarden, mode: p.mode,

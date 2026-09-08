@@ -89,6 +89,19 @@ The user requested a premium real-life television broadcast presentation. The ar
   the arc. The release-and-recover is a roll: the hand swings down beside the
   hip and forward, the trunk folds over it and the eyes follow the ball to the
   floor. Same contract as the defence: every term is an exact no-op at nothing.
+- Stances arrive in sequence and are held alive. The engine fades one weight
+  over the approach and, since the seams pass, over the beats either side of a
+  catch, a release and a decision; the rig spends it as three curves, the hands
+  leading and overshooting a few per cent, the trunk following, the hips
+  arriving last, so a defender arriving on his man is a body arriving and not a
+  statue being lowered into place. A held stance bobs on the balls of the feet,
+  rocks its weight foot to foot and drifts its hands at the athlete's own tempo
+  and phase; a set shooter pumps the ball; a receiver's hands pulse toward the
+  carrier and a cutting one's raised hand pumps with the stride. A throw from a
+  set leaves from the cocked ball on the set's own stagger, which the throw
+  keeps and lets go over its recovery, off the flight's own record of the play
+  it left. Every one of these is nothing on a bystander, a runner and an
+  athlete in the air.
 - Athletes leave the floor. A leap (TDD 6.5) is a hip height the engine rules and
   the rig draws: the step planner suspends the gait, holds both feet against the
   take-off and gathers them under the hips, and lands into a footfall the planner

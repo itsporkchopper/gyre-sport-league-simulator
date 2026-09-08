@@ -35,7 +35,8 @@ const slotOf = (state: MatchState, side: "home" | "away", slot: "W" | "P1" | "P2
 	player(state, state.teams[side].slots[slot]!);
 
 const hold = (state: MatchState, c: PlayerLive): void => {
-	state.possession = { side: c.side, startT: state.t, startHeading: state.heading, index: 1, shots: 0, passes: 0, openSec: 0, windowsSeen: 0 };
+	// A possession a second old: the defence sets up over the first beat of one.
+	state.possession = { side: c.side, startT: state.t - 1, startHeading: state.heading, index: 1, shots: 0, passes: 0, openSec: 0, windowsSeen: 0 };
 	state.ball = { kind: "held", by: c.id, heldSinceT: state.t, steps: 0, releaseUsed: false, actionEndT: null, action: null };
 	state.teams[c.side].rushing = true;
 	state.teams[c.side].holdHeading = state.heading;
@@ -228,5 +229,19 @@ describe("the snapshot names the defence", () => {
 		expect(close.engage!.weight).toBeCloseTo(1, 6);
 		closer.duty = { kind: "help", on: carrier.id };
 		expect(actor(state, closer).action).toBe("close");
+	});
+});
+
+describe("the defence sets up over the first beat of a possession", () => {
+	it("a marker already at his stand-off takes the stance over a beat, not on the tick", () => {
+		const { state, marker } = marked();
+		assignTargets(state);
+		placeAt(marker, 10 - MARK_STANDOFF, bearingFromOffset(0, 1, -15));
+		expect(actor(state, marker).engage!.weight).toBe(1);
+		state.possession = { ...state.possession, startT: state.t - 0.1 };
+		const rising = actor(state, marker);
+		expect(rising.action).toBe("mark");
+		expect(rising.engage!.weight).toBeGreaterThan(0);
+		expect(rising.engage!.weight).toBeLessThan(1);
 	});
 });

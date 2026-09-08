@@ -198,6 +198,9 @@ export interface FlightState {
 	copingBearing: number | null;
 	/** Player id -> the instant from which that player's hand can move toward the ball. */
 	hands?: Record<string, number>;
+	/** The play the carrier was in when he let go (`play.ts`): read by the presentation
+	 * alone, so a throw starts from the pose the carry was in rather than from the chest. */
+	releasePlay?: { set: number; shield: number };
 	contacts?: FlightContact[];
 	resolution: FlightResolution;
 }
@@ -217,7 +220,8 @@ export interface BallTrajectorySegment {
 export type HeldAction =
 	/** `sinceT` is when the hold was decided: the presentation draws the carrier setting himself over it. */
 	| { kind: "hold"; untilT: number; sinceT: number }
-	| { kind: "carry"; target: Vec2; stepsBudget: number; startPos: Vec2 }
+	/** `sinceT` is when the carry was decided and `fromSet` how set the carrier was then: the presentation brings the ball down from the shoulder over the first steps. */
+	| { kind: "carry"; target: Vec2; stepsBudget: number; startPos: Vec2; sinceT: number; fromSet: number }
 	| { kind: "releaseRecover"; recoverT: number };
 
 /** How a shot that did not score ended. */

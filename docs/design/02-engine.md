@@ -186,6 +186,25 @@ state. Two things the words do not cover are read off what the snapshot already
 publishes: a `shot` is a four-metre jab or a thirteen-metre lob (8.4) by the
 range of the first leg of its trajectory, and a `releaseRecover` is a roll.
 
+**The seams the metres cannot see (8 September 2026, later).** Every weight
+above faded over metres of approach and switched at the instants the ball
+changed hands: a receiver's hands went up on the frame a teammate caught the
+ball and down on the frame he threw it, a carrier answered a presser already on
+him in one tick, a set carrier's cocked ball dropped to the cradle on the frame
+the carry was decided, a marker already at his stand-off took the stance on the
+tick the possession began, and every throw started from a chest cradle whatever
+the carry had been doing. `positional/play.ts` now owns the carrier's play --
+`carrierPlay` returns how set and how shielded he is, off the hold's `sinceT`,
+the carry's new `sinceT` and `fromSet`, the possession's `heldSinceT` and the
+press's own search -- and the loop stamps it as `releasePlay` on every flight it
+makes and as `fromSet` on every carry it starts, read by the presentation alone.
+`live.ts` fades a show over the first beat of a possession and the beat after a
+release (played against where the ball left from, off the flight's own
+`releaseT`), a shield over the beat after the catch, a set into the carry
+decided out of it, and every defensive duty over the first beat of a possession.
+The golden is untouched; `tests/attack.test.ts` and `tests/defence.test.ts` pin
+each fade, and one test drives the real loop and finds a throw that left a set.
+
 ### 12.4 Carrier decision (`select.ts`, `values.ts`)
 
 Action set (`ActionKind = shot1 | shot2 | shotTrail | pass | wallPass | dumpToWarden | hold | carry | releaseRecover`), instantiated per candidate: one `pass` per teammate with an open-enough lane, `wallPass` per teammate where a coping reflection point exists (12.5) and the receiver is moving, `shot1/shot2` by release radius (`shotTrail` = shot from offset < −10°), `carry` toward 2–3 candidate points (meet the leading edge at the shelf, step out for two, drive in for one), `hold` (duration up to remaining possession seconds), `releaseRecover` once (§7.3.4, beats a shadowing defender: after success the defender's stand-off resets), `dumpToWarden`.

@@ -5,6 +5,8 @@ import { fixtureRequest } from "./fixtures/teams";
 import { snapshotOf } from "../src/engine/live";
 import { resolveRuleset } from "../src/engine/ruleset";
 import { PASS_MAX_M, STRIP_RANGE } from "../src/engine/positional/constants";
+import { createLiveMatch } from "../src/engine/engine";
+import { SET_FADE_SEC, SHIELD_RISE_SEC } from "../src/engine/positional/play";
 import { placeAt } from "../src/engine/positional/movement";
 import { createMatchState } from "../src/engine/positional/setup";
 import { player, type MatchState, type PlayerLive } from "../src/engine/positional/state";
@@ -74,8 +76,12 @@ describe("the carrier", () => {
 		const { state, carrier } = carrying();
 		state.ball = { ...state.ball, kind: "held", by: carrier.id, heldSinceT: state.t - 1, steps: 0, releaseUsed: false, actionEndT: state.t + 0.8, action: { kind: "hold", untilT: state.t + 0.8, sinceT: state.t - 2 } };
 		carrier.vel = { x: 0, y: 2.5 };
-		expect(actor(state, carrier).action).toBe("set");
-		expect(actor(state, carrier).engage!.weight, "a running hold is a carry with the set fading in as he stops").toBeLessThan(0.05);
+		expect(actor(state, carrier).action, "a running hold is a hold; the set arrives as he stops").toBe("hold");
+		carrier.vel = { x: 0, y: 0.7 };
+		const slowing = actor(state, carrier);
+		expect(slowing.action).toBe("set");
+		expect(slowing.engage!.weight).toBeGreaterThan(0);
+		expect(slowing.engage!.weight).toBeLessThan(1);
 	});
 
 	it("shields the ball from a defender inside a stride of him, whatever he was doing", () => {
@@ -90,7 +96,7 @@ describe("the carrier", () => {
 		// The shield outranks the set and the carry: the ball is protected first.
 		state.ball = { ...state.ball, kind: "held", by: carrier.id, heldSinceT: state.t - 1, steps: 0, releaseUsed: false, actionEndT: state.t + 0.8, action: { kind: "hold", untilT: state.t + 0.8, sinceT: state.t - 2 } };
 		expect(actor(state, carrier).action).toBe("shield");
-		state.ball.action = { kind: "carry", target: { x: 0, y: 0 }, stepsBudget: 4, startPos: { ...carrier.pos } };
+		state.ball.action = { kind: "carry", target: { x: 0, y: 0 }, stepsBudget: 4, startPos: { ...carrier.pos }, sinceT: state.t - 1, fromSet: 0 };
 		expect(actor(state, carrier).action).toBe("shield");
 	});
 
@@ -157,5 +163,80 @@ describe("the carrier's teammates", () => {
 		expect(["idle", "run", "mark", "close"], "the defence keeps its own words").toContain(actor(state, defender).action);
 		state.ball = { kind: "ground", pos: { x: 0, y: 5 }, vel: { x: 0, y: 0 }, lastTouch: receiver.id, lastTouchSide: "away", sinceT: state.t, fromSpout: null, decel: 1, origin: "loose" };
 		expect(actor(state, receiver).action, "no carrier, nobody to show to").toBe("idle");
+	});
+});
+
+describe("nothing on an attacker switches on the frame the ball changes hands", () => {
+	// Every weight above fades over metres. These fade over time, at the seams the metres
+	// cannot see: the catch, the release, the decision. Before them a receiver's hands
+	// went up on the frame a teammate caught the ball and down on the frame he threw it,
+	// a carrier answered a presser already on him in one tick, and a set carrier's
+	// cocked ball dropped to the cradle on the frame the carry was decided.
+	it("a receiver's hands come up over the first beat of the possession", () => {
+		const { state } = carrying();
+		const receiver = slotOf(state, "away", "S1");
+		placeAt(receiver, 10, 30);
+		receiver.mode = "formation";
+		state.ball = { ...state.ball, kind: "held", by: slotOf(state, "away", "R").id, heldSinceT: state.t - 0.1, steps: 0, releaseUsed: false, actionEndT: null, action: null };
+		const rising = actor(state, receiver);
+		expect(rising.action).toBe("show");
+		expect(rising.engage!.weight).toBeGreaterThan(0);
+		expect(rising.engage!.weight).toBeLessThan(1);
+	});
+
+	it("and come down over the beat after the release, played against where it left from", () => {
+		const { state, carrier } = carrying();
+		const receiver = slotOf(state, "away", "S1");
+		placeAt(receiver, 10, 30);
+		receiver.mode = "formation";
+		const from = { ...carrier.pos };
+		const flight = (releaseT: number) => {
+			state.ball = { kind: "flight", by: carrier.id, side: "away", purpose: "pass", from, to: { x: 0, y: 12 }, releaseT, arriveT: releaseT + 1, intended: slotOf(state, "away", "S2").id, copingBearing: null, resolution: { kind: "pass", receiver: slotOf(state, "away", "S2").id, distanceM: 5 } };
+		};
+		flight(state.t - 0.1);
+		const fading = actor(state, receiver);
+		expect(fading.action).toBe("show");
+		expect(fading.engage?.at).toEqual(from);
+		expect(fading.engage!.weight).toBeGreaterThan(0);
+		expect(fading.engage!.weight).toBeLessThan(1);
+		expect(actor(state, carrier).action, "the thrower is throwing").toBe("pass");
+		flight(state.t - 0.6);
+		expect(actor(state, receiver).action).toBe("idle");
+	});
+
+	it("a carrier answers a presser already on him over a beat, not a tick", () => {
+		const { state, carrier } = carrying();
+		placeAt(slotOf(state, "home", "P1"), 9 - STRIP_RANGE * 0.8, 0);
+		state.ball = { ...state.ball, kind: "held", by: carrier.id, heldSinceT: state.t - SHIELD_RISE_SEC / 2, steps: 0, releaseUsed: false, actionEndT: null, action: null };
+		const answering = actor(state, carrier);
+		expect(answering.action).toBe("shield");
+		expect(answering.engage!.weight).toBeGreaterThan(0.2);
+		expect(answering.engage!.weight).toBeLessThan(0.8);
+	});
+
+	it("a set fades into the carry decided out of it", () => {
+		const { state, carrier } = carrying();
+		const carry = (sinceT: number) => { state.ball = { ...state.ball, kind: "held", by: carrier.id, heldSinceT: state.t - 2, steps: 0, releaseUsed: false, actionEndT: null, action: { kind: "carry", target: { x: 0, y: 0 }, stepsBudget: 4, startPos: { ...carrier.pos }, sinceT, fromSet: 1 } }; };
+		carry(state.t - SET_FADE_SEC / 2);
+		const leaving = actor(state, carrier);
+		expect(leaving.action).toBe("set");
+		expect(leaving.engage!.weight).toBeGreaterThan(0.2);
+		expect(leaving.engage!.weight).toBeLessThan(0.8);
+		carry(state.t - SET_FADE_SEC * 2);
+		expect(actor(state, carrier).action).toBe("carry");
+	});
+
+	it("a release remembers the play it left", () => {
+		// Through the real loop: a match in which at least one throw leaves a set carrier.
+		const live = createLiveMatch(fixtureRequest("release-play"), new Rng("release-play"));
+		let fromSet = 0, stamped = 0;
+		for (let t = 0; t < 120; t += 0.1) {
+			const frame = live.advanceTo(t);
+			const flight = frame.snapshot.ball.flight;
+			if (flight?.releasePlay) { stamped++; fromSet = Math.max(fromSet, flight.releasePlay.set); }
+			if (frame.result) break;
+		}
+		expect(stamped).toBeGreaterThan(0);
+		expect(fromSet, "some throw left a set carrier").toBeGreaterThan(0.5);
 	});
 });

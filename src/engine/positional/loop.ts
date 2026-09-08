@@ -86,6 +86,7 @@ import { exclusionLength, recordFoul, removeFromPitch, rulingContext } from "./f
 import { markerOf, refreshMarks } from "./marks";
 import { assignTargets, integrateMovement, placeAt, startGateTransition } from "./movement";
 import { observePossessionEnd, observeTick, observeTurnEnd } from "./observe";
+import { carrierPlay, type CarrierPlay } from "./play";
 import { advanceProcedure, finishStillShot, freePass, nearestOf, reenter, spin, startInterval, stillShot, stillShooter } from "./restarts";
 import { TURN_INTERVAL_SEC } from "./procedureConstants";
 import { rosterTick, shootoutNominees } from "./roster";
@@ -653,12 +654,16 @@ export class MatchLoop {
 			}
 			return;
 		}
+		// The play the carrier is leaving, read before the hold is cleared: what the
+		// presentation draws the next action starting from. Nothing here decides.
+		let leaving: CarrierPlay | null = null;
 		if (b.action?.kind === "hold" && s.t >= b.action.untilT - 1e-9) {
+			leaving = carrierPlay(s, c);
 			b.action = null;
 			b.actionEndT = null;
 		}
 		if (b.action === null && s.t >= c.reactUntilT - 1e-9) {
-			this.execute(c, decide(s, c, this.rng));
+			this.execute(c, decide(s, c, this.rng), leaving ?? carrierPlay(s, c));
 			return;
 		}
 		// Strip pressure over the tick.
@@ -674,17 +679,18 @@ export class MatchLoop {
 		}
 	}
 
-	private execute(c: PlayerLive, d: Decision): void {
+	private execute(c: PlayerLive, d: Decision, play: CarrierPlay): void {
 		const s = this.state;
 		if (s.ball.kind !== "held") return;
 		const b = s.ball;
+		const releasePlay = { set: play.set, shield: play.shield };
 		switch (d.kind) {
 			case "hold":
 				b.action = { kind: "hold", untilT: d.untilT, sinceT: s.t };
 				b.actionEndT = d.untilT;
 				return;
 			case "carry":
-				b.action = { kind: "carry", target: d.target, stepsBudget: s.rs.possessionSteps - b.steps, startPos: { ...c.pos } };
+				b.action = { kind: "carry", target: d.target, stepsBudget: s.rs.possessionSteps - b.steps, startPos: { ...c.pos }, sinceT: s.t, fromSet: play.set };
 				b.actionEndT = null;
 				c.mode = "carry";
 				c.target = d.target;
@@ -695,15 +701,15 @@ export class MatchLoop {
 				s.ball = {
 					kind: "flight", purpose: "recover", by: c.id, side: c.side,
 					from: { ...c.pos }, to: { ...c.pos }, releaseT: s.t, arriveT: s.t + 0.85,
-					intended: c.id, copingBearing: null, resolution: { kind: "recover", player: c.id },
+					intended: c.id, copingBearing: null, resolution: { kind: "recover", player: c.id }, releasePlay,
 					trajectory: [trajectorySegment(c.pos, c.pos, s.t, s.t + 0.43, HAND_HEIGHT, BALL_RADIUS), trajectorySegment(c.pos, c.pos, s.t + 0.43, s.t + 0.85, BALL_RADIUS, 0.75)],
 				};
 				return;
 			case "pass":
-				this.releasePass(c, d.to, d.wall);
+				this.releasePass(c, d.to, d.wall, releasePlay);
 				return;
 			case "shot":
-				this.releaseShot(c);
+				this.releaseShot(c, releasePlay);
 				return;
 		}
 	}
@@ -738,7 +744,7 @@ export class MatchLoop {
 		return { legs, copingBearing };
 	}
 
-	private releasePass(c: PlayerLive, to: PlayerLive, wall: { point: Vec2; bearing: number; legs: [number, number] } | null): void {
+	private releasePass(c: PlayerLive, to: PlayerLive, wall: { point: Vec2; bearing: number; legs: [number, number] } | null, releasePlay: { set: number; shield: number }): void {
 		const s = this.state;
 		if (wall) wall = { ...wall, point: vecOf({ r: s.rs.pitchRadiusM - BALL_RADIUS, bearing: wall.bearing }) };
 		const legs = wall ? wall.legs : null;
@@ -775,6 +781,7 @@ export class MatchLoop {
 			copingBearing: wall ? (thrown.copingBearing ?? wall.bearing) : null,
 			hands: passHands(s, c, to, s.t, (d) => laneReactionSec(d.attrs)),
 			resolution: { kind: "pass", receiver: to.id, distanceM },
+			releasePlay,
 		};
 		constrainFlight(s);
 		c.mode = "formation";
@@ -785,7 +792,7 @@ export class MatchLoop {
 
 	// --- shots -------------------------------------------------------------------
 
-	private releaseShot(c: PlayerLive): void {
+	private releaseShot(c: PlayerLive, releasePlay: { set: number; shield: number }): void {
 		const s = this.state;
 		const cp = polarOf(c.pos);
 		const offset = offsetFromHeading(cp.bearing, s.heading, s.dir);
@@ -848,6 +855,7 @@ export class MatchLoop {
 			arriveT: seg.endT,
 			trajectory: [seg],
 			intended: null,
+			releasePlay,
 			copingBearing: null,
 			hands: shotHands(
 				s,

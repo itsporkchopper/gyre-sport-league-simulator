@@ -534,3 +534,80 @@ engine. The joint-speed and self-intersection sweeps in
 `tests/locomotion.test.ts` run over the six new clips; the roll's first shape
 failed both, with the hand through the folded trunk and a forty-eight metre a
 second frame, and moving the follow-through beside the hip cleared both.
+
+## Ninth correction pass: smooth, fluid, alive (2026-09-08)
+
+The nine words landed as poses, and a pose landed is a pose switched on. Three
+things were wrong with how they moved, and all three were about time rather
+than shape.
+
+**The seams.** Every weight faded over the metres of approach and switched at
+the instants the ball changed hands: a receiver's hands went up on the frame a
+teammate caught the ball and down on the frame he threw it; a carrier answered
+a presser already standing on him in one tick; a set carrier's cocked ball
+dropped to the chest cradle on the frame the carry was decided; a marker who was
+already at his stand-off took the stance on the tick the possession began; and
+every throw started from a chest cradle whatever the carry had been doing, so a
+shooter set for half a second with the ball at his shoulder threw from the chest.
+The engine now owns the carrier's play (`positional/play.ts`): how set and how
+shielded he is, off the hold's `sinceT`, the carry's `sinceT` and `fromSet`, the
+catch's `heldSinceT` and the press's own search. The loop stamps it on every
+flight it makes (`releasePlay`) and every carry it starts, and `live.ts` fades
+every word over the beat either side of its seam. The golden is untouched.
+
+**The arrival.** One weight, spent evenly, is a statue being lowered into
+place. The rig now spends it as three curves: the hands lead
+(`smoothstep(w, 0, .72)` plus a four per cent overshoot that peaks two thirds of
+the way in and is gone at one), the trunk follows (`.10..86`), the hips arrive
+last (`.22..1`); every share is taken at the depth that part of the body is at,
+and all three are exactly 0 at 0 and 1 at 1, so the bystander and the held
+stance are what they were. Measured at forty per cent of the engagement, the
+hands are more than fifteen points ahead of the hips on every word.
+
+**The hold.** A stance held was a stance frozen, the only movement in it the
+bystander's own slow sway. `alive` is the sum of the shares that hold a stance,
+gated off movement and the air, and it drives a bob of six to nine millimetres
+at 4.4 rad/s, a weight rock foot to foot at 1.35 rad/s with the pelvis rolling
+a degree into it, and a pulse at 2.3 rad/s that drifts a guard's hands, pumps
+a set shooter's ball two centimetres, works a shield's guard arm and pushes a
+receiver's shown hands three centimetres toward the carrier; a cutting
+receiver's raised hand pumps on the breath the gait is locked to. All at the
+athlete's own tempo and phase, like the breathing, so fourteen of them do not
+bob in chorus.
+
+**The throw from a set.** The flight's `releasePlay.set` reaches the rig as
+`releaseSet`. The carry offset a throw fades out over its launch is now the
+cocked one, so the throwing hand leaves from where the set had the ball rather
+than jumping to the cradle first; and the set's stagger and trunk are the base
+the throw is taken from -- the throw adds no stagger of its own on top, and the
+set's is let go over the whole throw -- so the feet close a base rather than
+sliding one shut in the recovery. The first shape of this faded the set over the
+launch and stacked the two fades at the recovery: twenty-five millimetres of
+foot a frame. Absent, a throw is exactly the throw it was.
+
+The `setShot` clip, which is the first clip to run a carry INTO a throw, found
+three seams every throw in the broadcast had and no clip had ever crossed. The
+throwing elbow began on the throw's own pole -- up and out -- while the carry
+had it down and in, so it flipped a third of a metre on the release frame
+(forty-one metres a second); it now leaves the carry's pole over the launch.
+The throwing hand began the throw at a fist with a different wrist roll from
+the carry's grip -- eleven degrees of wrist in one frame -- and now opens from
+the carry's own grip; the free hand, which had the ball too, lets go of its
+grip over the launch instead of on the release frame. And at the end of the
+window, when the engine hands the athlete back, the look at the play took the
+head at full weight on the frame the word changed -- seven hundred and sixty
+degrees a second of neck -- so the same look is now blended in over the throw's
+own recovery.
+
+**Contracts.** `tests/rig.test.ts` "a stance arrives in sequence and is held
+alive": on the defence and the attack alike the hands are ahead of the hips at
+forty per cent; the hands overshoot between two and twelve per cent and settle;
+every held stance bobs (more than a bystander, under three centimetres), rocks
+and drifts, a set pumps the ball, a bystander does not; a throw from a set
+leaves from within five centimetres of the set's hand and more than fifteen
+from the cradle's, on the set's stagger, with no hand frame worse than the
+cradle throw's and no foot frame over twelve millimetres, and is the plain
+throw by the end. The engagement sweep bound moved from 2.5 to 3 cm a step,
+because the hands now lead it. `tests/attack.test.ts` and `tests/defence.test.ts`
+pin every time fade, and one test drives the real loop and finds a throw that
+left a set. The sweeps run over the `setShot` clip.

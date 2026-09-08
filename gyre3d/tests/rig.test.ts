@@ -437,9 +437,10 @@ describe("defending", () => {
    for (let w = 1; w <= 100; w++) {
     const now = still(action, at, w / 100);
     // A hand goes from the hip to overhead across the sweep, so a hundredth of it is
-    // a centimetre and a half; the engine spends the sweep over two and a half metres
-    // of approach, which at a sprint is still six milliseconds a step.
-    expect(apart(now, previous), `${action} at ${w}%`).toBeLessThan(.025);
+    // a centimetre and a half -- two and a half now that the hands lead the arrival;
+    // the engine spends the sweep over two and a half metres of approach, which at a
+    // sprint is still six milliseconds a step.
+    expect(apart(now, previous), `${action} at ${w}%`).toBeLessThan(.03);
     previous = now;
    }
   }
@@ -555,7 +556,7 @@ describe("attacking", () => {
    let previous = still(action, at, 0);
    for (let w = 1; w <= 100; w++) {
     const now = still(action, at, w / 100);
-    expect(apart(now, previous), `${action} at ${w}%`).toBeLessThan(.025);
+    expect(apart(now, previous), `${action} at ${w}%`).toBeLessThan(.03);
     previous = now;
    }
   }
@@ -564,6 +565,80 @@ describe("attacking", () => {
   const carry = (weight: number) => solvePose({ id: "player-a", time: 0, speed: 4, distance: 1.3, action: "shield", ball: BALL, ...(weight > 0 ? { engage: { at: PRESSER, weight } } : {}) });
   expect(carry(1).feet.map(f => f.toArray())).toEqual(carry(0).feet.map(f => f.toArray()));
   expect(Math.sign(carry(1).carry!.x), "and still takes the ball away from him").toBe(-Math.sign(PRESSER.x));
+ });
+});
+
+describe("a stance arrives in sequence and is held alive", () => {
+ // The engine fades one weight over the metres of approach; the body does not arrive
+ // as one piece, and a stance held is not a stance frozen. Both the defence and the
+ // attack read the same three curves off the one weight and the same slow oscillators.
+ const MAN = new Vector3(0, 0, -2.2), PRESSER = new Vector3(.35, 0, -.9), KEEP = new Vector3(0, 0, -9), CARRIER = new Vector3(-3, 0, -4);
+ const BALL = new Vector3(0, 1.7, 0);
+ const at = (action: "mark" | "guard" | "shield" | "set" | "show" | "idle" | "hold", target: Vector3, weight: number, time = 0) =>
+  solvePose({ id: "player-a", time, speed: 0, distance: 0, action, ...(weight > 0 ? { engage: { at: target, weight } } : {}),
+   ...(action === "shield" || action === "set" || action === "hold" ? { ball: BALL } : {}), lookAt: target.clone().setY(1.6) });
+ const frac = (a: number, from: number, to: number) => (a - from) / (to - from);
+ it("the hands lead and the hips follow, on the defence and the attack alike", () => {
+  for (const [action, target, rest] of [["mark", MAN, "idle"], ["guard", KEEP, "idle"], ["show", CARRIER, "idle"], ["shield", PRESSER, "hold"]] as const) {
+   const off = at(rest, target, 0), on = at(action, target, 1), half = at(action, target, .4);
+   const handRise = frac(half.hands[0]!.y + half.hands[1]!.y, off.hands[0]!.y + off.hands[1]!.y, on.hands[0]!.y + on.hands[1]!.y);
+   const hipSink = frac(half.pelvis.y, off.pelvis.y, on.pelvis.y);
+   expect(Math.abs(hipSink), `${action}: the hips have started`).toBeGreaterThan(.02);
+   expect(handRise, `${action}: the hands are ahead of the hips`).toBeGreaterThan(hipSink + .15);
+  }
+ });
+ it("the hands overshoot a little on the way in and settle", () => {
+  const off = at("idle", MAN, 0), on = at("mark", MAN, 1);
+  let peak = 0;
+  for (let w = .3; w <= .95; w += .01) {
+   const p = at("mark", MAN, w);
+   peak = Math.max(peak, frac(p.hands[0]!.y + p.hands[1]!.y, off.hands[0]!.y + off.hands[1]!.y, on.hands[0]!.y + on.hands[1]!.y));
+  }
+  expect(peak).toBeGreaterThan(1.02);
+  expect(peak).toBeLessThan(1.12);
+ });
+ it("a held stance bobs, rocks and drifts, and a bystander does not", () => {
+  const travel = (action: "mark" | "guard" | "set" | "show" | "shield" | "idle", target: Vector3, weight: number) => {
+   const frames = Array.from({ length: 121 }, (_, f) => at(action, target, weight, f / 30));
+   const range = (pick: (p: typeof frames[number]) => number) => Math.max(...frames.map(pick)) - Math.min(...frames.map(pick));
+   return { hip: range(p => p.pelvis.y), side: range(p => p.pelvis.x), hand: range(p => p.hands[1]!.distanceTo(p.pelvis)) };
+  };
+  const still = travel("idle", MAN, 0);
+  for (const [action, target] of [["mark", MAN], ["guard", KEEP], ["shield", PRESSER], ["show", CARRIER]] as const) {
+   const t = travel(action, target, 1);
+   expect(t.hip, `${action} bobs`).toBeGreaterThan(still.hip + .003);
+   expect(t.hip, `${action} does not hop`).toBeLessThan(.03);
+   expect(t.side, `${action} rocks`).toBeGreaterThan(still.side + .01);
+   expect(t.hand, `${action} hands drift`).toBeGreaterThan(.010);
+  }
+  const set = travel("set", KEEP, 1), hold = travel("hold", KEEP, 0);
+  expect(set.hand, "a set pumps the ball").toBeGreaterThan(hold.hand + .012);
+ });
+ it("a throw from a set starts from the cocked ball, and hands the base to the throw", () => {
+  const set = at("set", KEEP, 1);
+  const release = (releaseSet: number | undefined, age: number) => solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action: "shot", actionTime: age,
+   releaseOrigin: BALL.clone(), releaseDirection: new Vector3(0, .3, -1).normalize(), ...(releaseSet !== undefined ? { releaseSet } : {}) });
+  const from = release(1, 0), cradle = release(undefined, 0);
+  const hand = carrySide("player-a") > 0 ? 1 : 0;
+  expect(from.hands[hand]!.distanceTo(set.hands[hand]!), "the throwing hand leaves from where the set had it").toBeLessThan(.05);
+  expect(from.hands[hand]!.distanceTo(cradle.hands[hand]!), "which is not the cradle").toBeGreaterThan(.15);
+  expect(Math.abs(from.feet[0]!.z - from.feet[1]!.z), "on the set's stagger").toBeCloseTo(Math.abs(set.feet[0]!.z - set.feet[1]!.z), 2);
+  expect(release(0, 0)).toEqual(cradle);
+  // And the hand-over is a movement, not a switch: no frame of it jumps further than
+  // the same throw from the cradle already does, and the feet do not jump at all.
+  const jumps = (releaseSet: number | undefined) => {
+   let hand = 0, foot = 0, previous = release(releaseSet, 0);
+   for (let f = 1; f <= 42; f++) {
+    const now = release(releaseSet, f / 120);
+    hand = Math.max(hand, ...now.hands.map((h, i) => h.distanceTo(previous.hands[i]!)));
+    foot = Math.max(foot, ...now.feet.map((h, i) => h.distanceTo(previous.feet[i]!)));
+    previous = now;
+   }
+   return { hand, foot };
+  };
+  expect(jumps(1).hand).toBeLessThan(jumps(undefined).hand + .012);
+  expect(jumps(1).foot).toBeLessThan(.012);
+  expect(Math.max(...release(1, .35).hands.map((h, i) => h.distanceTo(release(undefined, .35).hands[i]!))), "and is gone by the end of the throw").toBeLessThan(.005);
  });
 });
 

@@ -48,6 +48,8 @@ export interface CarryPlay {
 	shield?: { away: number; weight: number };
 	/** How set the carrier is: how far the ball has come up to the throwing shoulder. */
 	cock?: number;
+	/** Metres the cocked ball is pumped above its rest, applied with `cock`. */
+	pump?: number;
 }
 
 /** -1 carries on the left, +1 on the right. Deterministic per athlete, like the gait phase. */
@@ -81,7 +83,7 @@ export function carryFrame(id: string, ball: V, speed: number, gather = 1, play?
 		M.lerp(CRADLE.rise, TUCKED.rise, tuck),
 		M.lerp(CRADLE.ahead, TUCKED.ahead, tuck))
 		.lerp(new V(side * SHIELDED.lateral, SHIELDED.rise, SHIELDED.ahead), shield)
-		.lerp(new V(carrySide(id) * COCKED.lateral, COCKED.rise, COCKED.ahead), cock)
+		.lerp(new V(carrySide(id) * COCKED.lateral, COCKED.rise + (play?.pump ?? 0), COCKED.ahead), cock)
 		.multiplyScalar(settle);
 	const off = ball.clone().add(offset).sub(SKULL), room = off.length();
 	if (room < SKULL_ROOM) {

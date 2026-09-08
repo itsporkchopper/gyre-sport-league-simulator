@@ -58,6 +58,7 @@ export const CLIPS: Record<string, Clip> = {
  highGather: { ...actions.hold, label: "High gather", duration: 1, description: "Gather from 1.875 m, matching the high-ball case found in recorded matches." },
  jab: { ...actions.shot, label: "Jab (one point)", description: "A one-point shot from four metres (8.4): a straight push from the chest, the trunk barely in it and the hand stopping short. The published trajectory's range is what tells a jab from a lob; the word is the same." },
  lob: { ...actions.shot, label: "Lob (two points)", description: "A two-point shot from thirteen metres (8.4): the slight upward release with the flat-ish arc, finishing tall with the hand up and out along it and the eyes following the ball over. Same word, same release, different range." },
+ setShot: { ...actions.shot, label: "Shot from a set", duration: 2.2, description: "A carrier who gets set and then shoots: the set arrives over the first half second, the ball is pumped at the shoulder while he waits, and at 1.2 s the shot leaves from where the set had the ball. The base he set in is the base he throws from, and it is let go over the throw. Before this the throw started from a chest cradle he was never in." },
  contest: { label: "Contest a ball in flight", action: "idle", speed: 0, duration: 1,
   description: "A ball crossing the athlete at head height, half a metre to one side, arriving at .5 s. The hands go up to meet it and come down after it, read off the published trajectory rather than off the engine's ruling -- which is the only anticipation the engine makes possible, and the reason nobody on the floor used to react to a ball in the air at all." },
  contestRun: { label: "Contest on the move", action: "run", speed: 4, duration: 1,
@@ -117,6 +118,24 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
  }
  // The attack the engine names. The shield and the set hold the ball; the show and the
  // cut are played against a carrier who has it, so the ball is drawn in his hands.
+ if (clipId === "setShot") {
+  const keep = new Vector3(0, 0, -9);
+  if (time < 1.2) {
+   input.action = "set"; input.actionTime = undefined;
+   input.engage = { at: keep, weight: M.smoothstep(time, 0, .5) };
+   input.lookAt = keep.clone().setY(1.5);
+   ball = new Vector3(0, BALL_HAND_HEIGHT, 0); held = true;
+  } else {
+   const age = time - 1.2;
+   input.action = age >= .35 ? "idle" : "shot"; input.actionTime = age;
+   input.releaseOrigin = new Vector3(0, BALL_HAND_HEIGHT, 0); input.releaseDirection = new Vector3(0, .3, -1).normalize();
+   input.releaseRange = 9; input.releaseSet = 1;
+   ball = new Vector3(0, BALL_HAND_HEIGHT + age * 2.6 - 4.9 * age * age, -age * 8);
+   input.lookAt = ball;
+  }
+  if (held) input.ball = ball;
+  return { input, ball, held };
+ }
  if (clip.action === "shield" || clip.action === "set") {
   const at = clip.action === "shield" ? new Vector3(.35, 0, -.9) : new Vector3(0, 0, -9);
   input.engage = { at, weight: M.smoothstep(time, 0, clip.action === "shield" ? .8 : .5) };
@@ -159,11 +178,12 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
  return { input, ball, held };
 }
 
-export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","jab","lob","releaseRecover","block","strip","lowGather","wideGather","highGather"].includes(id);
+export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","jab","lob","setShot","releaseRecover","block","strip","lowGather","wideGather","highGather"].includes(id);
 export const clipDuration = (id:string,speed:number) => loops(id) && speed>.01 ? 4*gaitProfile(speed).stride/speed : CLIPS[id]!.duration;
 export function keyframes(id:string,speed:number,player=""):{label:string;time:number}[] {
  if(id in SCENARIOS)return [{label:"Start",time:0},{label:"Build / enter",time:2},{label:"Cruise / exit",time:4},{label:"Settle",time:6},{label:"Finish",time:8}];
  if(id.endsWith("Gather")) return [{label:"Contact",time:0},{label:"Absorb",time:BALL_GATHER_SECONDS*.4},{label:"Hold",time:BALL_GATHER_SECONDS}];
+ if(id==="setShot") return [{label:"Arriving",time:.25},{label:"Set",time:.9},{label:"Release",time:1.2},{label:"Follow-through",time:1.32},{label:"Ready",time:1.55}];
  if(["pass","wallPass","shot","jab","lob","releaseRecover"].includes(id)) return [{label:"Release",time:0},{label:"Follow-through",time:.12},{label:"Recover",time:.25},{label:"Ready",time:.35}];
  if(id==="block") return [{label:"Contact",time:0},{label:"Recoil",time:.1},{label:"Ready",time:.25}];
  if(id==="strip") return [{label:"Taken",time:0},{label:"Lunge",time:.10},{label:"Pull-in",time:.22},{label:"Carry",time:.35}];

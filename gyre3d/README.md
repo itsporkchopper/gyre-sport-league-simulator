@@ -120,9 +120,10 @@ SPEED=7 node tests/pose.mjs steadyRun side 1.20 1.34   # one clip, one angle, ti
 frame is a query string. The default is a contact sheet of the poses a rig gets
 wrong: the stride at three speeds, both ends of a throw, a carry, a slide, a
 block, the top of a leap, the five defensive duties (a mark, a close-out, a
-press, the Warden set, a strip) and the four attacking ones (a shield, a set, a
-show, a cut) with the jab, the lob and the roll, each from the angle that shows
-what it does. Nothing
+press, the Warden set, a strip), the four attacking ones (a shield, a set, a
+show, a cut) with the jab, the lob and the roll, and the arrivals: a mark and a
+shield part-way in, and a shot taken from a set either side of the release, each
+from the angle that shows what it does. Nothing
 in the test suite could see geometry, so a knee through a shin, a seam opening at
 the waist or a leap with the arms eight degrees above the horizontal passed every
 assertion in it -- all three of those were found this way. Three contracts now hold
