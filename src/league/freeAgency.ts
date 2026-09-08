@@ -3,17 +3,23 @@
  *
  * A multi-round sealed-bid market: every unsigned player asks a price from
  * his value, CPU clubs with room and a need bid up to it (a premium at their
- * weakest role), the player takes the most appealing offer (money, plus a
- * pull toward stronger clubs, plus a little taste on his own fork), and an
- * unsigned ask decays each round. The human club's offers enter the same
- * scoring. After the last round every club short of the roster floor or the
- * payroll floor fills up on minimum deals, deterministically.
+ * weakest role), the player takes the most appealing offer, and an unsigned
+ * ask decays each round. The human club's offers enter the same scoring.
+ * After the last round every club short of the roster floor or the payroll
+ * floor fills up on minimum deals, deterministically.
+ *
+ * What makes an offer appealing lives in `appeal.ts`, which also carries the
+ * three things this market used not to know about: the club the player has
+ * just left, whether a club has won anything lately, and who would coach him.
+ * The winning breakdown comes back with the outcome so a human GM who is
+ * outbid is told what actually beat him.
  */
 
 import type { Rng } from "../rng/Rng";
 import { labels } from "../rng/labels";
 import { teamStrength } from "../team/strength";
-import { CONTRACT_YEARS_MAX, FA_ASK_DECAY, FA_CONTEND_STARTER_PREMIUM, FA_NEED_PREMIUM, FA_PREF_NOISE_SD, FA_PREF_OPPORTUNITY, FA_PREF_TEAM_STRENGTH, FA_ROUNDS, REBUILD_FA_MAX_AGE, SPEND_SWING } from "./constants";
+import { CONTRACT_YEARS_MAX, FA_ASK_DECAY, FA_CONTEND_STARTER_PREMIUM, FA_NEED_PREMIUM, FA_PREF_NOISE_SD, FA_ROUNDS, REBUILD_FA_MAX_AGE, SPEND_SWING } from "./constants";
+import { appealOf, clubPrestige, coachDraw, decidingTerm, incumbentOf, type AppealBreakdown } from "./appeal";
 import { horizonValue } from "./value";
 import { canSign, capSpace, makeContract, payroll } from "./contracts";
 import { addToRoster, freeAgentIds, isHuman, teamOf } from "./roster";
@@ -37,6 +43,8 @@ export interface FaOfferOutcome {
 	reason?: string;
 	contract?: Contract;
 	signedWith?: string;
+	/** What decided it, when a player chose between offers. */
+	because?: string;
 }
 
 export interface FaRoundResult {
@@ -79,6 +87,7 @@ interface Bid {
 	amount: number;
 	years: number;
 	appeal: number;
+	breakdown?: AppealBreakdown;
 }
 
 /** Would this player start for the club at his best role? */
@@ -132,6 +141,12 @@ export const runFaRound = (state: LeagueState, progress: FaProgress, humanOffers
 	const signings: FaSigning[] = [];
 	const strengths = new Map(state.teamIds.map((t) => [t, state.teams[t]!.roster.length >= 7 ? teamStrength(teamOf(state, t)) : 0]));
 	const meanStrength = [...strengths.values()].reduce((s, x) => s + x, 0) / Math.max(1, strengths.size);
+	// Prestige and coaching are read as deviations from the league, exactly as
+	// strength already was, so neither can lift every offer in the market at once.
+	const prestige = new Map(state.teamIds.map((t) => [t, clubPrestige(state, t)]));
+	const meanPrestige = [...prestige.values()].reduce((s, x) => s + x, 0) / Math.max(1, prestige.size);
+	const draws = new Map(state.teamIds.map((t) => [t, coachDraw(state, t)]));
+	const meanDraw = [...draws.values()].reduce((s, x) => s + x, 0) / Math.max(1, draws.size);
 	const humanBy = new Map(humanOffers.map((o) => [o.playerId, o]));
 	const humanId = state.config.humanTeamId;
 
@@ -194,10 +209,21 @@ export const runFaRound = (state: LeagueState, progress: FaProgress, humanOffers
 			continue;
 		}
 		const rng = root.fork(labels.fa(season, round, pid));
+		const incumbent = incumbentOf(state, pid);
 		for (const b of bids.sort((x, y) => idOrder(x.teamId, y.teamId))) {
-			// Money, a pull toward stronger clubs, the chance to start, and taste.
 			const starts = wouldStart.get(b.teamId) ?? startsFor(state, b.teamId, attrs);
-			b.appeal = b.amount + FA_PREF_TEAM_STRENGTH * ((strengths.get(b.teamId) ?? meanStrength) - meanStrength) + (starts ? FA_PREF_OPPORTUNITY : 0) + rng.gauss(0, FA_PREF_NOISE_SD);
+			const fo = state.teams[b.teamId]?.frontOffice;
+			b.breakdown = appealOf({
+				amount: b.amount,
+				strengthAboveMean: (strengths.get(b.teamId) ?? meanStrength) - meanStrength,
+				starts,
+				...(incumbent && incumbent.teamId === b.teamId ? { incumbentSeasons: incumbent.seasons } : {}),
+				...(incumbent && incumbent.teamId === b.teamId && fo ? { loyaltyLean: fo.loyalty } : {}),
+				prestigeAboveMean: (prestige.get(b.teamId) ?? meanPrestige) - meanPrestige,
+				coachAboveMean: (draws.get(b.teamId) ?? meanDraw) - meanDraw,
+				taste: rng.gauss(0, FA_PREF_NOISE_SD),
+			});
+			b.appeal = b.breakdown.total;
 		}
 		bids.sort((x, y) => y.appeal - x.appeal || idOrder(x.teamId, y.teamId));
 		const winner = bids[0]!;
@@ -207,7 +233,12 @@ export const runFaRound = (state: LeagueState, progress: FaProgress, humanOffers
 		signings.push({ playerId: pid, teamId: winner.teamId, contract, round });
 		if (human) {
 			if (winner.teamId === humanId) humanOutcomes.push({ playerId: pid, status: "won", contract });
-			else humanOutcomes.push({ playerId: pid, status: "outbid", signedWith: winner.teamId, reason: `Signed with ${teamAbbrev(state, winner.teamId)} for ${winner.amount}.` });
+			else {
+				const term = winner.breakdown ? decidingTerm(winner.breakdown) : undefined;
+				const outcome: FaOfferOutcome = { playerId: pid, status: "outbid", signedWith: winner.teamId, reason: `Signed with ${teamAbbrev(state, winner.teamId)} for ${winner.amount}.` };
+				if (term) outcome.because = term.name;
+				humanOutcomes.push(outcome);
+			}
 		}
 	}
 	progress.round += 1;

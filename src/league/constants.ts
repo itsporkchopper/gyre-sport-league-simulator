@@ -439,6 +439,39 @@ export const LOYALTY_PREMIUM = 0.3;
 export const SPEND_SWING = 0.3;
 /** Starting chance a free agent weighs when choosing a club, in value units. */
 export const FA_PREF_OPPORTUNITY = 1.5;
+
+/**
+ * What a free agent weighs besides the cheque.
+ *
+ * The old appeal was money, a pull toward stronger clubs, a starting job, and
+ * taste. Nothing about the club he had just left, nothing about whether it
+ * had ever won anything, nothing about the man who would coach him -- so a
+ * ten-year one-club player walked for half a unit and a perennial champion
+ * recruited no better than the club that finished last.
+ *
+ * All three are priced against `FA_PREF_OPPORTUNITY`, which is the anchor this
+ * scale already had: a starting job is worth 1.5 salary units, so staying
+ * where you are wanted is worth a little less than that, joining a winner a
+ * little less again, and the coach less still. Each is centred on the LEAGUE
+ * -- prestige and coaching are read as deviations from the league mean, the
+ * way club strength already was -- so none of them inflates every offer at
+ * once, and a league with no history yet reproduces the old market exactly.
+ */
+export const FA_PREF_LOYALTY = 1.2;
+export const FA_PREF_WINNING = 1;
+export const FA_PREF_COACH = 0.6;
+
+/** Seasons at a club after which a player is as attached as he is going to get. */
+export const FA_LOYALTY_FULL_SEASONS = 4;
+/** Seasons of club history a free agent looks back over. */
+export const FA_HISTORY_SEASONS = 3;
+/** Season scores behind club prestige: what finishing where is worth to a recruit. */
+export const PRESTIGE_CHAMPION = 1;
+export const PRESTIGE_RUNNER_UP = 0.8;
+export const PRESTIGE_PLAYOFF_BASE = 0.35;
+export const PRESTIGE_PLAYOFF_PER_ROUND = 0.12;
+/** Wins over expectation, per match, at which a coach is as attractive as he gets. */
+export const COACH_DRAW_FULL = 0.15;
 /** Age ceiling a rebuilding club bids on in the open market. */
 export const REBUILD_FA_MAX_AGE = 27;
 /** Matchdays a CPU trade offer to the human club stays open. */
