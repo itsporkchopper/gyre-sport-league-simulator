@@ -27,7 +27,12 @@ const until = async (predicate, timeout = 15000, what = "browser state") => {
 /** What the scorebug reads right now, so a timeout names the state it gave up in. */
 const hudState = page => page.evaluate(() => ["turn", "clock", "phase", "status", "home-score", "away-score"].map(id => `${id}=${document.querySelector(`#${id}`)?.textContent}`).join(" ") + ` scrub=${document.querySelector("#scrubber")?.value}/${document.querySelector("#scrubber")?.max}`);
 try {
-	await until(async () => { if (server.exitCode !== null) throw new Error(serverLog); try { return (await fetch("http://127.0.0.1:4173/")).ok; } catch { return false; } });
+	// Our own server, and no other. With `--strictPort` a taken port makes vite exit,
+	// but a poll of the URL answers first if something else is already listening there
+	// -- a preview left behind by an earlier run -- and the whole suite then tests a
+	// stranger's build. Wait for this process's own banner before touching the port.
+	await until(async () => { if (server.exitCode !== null) throw new Error(`vite preview did not start:\n${serverLog}`); return /127\.0\.0\.1:4173/.test(serverLog); }, 30000, "the preview server's own banner");
+	await until(async () => { try { return (await fetch("http://127.0.0.1:4173/")).ok; } catch { return false; } });
 	browser = await chromium.launch({ headless: true });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 	page.on("pageerror", error => errors.push(error.message));

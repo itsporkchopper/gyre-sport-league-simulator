@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','preview','--host','127.0.0.1','--port','4183','--strictPort'],{stdio:'pipe'});
 let browser;const errors=[];
 try{
+ // Our own server's banner first, not any answer on the port: see browser.mjs.
+ let serverLog='';server.stdout.on('data',c=>{serverLog+=c;});server.stderr.on('data',c=>{serverLog+=c;});
+ for(let i=0;i<300;i++){if(server.exitCode!==null)throw new Error('vite preview did not start:\n'+serverLog);if(/127\.0\.0\.1:4183/.test(serverLog))break;await new Promise(r=>setTimeout(r,100));}
  for(let i=0;i<100;i++){try{if((await fetch('http://127.0.0.1:4183/')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
  browser=await chromium.launch({headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:1000},acceptDownloads:true});page.on('pageerror',e=>errors.push(e.message));
