@@ -74,7 +74,7 @@ export const stepDraft = (state: LeagueState): void => {
 			state.pending = { kind: "draftPick", teamId: slot.teamId, season: d.season, round: slot.round, pick: slot.pick, overall: slot.overall };
 			return;
 		}
-		const pick = cpuPick(root.fork(labels.draftPick(d.season, slot)), state, slot.teamId, left);
+		const pick = cpuPick(root.fork(labels.draftBoard(d.season, slot.teamId)), state, slot.teamId, left);
 		makeDraftPick(state, pick);
 	}
 	finishDraft(state);

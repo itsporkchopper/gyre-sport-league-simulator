@@ -182,9 +182,75 @@ export const DRAFT_AGE_RANGE: readonly [number, number] = [18, 21];
 export const DRAFT_CLASS_PER_TEAM = 3;
 export const DRAFT_ROUNDS = 2;
 export const DRAFT_QUALITY_SD = 0.1;
-/** Lottery weights for the non-playoff clubs, worst record first; clubs beyond the list weigh 1. */
-export const LOTTERY_WEIGHTS: readonly number[] = [14, 14, 14, 12.5, 10.5, 9, 7.5, 6];
-export const LOTTERY_PICKS = 3;
+
+/**
+ * A draft class is not a bell curve.
+ *
+ * Every prospect used to draw `gaussTruncated(1, 0.1, 0.75, 1.25)` from the
+ * same distribution, so no class was ever stronger than another, there was no
+ * top of the board worth tanking for, and the difference between the first
+ * pick and the twentieth was a run of luck rather than a tier. The tiers below
+ * are shaped so the class MEAN is still 1.0 and the overall spread is still
+ * about 0.10 -- the same population, redistributed -- so nothing about league
+ * balance moves; what moves is that a class now has a top of it.
+ *
+ * Shares must sum to 1 and the share-weighted centre must be 1.0
+ * (`draft.test.ts` holds both).
+ */
+export const DRAFT_TIERS: readonly { share: number; center: number; sd: number }[] = [
+	{ share: 0.05, center: 1.24, sd: 0.04 },
+	{ share: 0.15, center: 1.12, sd: 0.04 },
+	{ share: 0.35, center: 1.02, sd: 0.05 },
+	{ share: 0.45, center: 0.92, sd: 0.06 },
+];
+export const DRAFT_QUALITY_RANGE: readonly [number, number] = [0.72, 1.38];
+
+/** How much whole classes differ from one another; drawn once per draft. */
+export const DRAFT_CLASS_STRENGTH_SD = 0.05;
+export const DRAFT_CLASS_STRENGTH_CLAMP = 0.12;
+
+/**
+ * Every class is short of one role and long on another, so the scarcity term
+ * in `cpuPick` measures a shortage that exists rather than one the draw
+ * happened not to produce. Multipliers on the mold weights of the two roles.
+ */
+export const DRAFT_ROLE_SCARCE_MULT = 0.45;
+export const DRAFT_ROLE_GLUT_MULT = 1.8;
+
+/**
+ * A club's view of a prospect.
+ *
+ * `cpuPick` drew its scouting noise from the pick's own stream once per
+ * prospect per call, in list order -- so as prospects came off the board the
+ * noise on everyone left was re-rolled, and a club's opinion of a player
+ * changed with every pick made anywhere in the room. A board is now drawn once
+ * per (club, prospect) and holds for the whole draft, which is what makes a
+ * reach a reach and a bust a bust: a club that over-rates a man over-rates him
+ * when his turn comes.
+ */
+export const DRAFT_BOARD_NOISE_SD = 1.0;
+/**
+ * Lottery odds, generated for however many clubs missed the playoffs.
+ *
+ * The weights were a hard-coded list of eight with "clubs beyond the list
+ * weigh 1", so in a 32-club league every non-playoff club past the eighth
+ * worst had identical odds and there was nothing to separate a bad season from
+ * a catastrophic one. The shape is the same anti-tanking design the list
+ * encoded -- the worst few share the top odds so there is no prize for
+ * finishing last rather than third-last -- expressed as parameters instead.
+ *
+ * At eight entrants this reproduces the old list to within half a point:
+ * 14, 14, 14, 12.0, 10.4, 8.9, 7.7, 6.6 against 14, 14, 14, 12.5, 10.5, 9,
+ * 7.5, 6.
+ */
+export const LOTTERY_FLAT_TOP = 3;
+export const LOTTERY_TOP_WEIGHT = 14;
+export const LOTTERY_DECAY = 0.86;
+export const LOTTERY_MIN_WEIGHT = 1;
+
+/** Picks drawn by lottery, as a share of the entrants; three at the usual eight. */
+export const LOTTERY_PICKS_SHARE = 0.375;
+export const LOTTERY_PICKS_MAX = 4;
 
 // ---------------------------------------------------------------------------
 // Awards and records (RNG-free)

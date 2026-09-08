@@ -325,7 +325,7 @@ export const autoResolvePending = (state: LeagueState): void => {
 			const left = remainingProspects(state);
 			if (left.length === 0) return;
 			const slot = state.pendingDraft?.order.find((o) => o.overall === pending.overall) ?? { round: pending.round, teamId: human };
-			const pick = cpuPick(seasonRng(state).fork(labels.draftPick(pending.season, slot)), state, human, left);
+			const pick = cpuPick(seasonRng(state).fork(labels.draftBoard(pending.season, human)), state, human, left);
 			delete state.pending;
 			makeDraftPick(state, pick);
 			stepDraft(state);

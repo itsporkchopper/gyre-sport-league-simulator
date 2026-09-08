@@ -52,16 +52,26 @@ export const labels = {
 	retire: (season: number, playerId: string): string => `retire:${season}:${playerId}`,
 	growth: (playerId: string): string => `growth:${playerId}`,
 	draftQuality: (playerId: string): string => `draft:quality:${playerId}`,
-	lottery: (season: number): string => `lottery:${season}`,
+	/** The shape of a whole class: how strong it is and which role it is short of. */
+	draftClass: (season: number): string => `draft:class:${season}`,
+	/** Which mold a prospect is cut from, drawn against the class's role mix. */
+	draftMold: (playerId: string): string => `draft:mold:${playerId}`,
 	/**
-	 * A draft slot, keyed on the club whose pick it ORIGINALLY was. Keying on the
-	 * holder collided the moment picks became tradable: a club holding two picks
-	 * in one round forked the same stream twice and made both selections with the
-	 * same scouting noise. (original, round) is unique per draft and does not move
-	 * when the pick changes hands. It takes the whole slot rather than the parts
-	 * so no call site can pass the holder by mistake.
+	 * A club's private board for a draft. Keyed on the club and the draft, NOT
+	 * on the slot, so a club's read of a prospect is the same at pick 1 and pick
+	 * 40 and does not change as the board empties around it.
+	 *
+	 * This replaced a per-slot label keyed on the club whose pick it ORIGINALLY
+	 * was. That key existed because keying on the HOLDER collided the moment
+	 * picks became tradable -- a club holding two picks in one round forked the
+	 * same stream twice and made both selections with identical scouting noise.
+	 * A board keyed on the holder alone has no such collision: two picks in one
+	 * round read the same board, which is the point of a board.
 	 */
-	draftPick: (season: number, slot: { round: number; teamId: string; original?: string }): string => `draft:${season}:${slot.original ?? slot.teamId}:r${slot.round}`,
+	draftBoard: (season: number, teamId: string): string => `draft:board:${season}:${teamId}`,
+	/** One prospect's entry on a club's board; forked from `draftBoard`. */
+	prospect: (playerId: string): string => `prospect:${playerId}`,
+	lottery: (season: number): string => `lottery:${season}`,
 	resign: (season: number, playerId: string): string => `resign:${season}:${playerId}`,
 	fa: (season: number, round: number, playerId: string): string => `fa:${season}:r${round}:${playerId}`,
 	develop: (season: number, playerId: string): string => `dev:${season}:${playerId}`,
