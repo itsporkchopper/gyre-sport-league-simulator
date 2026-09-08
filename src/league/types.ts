@@ -358,7 +358,31 @@ export interface NewsItem {
 	playerIds: string[];
 }
 
-export const LEADER_KEYS = ["points", "scores2", "assists", "intercepts", "strips", "blocks", "stillShotMade", "wardenBlockRate"] as const;
+/**
+ * The leader races. `leaders.ts` carries what each one measures, divides by
+ * and demands as a minimum; this list is only the names, kept here because
+ * `SeasonAwards` and the observation are both keyed by it.
+ */
+export const LEADER_KEYS = [
+	"points",
+	"scores2",
+	"assists",
+	"intercepts",
+	"strips",
+	"blocks",
+	"stillShotMade",
+	"plusMinus",
+	"spoutsCollected",
+	"pointsPerGame",
+	"assistsPerGame",
+	"blocksPerGame",
+	"wardenBlockRate",
+	"conversion2",
+	"coneConversion",
+	"pointsPerShot",
+	"passCompletion",
+	"wallPassCompletion",
+] as const;
 export type LeaderKey = (typeof LEADER_KEYS)[number];
 
 export interface LeaderEntry {

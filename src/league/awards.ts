@@ -14,6 +14,7 @@ import { teamOf } from "./roster";
 import { asPlayerLine } from "./stats";
 import { LEADER_KEYS, type LeaderEntry, type LeaderKey, type LeagueState, type PlayerTotals, type SeasonAwards } from "./types";
 import { wardenBlockRate } from "../stats/derived";
+import { leaderRound, leaderValue } from "./leaders";
 import { attrsOfPlayer } from "../team/generate";
 
 const idOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -30,11 +31,6 @@ export const mvpScore = (t: PlayerTotals, teamWins: number): number =>
 
 export const wardenScore = (t: PlayerTotals): number =>
 	t.blocksAsWarden + 0.5 * t.wardenOnAxisBlocks + 20 * (wardenBlockRate(asPlayerLine(t)) ?? 0) + 0.1 * t.plusMinus;
-
-const leaderValue = (key: LeaderKey, t: PlayerTotals): number | null => {
-	if (key === "wardenBlockRate") return wardenBlockRate(asPlayerLine(t));
-	return t[key];
-};
 
 /** The club a player is credited to: the last one he appeared for this season. */
 const creditedTeam = (state: LeagueState, playerId: string): string => {
@@ -97,7 +93,7 @@ export const computeAwards = (state: LeagueState): SeasonAwards => {
 		const pool = (qualified.length > 0 ? qualified : ids).filter((id) => leaderValue(key, totals[id]!) !== null);
 		leaders[key] = rank(pool, (pid) => leaderValue(key, totals[pid]!) ?? 0)
 			.slice(0, LEADERS_PER_KEY)
-			.map((pid) => ({ playerId: pid, teamId: creditedTeam(state, pid), value: round2(leaderValue(key, totals[pid]!) ?? 0), gp: totals[pid]!.gp }));
+			.map((pid) => ({ playerId: pid, teamId: creditedTeam(state, pid), value: leaderRound(key, leaderValue(key, totals[pid]!) ?? 0), gp: totals[pid]!.gp }));
 	}
 
 	const out: SeasonAwards = { season, mvp, bestWarden, allLeague, leaders };
@@ -106,7 +102,6 @@ export const computeAwards = (state: LeagueState): SeasonAwards => {
 	return out;
 };
 
-const round2 = (x: number): number => Math.round(x * 100) / 100;
 
 /** Finals MVP: the champion's best playoff MVP score. RNG-free. */
 export const finalsMvpOf = (state: LeagueState, champion: string): string | undefined => {

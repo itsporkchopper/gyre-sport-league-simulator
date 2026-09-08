@@ -179,6 +179,8 @@ export interface ObserveOptions {
 	top?: ObsTop;
 	/** Drop fits, attribute detail and per-member season lines. */
 	compact?: boolean;
+	/** Leader races to carry; the default is the headline set, not all eighteen. */
+	leaderKeys?: readonly LeaderKey[];
 }
 
 export interface ObsClock {

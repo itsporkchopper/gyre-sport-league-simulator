@@ -28,11 +28,10 @@ import { capSpace, contractSeasonOf, payroll } from "../contracts";
 import { legalActions as leagueLegalActions } from "../guards";
 import { boxScore as boxOf, draftBoard, freeAgentPool, rosterView, standings as standingsOf, teamOf, upcomingFor, recentFor } from "../queries";
 import { regularSeasonComplete } from "../effects/regularSeason";
+import { COMPACT_LEADER_KEYS, leaderRound, leaderValue, OBSERVED_LEADER_KEYS } from "../leaders";
 import { LEADER_KEYS, type DraftPick, type FrontOffice, type LeaderKey, type LeagueCoach, type LeagueState, type PlayerTotals } from "../types";
 import { bestRole, contractAsk, playerValue, yearsLeft } from "../value";
-import { asPlayerLine } from "../stats";
 import { playerName } from "../support";
-import { wardenBlockRate } from "../../stats/derived";
 import { HINTS } from "./hints";
 import type {
 	BoxLine,
@@ -329,9 +328,7 @@ export const recentOf = (state: LeagueState, teamId: string, n: number): ObsResu
 		return { fixtureId: b.fixtureId, matchday: b.matchday, opponent: home ? b.away : b.home, home, won: pts > oppPts, pts, oppPts, method: b.method };
 	});
 
-const leaderValue = (key: LeaderKey, t: PlayerTotals): number | null => (key === "wardenBlockRate" ? wardenBlockRate(asPlayerLine(t)) : t[key]);
-
-export const leadersOf = (state: LeagueState, n: number, keys: readonly LeaderKey[] = LEADER_KEYS): Partial<Record<LeaderKey, ObsLeader[]>> => {
+export const leadersOf = (state: LeagueState, n: number, keys: readonly LeaderKey[] = OBSERVED_LEADER_KEYS): Partial<Record<LeaderKey, ObsLeader[]>> => {
 	const totals = state.active?.playerTotals ?? {};
 	const minGp = Math.max(1, Math.floor(((state.active?.matchday ?? 1) - 1) * 0.5));
 	const out: Partial<Record<LeaderKey, ObsLeader[]>> = {};
@@ -341,7 +338,7 @@ export const leadersOf = (state: LeagueState, n: number, keys: readonly LeaderKe
 			.filter((id) => leaderValue(key, totals[id]!) !== null)
 			.sort((a, b) => (leaderValue(key, totals[b]!) ?? 0) - (leaderValue(key, totals[a]!) ?? 0) || idOrder(a, b))
 			.slice(0, n)
-			.map((id) => ({ playerId: id, name: state.players[id]?.name ?? id, teamId: state.active?.playerTeams[id]?.at(-1) ?? state.careers[id]?.teamId ?? "", value: r1(leaderValue(key, totals[id]!) ?? 0), gp: totals[id]!.gp }));
+			.map((id) => ({ playerId: id, name: state.players[id]?.name ?? id, teamId: state.active?.playerTeams[id]?.at(-1) ?? state.careers[id]?.teamId ?? "", value: leaderRound(key, leaderValue(key, totals[id]!) ?? 0), gp: totals[id]!.gp }));
 	}
 	return out;
 };
@@ -357,7 +354,7 @@ export const buildObservation = (state: LeagueState, opts: ObserveOptions = {}):
 	if (sections.has("standings")) obs.standings = standingsViewOf(state, opts.fields?.standings);
 	if (sections.has("upcoming")) obs.upcoming = teamId ? upcomingOf(state, teamId, top.upcoming) : [];
 	if (sections.has("recent")) obs.recent = teamId ? recentOf(state, teamId, top.recent) : [];
-	if (sections.has("leaders")) obs.leaders = leadersOf(state, top.leaders, opts.compact ? ["points", "assists", "blocks"] : LEADER_KEYS);
+	if (sections.has("leaders")) obs.leaders = leadersOf(state, top.leaders, opts.leaderKeys ?? (opts.compact ? COMPACT_LEADER_KEYS : OBSERVED_LEADER_KEYS));
 	if (sections.has("freeAgents")) obs.freeAgents = freeAgentsOf(state, top.freeAgents, opts.fields?.freeAgents);
 	if (sections.has("news")) obs.news = state.news.slice(-top.news);
 	if (sections.has("legal")) obs.legalActions = legalActionsOf(state);
