@@ -63,11 +63,12 @@ score = -FORMATION_PULL * (delta / tolDeg)^2
   fails `laneClearsKeep`, or when any opponent lies within `LANE_WIDTH_M` of
   it between the endpoints. With no carrier (ball loose or in flight) the
   lane term is zero.
-- `wSpace = SPACING_W * (1 + SPACING_SWING * z50(positioning))` and
+- `wSpace = SPACING_W * (1 + SPACING_SWING * z50(laneReading))` and
   `wLane = LANE_W * (1 + LANE_SWING * z50(vision))`, both against the
   measured role centres, so an average player runs the base weights and the
-  swing is the identity at the centre (invariant 8). `positioning` reaches
-  movement for the first time.
+  swing is the identity at the centre (invariant 8). Raw `positioning` sits
+  behind the composite seam; `laneReading` is the derived key that carries
+  it (through `lanePlay` and `fieldDefence`) and is the one the engine sees.
 
 Hysteresis, as `chooseCut`: the candidate currently being run is kept unless
 another beats it by `SPACING_HYSTERESIS`; the choice is re-evaluated every
@@ -81,29 +82,32 @@ way.
 ### 2.2 Anticipation: defenders close a lead point
 
 `leadPoint(target, sec)` in `movement.ts`: `pos + vel * sec`. The nearer
-Pivot closing an inside carrier, the helper closing the ball, and P2 picking
-up the Runner all close `goalSideOf(leadPoint(mark, lead), standoff)` with
+Pivot closing an inside carrier and the helper closing the ball close
+`goalSideOf(leadPoint(mark, lead), standoff)` with
 `lead = CLOSE_LEAD_SEC * (1 + CLOSE_LEAD_SWING * z50(laneReading)) *
 clamp(d / CLOSE_LEAD_RANGE_M, 0, 1)`, where `d` is the defender's current
 distance to the man. The range factor stops a defender already in contact
-from overshooting a man who is about to stop. Shelf markers keep
-`believedPosition`, which already leads on `shadowing`.
+from overshooting a man who is about to stop. Shelf markers and P2 on the
+Runner are marks, not closes: they keep `believedPosition`, which already
+leads on `shadowing`.
 
 ### 2.3 Predictive avoidance
 
 The parity sidestep in `integrateStep` is replaced. For every other active
-body within `YIELD_RANGE_M`, take the relative position `r` and the relative
-velocity `v` of the other body against this player's desired velocity.
+body ahead that can close to the clearance within the horizon, take the
+relative position `r` and the relative velocity `v` of the other body
+against this player's desired velocity.
 Time to closest approach `tca = clamp(-(r . v) / (v . v), 0,
 AVOID_HORIZON_SEC)`, closest offset `c = r + v * tca`. When `|c| <
 BODY_DIAMETER_M + AVOID_MARGIN_M` and the other body is ahead of the desired
 heading, steer laterally away from `c`'s perpendicular component with
 strength `AVOID_STEER * (1 - |c| / (BODY_DIAMETER_M + AVOID_MARGIN_M)) *
-(1 - tca / AVOID_HORIZON_SEC)`. When `c` is dead ahead (perpendicular
-component below `AVOID_DEAD_AHEAD_M`), pass on the side away from the other
-body's own lateral velocity; when that is zero too, the id-parity convention
-stays as the last resort so two head-on runners still agree. The short-range
-repulsion term and `separateBodies` are unchanged.
+(1 - tca / (2 * AVOID_HORIZON_SEC))`. The side: a body crossing the line
+faster than `AVOID_CROSSING_SPEED` is passed behind, on the side it is
+leaving; otherwise the side away from `c`'s perpendicular component; when
+`c` is dead ahead (below `AVOID_DEAD_AHEAD_M`) and the body is still, the
+id-parity convention stays as the last resort so two head-on runners still
+agree. The short-range repulsion term and `separateBodies` are unchanged.
 
 ### 2.4 Line awareness
 

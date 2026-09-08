@@ -9,11 +9,17 @@
  * owns the axis and shades toward the carrier, shelf markers sit goal-side of
  * their man. The integrator clamps at the Collar (law 6.1), keeps bandless
  * players out of the Ring (5.1) and holds a fourth player at the Cinder line
- * (6.3) unless they are rushed.
+ * (6.3) unless they are rushed. Before the spatial pass every attacker
+ * stood on his formation point whoever was on it, a defender closed where his
+ * man stood rather than where he was going, the sidestep chose its side from
+ * a player id, and a line was a clamp rather than something a runner slowed
+ * for; now an off-ball attacker chooses along his arc (spacing.ts), a closer
+ * leads a moving man, a runner reads the closest approach of the bodies ahead
+ * and brakes into the line he cannot cross.
  */
 
-import { centerOf } from "../../attributes/centers";
-import { z50 } from "../../attributes/scale";
+import { centerOf, type CenterRole } from "../../attributes/centers";
+import { clamp, z50 } from "../../attributes/scale";
 import { bearingFromOffset, offsetFromHeading, signedDelta, wrapDeg } from "../../geometry/angles";
 import { timeUntilOpen } from "../../geometry/window";
 import { zoneOf } from "../../geometry/zones";
@@ -25,6 +31,17 @@ import type { Side } from "../events";
 import {
 	ACCEL_BASE,
 	ACCEL_GAIN,
+	AVOID_CROSSING_SPEED,
+	AVOID_DEAD_AHEAD_M,
+	AVOID_HORIZON_SEC,
+	AVOID_MARGIN_M,
+	AVOID_STEER,
+	BODY_DIAMETER_M,
+	CLOSE_LEAD_RANGE_M,
+	CLOSE_LEAD_SEC,
+	CLOSE_LEAD_SWING,
+	COPING_MARGIN_M,
+	GATE_CLEARANCE_M,
 	LEAP_ROOT_SEC,
 	ANCHOR_LEAD_DEG,
 	ARRIVE_TOL,
@@ -41,6 +58,11 @@ import {
 	COLLAR_CLEARANCE,
 	RING_SPEED_BASE,
 	RING_SPEED_GAIN,
+	REPULSE_RANGE_M,
+	REPULSE_SPEED,
+	ROOTED_ACCEL,
+	ROUTE_CLEARANCE_M,
+	SPACING_EVAL_SEC,
 	SPEED_FLOOR,
 	SPRINT_SPEED,
 	WARDEN_REST_OFFSET_DEG,
@@ -50,16 +72,8 @@ import {
 } from "./constants";
 import { interceptPoint, reachOf } from "../physics/reach";
 import { believedPosition, chooseCut, markerOf } from "./marks";
+import { chooseSpacing } from "./spacing";
 import { dist, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
-
-/** What an athlete owing a landing can do with the floor. Not nothing -- a body still
- * has its momentum -- but not drive off it either, which is the whole price of a leap. */
-const ROOTED_ACCEL = 0.25;
-
-// 0.65 m bodies plus interpolation clearance; at DT a sprinter covers 0.15 m per step, so contact resolves before bodies cross.
-const BODY_DIAMETER_M = 0.68;
-const ROUTE_CLEARANCE_M = 0.55;
-const GATE_CLEARANCE_M = 0.35;
 
 const atGate = (state: MatchState, p: PlayerLive): boolean =>
 	Math.abs(signedDelta(polarOf(p.pos).bearing, state.teams[p.side].gateBearing)) <= 2;
@@ -98,6 +112,17 @@ const goalSideOf = (mark: Vec2, standoff: number): Vec2 => {
 	if (r < 1e-6) return mark;
 	const nr = Math.max(1.6, r - standoff);
 	return { x: (mark.x / r) * nr, y: (mark.y / r) * nr };
+};
+
+/**
+ * Where a closer of `closer.attrs.laneReading` expects a moving man to be: led
+ * on his velocity by a beat that grows with the reading and shrinks with
+ * contact, so a defender already on his man does not overshoot one about to stop.
+ */
+export const leadPoint = (mark: { pos: Vec2; vel: Vec2 }, closer: PlayerLive): Vec2 => {
+	const d = dist(closer.pos, mark.pos);
+	const lead = CLOSE_LEAD_SEC * (1 + CLOSE_LEAD_SWING * z50(closer.attrs.laneReading, centerOf("laneReading"))) * clamp(d / CLOSE_LEAD_RANGE_M, 0, 1);
+	return { x: mark.pos.x + mark.vel.x * lead, y: mark.pos.y + mark.vel.y * lead };
 };
 
 /** Update the rush flag: the formation starts moving when the shelf's target opens within rushLeadSec. */
@@ -289,12 +314,31 @@ export const assignTargets = (state: MatchState): void => {
 						continue;
 					}
 				}
-				p.cut = null;
-				p.target = base;
+				// Everyone else chooses along his arc: room from his teammates, a lane from the ball, the nearest opponent.
+				const formation = polarOf(base);
+				if (!p.cut || state.t - p.cut.evalT >= SPACING_EVAL_SEC) {
+					const current = p.cut ? { r: formation.r, bearing: wrapDeg(formation.bearing + p.cut.deg) } : null;
+					const carrier = state.ball.kind === "held" && player(state, state.ball.by).side === side ? player(state, state.ball.by).pos : null;
+					const chosen = chooseSpacing({
+						formation,
+						current,
+						tolDeg: ft.tolDeg ?? 15,
+						dir: state.dir,
+						carrier,
+						teammates: onPitchPlayers(state, side).filter((o) => o.id !== p.id).map((o) => o.target ?? o.pos),
+						opponents: onPitchPlayers(state, opp).map((o) => o.pos),
+						laneReading: p.attrs.laneReading,
+						vision: p.attrs.vision,
+						role: slot[0] as CenterRole,
+					});
+					p.cut = { deg: signedDelta(formation.bearing, chosen.bearing), evalT: state.t };
+				}
+				p.target = vecOf({ r: formation.r, bearing: wrapDeg(formation.bearing + p.cut.deg) });
 				continue;
 			}
 			if (helper && p.id === helper.id) {
-				p.target = goalSideOf(ball ?? p.pos, MARK_STANDOFF);
+				const c = state.ball.kind === "held" ? player(state, state.ball.by) : null;
+				p.target = goalSideOf(c ? leadPoint(c, p) : ball ?? p.pos, MARK_STANDOFF);
 				continue;
 			}
 			// Defence.
@@ -351,7 +395,7 @@ export const assignTargets = (state: MatchState): void => {
 							p.target = goalSideOf(believedPosition(helperMark, p.attrs.shadowing, state.heading, state.dir, half), MARK_STANDOFF);
 							continue;
 						}
-						p.target = goalSideOf(c.pos, MARK_STANDOFF);
+						p.target = goalSideOf(leadPoint(c, p), MARK_STANDOFF);
 						continue;
 					}
 				}
@@ -404,15 +448,15 @@ const innerRadius = (state: MatchState, p: PlayerLive): number =>
 	p.transition && radiusOf(p.pos) >= state.rs.pitchRadiusM && !atGate(state, p) ? state.rs.pitchRadiusM + 0.4
 		: p.isWarden || (p.transition === "leaving" && radiusOf(p.pos) < state.rs.ringRadiusM) ? state.rs.collarRadiusM + COLLAR_CLEARANCE : state.rs.ringRadiusM + 0.05;
 
+/** True when the Cinder line is a wall to this player right now: full, he is outside it, and he is neither rushing nor the incoming Warden of a band switch (6.3, 10.3). */
+const cinderClosed = (state: MatchState, p: PlayerLive): boolean =>
+	state.teams[p.side].band?.in !== p.id && radiusOf(p.pos) > state.rs.cinderRadiusM && p.mode !== "carry"
+	&& state.t >= state.teams[p.side].occupancySuspendedUntilT && cinderCount(state, p.side, p.id) >= state.rs.cinderOccupancy;
+
 /** A local waypoint around the forbidden disk avoids getting stuck against its near side. */
 const routeTarget = (state: MatchState, p: PlayerLive, target: Vec2): Vec2 => {
 	let minR = innerRadius(state, p);
-	// The incoming Warden of a band switch replaces the outgoing one inside the Cinder: the occupancy law is not against him.
-	const bandIn = state.teams[p.side].band?.in === p.id;
-	if (!bandIn && radiusOf(target) > state.rs.cinderRadiusM && radiusOf(p.pos) > state.rs.cinderRadiusM && p.mode !== "carry"
-		&& state.t >= state.teams[p.side].occupancySuspendedUntilT && cinderCount(state, p.side, p.id) >= state.rs.cinderOccupancy) {
-		minR = Math.max(minR, state.rs.cinderRadiusM + 0.05);
-	}
+	if (radiusOf(target) > state.rs.cinderRadiusM && cinderClosed(state, p)) minR = Math.max(minR, state.rs.cinderRadiusM + 0.05);
 	const endR = radiusOf(target);
 	const end = endR < minR ? vecOf({ r: minR, bearing: polarOf(endR > 1e-6 ? target : p.pos).bearing }) : target;
 	const dx = end.x - p.pos.x;
@@ -506,33 +550,77 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 				desired = { x: (dx / d) * sp, y: (dy / d) * sp };
 			}
 		}
-		// Start yielding before contact so players slow down before their bodies meet.
+		// Read the bodies ahead: where each will be at its closest approach, not where it stands now,
+		// and pass on the side it is not going to. Then yield before contact so bodies slow before they meet.
+		const speed = Math.hypot(desired.x, desired.y);
+		const ux = speed > 1e-9 ? desired.x / speed : 0;
+		const uy = speed > 1e-9 ? desired.y / speed : 0;
+		const targetDist = p.target ? dist(p.pos, p.target) : 0;
+		const clearance = BODY_DIAMETER_M + AVOID_MARGIN_M;
+		let steer = 0;
 		for (const other of active) {
 			if (other.id === p.id) continue;
-			const dx = p.pos.x - other.pos.x;
-			const dy = p.pos.y - other.pos.y;
-			const distanceSq = dx * dx + dy * dy;
-			if (distanceSq >= 9) continue;
-			const d = Math.sqrt(distanceSq);
-			const speed = Math.hypot(desired.x, desired.y);
-			if (speed > 0.2 && p.target && d < 3) {
-				const ux = desired.x / speed;
-				const uy = desired.y / speed;
-				const ahead = -dx * ux - dy * uy;
-				const lateral = Math.abs(dx * uy - dy * ux);
-				if (ahead > 0.15 && ahead < dist(p.pos, p.target) - BODY_DIAMETER_M && lateral < BODY_DIAMETER_M + 0.2) {
-					// A pair shares a passing convention, so opposing runners choose opposite physical sides.
-					const firstId = p.id < other.id ? p.id : other.id;
-					const side = firstId.charCodeAt(firstId.length - 1) % 2 === 0 ? 1 : -1;
-					const steer = side * Math.min(2.5, speed) * (1 - lateral / (BODY_DIAMETER_M + 0.2));
-					desired.x -= uy * steer;
-					desired.y += ux * steer;
+			const rx = other.pos.x - p.pos.x;
+			const ry = other.pos.y - p.pos.y;
+			const d = Math.hypot(rx, ry);
+			if (speed > 0.2 && p.target) {
+				const ahead = rx * ux + ry * uy;
+				const vx = other.vel.x - desired.x;
+				const vy = other.vel.y - desired.y;
+				const vv = vx * vx + vy * vy;
+				// Only a body that can close to the clearance within the horizon is read at all.
+				if (ahead > 0.15 && ahead < targetDist - BODY_DIAMETER_M && d - clearance <= Math.sqrt(vv) * AVOID_HORIZON_SEC) {
+					const tca = vv > 1e-9 ? Math.max(0, Math.min(AVOID_HORIZON_SEC, -(rx * vx + ry * vy) / vv)) : 0;
+					const cx = rx + vx * tca;
+					const cy = ry + vy * tca;
+					const closest = Math.hypot(cx, cy);
+					if (closest < clearance) {
+						// Left-positive offsets across the desired heading: where the closest approach is, and where the other body is going.
+						const lateral = ux * cy - uy * cx;
+						const otherLateral = ux * other.vel.y - uy * other.vel.x;
+						let side: number;
+						// A body crossing the line is passed behind, on the side it is leaving.
+						if (Math.abs(otherLateral) >= AVOID_CROSSING_SPEED) side = otherLateral > 0 ? -1 : 1;
+						// Otherwise on the side away from where it will be at the closest approach.
+						else if (Math.abs(lateral) >= AVOID_DEAD_AHEAD_M) side = lateral > 0 ? -1 : 1;
+						// Dead ahead and standing still: the pair's shared id convention, so two head-on runners still choose opposite physical sides.
+						else {
+							const firstId = p.id < other.id ? p.id : other.id;
+							side = firstId.charCodeAt(firstId.length - 1) % 2 === 0 ? 1 : -1;
+						}
+						steer += side * Math.min(AVOID_STEER, speed) * (1 - closest / clearance) * (1 - 0.5 * tca / AVOID_HORIZON_SEC);
+					}
 				}
 			}
-			if (d < 1e-6 || d >= 1.3) continue;
-			const pressure = (1.3 - d) / 0.65;
-			desired.x += (dx / d) * pressure * 1.5;
-			desired.y += (dy / d) * pressure * 1.5;
+			if (d < 1e-6 || d >= REPULSE_RANGE_M) continue;
+			const pressure = (REPULSE_RANGE_M - d) / (REPULSE_RANGE_M / 2);
+			desired.x -= (rx / d) * pressure * REPULSE_SPEED;
+			desired.y -= (ry / d) * pressure * REPULSE_SPEED;
+		}
+		desired.x -= uy * steer;
+		desired.y += ux * steer;
+		// Line awareness: a runner brakes into a line he cannot cross instead of hitting the clamp at speed.
+		if (!p.transition) {
+			const r = radiusOf(p.pos);
+			if (r > 1e-6) {
+				const nx = p.pos.x / r;
+				const ny = p.pos.y / r;
+				const radial = desired.x * nx + desired.y * ny;
+				if (radial > 0) {
+					const cap = Math.sqrt(2 * amax * Math.max(0, state.rs.pitchRadiusM - COPING_MARGIN_M - r));
+					if (radial > cap) {
+						desired.x -= (radial - cap) * nx;
+						desired.y -= (radial - cap) * ny;
+					}
+				} else if (radial < 0) {
+					const minR = cinderClosed(state, p) ? Math.max(innerRadius(state, p), state.rs.cinderRadiusM + 0.05) : innerRadius(state, p);
+					const cap = Math.sqrt(2 * amax * Math.max(0, r - minR));
+					if (-radial > cap) {
+						desired.x += (-radial - cap) * nx;
+						desired.y += (-radial - cap) * ny;
+					}
+				}
+			}
 		}
 		const desiredSpeed = Math.hypot(desired.x, desired.y);
 		if (desiredSpeed > vmax) desired = { x: desired.x * vmax / desiredSpeed, y: desired.y * vmax / desiredSpeed };

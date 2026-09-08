@@ -3,7 +3,11 @@ import { fixtureRequest } from "./fixtures/teams";
 import { createMatchState } from "../src/engine/positional/setup";
 import { resolveRuleset } from "../src/engine/ruleset";
 import { Rng } from "../src/rng/Rng";
-import { assignTargets, clampPosition, integrateMovement, startGateTransition, vmaxOf } from "../src/engine/positional/movement";
+import { assignTargets, clampPosition, integrateMovement, leadPoint, startGateTransition, vmaxOf } from "../src/engine/positional/movement";
+import { bearingFromOffset } from "../src/geometry/angles";
+import { centerOf } from "../src/attributes/centers";
+import { CLOSE_LEAD_SEC, COPING_MARGIN_M, SPACING_M } from "../src/engine/positional/constants";
+import { vecOf } from "../src/engine/positional/state";
 import { removeFromPitch } from "../src/engine/positional/fouls";
 import { createEventSink } from "../src/engine/events";
 import { rosterTick } from "../src/engine/positional/roster";
@@ -207,6 +211,102 @@ describe("physical player movement", () => {
 			for (let f = 0; f <= 1; f += 0.02) expect(Math.hypot(before.x + (p!.pos.x-before.x)*f, before.y + (p!.pos.y-before.y)*f)).toBeGreaterThanOrEqual(s.rs.collarRadiusM - 1e-6);
 		}
 		expect(dist(p!.pos, p!.target!)).toBeLessThan(0.35);
+	});
+
+	it.each([0.05, 0.5])("two runners crossing at right angles pass without contact and both arrive at dt=%s", dt => {
+		const { s, ps: [a, b] } = scene(2);
+		a!.pos = { x: -4, y: 10 }; a!.target = { x: 4, y: 10 };
+		b!.pos = { x: 0, y: 6 }; b!.target = { x: 0, y: 14 };
+		for (let t = 0; t < 8; t += dt) {
+			integrateMovement(s, dt);
+			expect(dist(a!.pos, b!.pos)).toBeGreaterThanOrEqual(0.65 - 1e-6);
+		}
+		expect(dist(a!.pos, a!.target!)).toBeLessThan(0.4);
+		expect(dist(b!.pos, b!.target!)).toBeLessThan(0.4);
+	});
+
+	it("a runner reads a body crossing his path before it is in his way", () => {
+		// A stationary body 1.4 m to the side of the line is no obstacle; the same body walking onto the line is.
+		const run = (crossing: boolean) => {
+			const { s, ps: [a, b] } = scene(2);
+			a!.pos = { x: -4, y: 10 }; a!.target = { x: 6, y: 10 };
+			b!.pos = { x: 0.5, y: 11.4 }; b!.target = crossing ? { x: 0.5, y: 8.6 } : { x: 0.5, y: 11.4 };
+			b!.vel = crossing ? { x: 0, y: -2 } : { x: 0, y: 0 };
+			integrateMovement(s, 0.02);
+			return a!.vel.y;
+		};
+		expect(run(false)).toBeCloseTo(0, 6);
+		expect(run(true)).toBeGreaterThan(0);
+	});
+
+	it("a closer leads a moving man by a beat that shrinks with contact", () => {
+		const { s, ps: [d] } = scene();
+		d!.attrs = { ...d!.attrs, laneReading: centerOf("laneReading") };
+		d!.pos = { x: 0, y: 6 };
+		const far = leadPoint({ pos: { x: 0, y: 12 }, vel: { x: 2, y: 0 } }, d!);
+		expect(far.x).toBeCloseTo(2 * CLOSE_LEAD_SEC, 9);
+		expect(far.y).toBeCloseTo(12, 9);
+		d!.pos = { x: 0, y: 12 };
+		const touching = leadPoint({ pos: { x: 0, y: 12 }, vel: { x: 2, y: 0 } }, d!);
+		expect(touching.x).toBeCloseTo(0, 9);
+		expect(s.players.size).toBeGreaterThan(0);
+	});
+
+	it("brakes into the coping instead of hitting the clamp at sprint speed", () => {
+		const { s, ps: [p] } = scene();
+		p!.pos = { x: 0, y: 8 }; p!.target = { x: 0, y: 30 };
+		const edge = s.rs.pitchRadiusM - COPING_MARGIN_M;
+		const amax = 3 + 4 * p!.attrs.acceleration / 100;
+		let worst = 0;
+		let peak = 0;
+		let arrival: number | null = null;
+		let lastRadial = 0;
+		for (let i = 0; i < 400; i++) {
+			integrateMovement(s, 0.02);
+			const r = Math.hypot(p!.pos.x, p!.pos.y);
+			const radial = (p!.vel.x * p!.pos.x + p!.vel.y * p!.pos.y) / (r || 1);
+			// Braking is a real deceleration, not a clamp: short of the line the radial speed falls by at most one tick of amax.
+			if (r < edge - 1e-6) expect(radial).toBeGreaterThanOrEqual(lastRadial - amax * 0.02 - 1e-6);
+			lastRadial = radial;
+			peak = Math.max(peak, radial);
+			if (arrival === null && r >= edge - 0.1) arrival = radial;
+			worst = Math.max(worst, r);
+		}
+		expect(worst).toBeLessThanOrEqual(edge + 1e-6);
+		expect(worst).toBeGreaterThan(edge - 0.35);
+		// He sprinted on the way and walked into the line.
+		expect(peak).toBeGreaterThan(4);
+		expect(arrival).not.toBeNull();
+		expect(arrival!).toBeLessThan(1.5);
+	});
+
+	it("an attacker whose formation point a teammate is standing on spreads along his arc", () => {
+		const targetsWith = (p2At: "own" | "p1") => {
+			const s = createMatchState(fixtureRequest(), resolveRuleset(), new Rng("spacing"));
+			const home = s.teams.home;
+			s.possession = { ...s.possession, side: "home" };
+			const w = home.slots.W!;
+			s.ball = { kind: "held", by: w, heldSinceT: 0, steps: 0, releaseUsed: false, action: null, actionEndT: null };
+			const heading = home.rushing ? s.heading : home.holdHeading;
+			const at = (slot: "P1" | "P2") => {
+				const ft = home.attackCall.targets[slot];
+				return vecOf({ r: ft.r, bearing: bearingFromOffset(ft.mode === "hold" ? heading : s.heading, s.dir, ft.offsetDeg) });
+			};
+			const p1 = s.players.get(home.slots.P1!)!;
+			const p2 = s.players.get(home.slots.P2!)!;
+			p1.pos = at("P1"); p1.vel = { x: 0, y: 0 };
+			p2.pos = p2At === "own" ? at("P2") : at("P1"); p2.vel = { x: 0, y: 0 };
+			p2.target = p2.pos;
+			assignTargets(s);
+			const r = home.attackCall.targets.P1.r;
+			// The whole tolerance (15 deg) at the slot's own radius, or SPACING_M where the arc allows it.
+			const chord = Math.min(SPACING_M, 2 * r * Math.sin((15 / 2) * Math.PI / 180));
+			return { base: at("P1"), target: p1.target!, chord };
+		};
+		const alone = targetsWith("own");
+		expect(dist(alone.base, alone.target)).toBeLessThan(1e-6);
+		const crowded = targetsWith("p1");
+		expect(dist(crowded.base, crowded.target)).toBeGreaterThanOrEqual(crowded.chord - 1e-6);
 	});
 
 	it("respects acceleration limits when accelerating, turning and braking without contact", () => {
