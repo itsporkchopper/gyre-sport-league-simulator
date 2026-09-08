@@ -5,6 +5,12 @@ import { kitFor } from "../kit";
 import type { Kit } from "../kit";
 import type { Pose, PoseInput } from "../rig/pose";
 import { material, mesh } from "../arena";
+import { BODY_PARTS, emptyBody } from "../soft/bodies";
+import type { BodyCapsule } from "../soft/bodies";
+import type { Collider } from "../soft/collide";
+import { BALL_RADIUS, GRIP_FORCE_N } from "../soft/constants";
+import { BallSurface } from "../soft/deform";
+import { squashAt } from "../soft/pneumatic";
 
 export const CAMERAS = { quarter: "Three-quarter", front: "Front", side: "Side", rear: "Rear", feet: "Feet", top: "Overhead" } as const;
 export type CameraName = keyof typeof CAMERAS;
@@ -26,6 +32,11 @@ export class LabStage {
  private dots: T.Mesh[] = [];
  private contacts: T.Mesh[] = [];
  private paths: T.Line[] = [];
+ /** The body's capsules, drawn as wire hoops: what `soft/` presses against. */
+ private colliders = new T.Group();
+ private hoops: T.LineSegments[] = [];
+ private capsules: BodyCapsule[] = emptyBody();
+ private ballSurface: BallSurface;
  private observer: ResizeObserver;
  constructor(private host: HTMLElement) {
   this.renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -52,7 +63,13 @@ export class LabStage {
   }
   for (const x of [-1.6, 1.6]) { const line = mesh(new T.PlaneGeometry(.018, 12), material(0x9eadb4), this.scene, [x, .002, 0]); line.rotation.x = -Math.PI / 2; }
   this.scene.add(this.subject);this.subject.add(this.model.root,this.skeleton);
-  this.ball = mesh(new T.SphereGeometry(.09, 32, 24), material(0xf1d58b, { roughness: .55 }), this.subject);
+  this.ball = mesh(new T.SphereGeometry(BALL_RADIUS, 32, 24), material(0xf1d58b, { roughness: .55 }), this.subject);
+  this.ballSurface = new BallSurface(this.ball.geometry);
+  this.subject.add(this.colliders);
+  for (let i = 0; i < BODY_PARTS.length; i++) {
+   const hoop = new T.LineSegments(new T.BufferGeometry(), new T.LineBasicMaterial({ color: 0xffb3c6, depthTest: false, transparent: true, opacity: .8 }));
+   hoop.renderOrder = 13; this.colliders.add(hoop); this.hoops.push(hoop);
+  }
   const seam = mesh(new T.TorusGeometry(.0903, .002, 6, 48), material(0x775d2e), this.ball); seam.rotation.x = Math.PI / 2;
   this.bones = new T.LineSegments(new T.BufferGeometry(), new T.LineBasicMaterial({ color: 0xd9f5ff, depthTest: false }));
   this.bones.renderOrder = 10; this.skeleton.add(this.bones);
@@ -90,8 +107,24 @@ export class LabStage {
   const span = (this.shot === "feet" ? .66 : this.shot === "top" ? 1.8 : 1.28) * Math.max(1, .9 / aspect);
   this.ortho.left = -span * aspect; this.ortho.right = span * aspect; this.ortho.top = span; this.ortho.bottom = -span; this.ortho.updateProjectionMatrix();
  }
- update(input: PoseInput, ball: T.Vector3 | undefined, options: { skeleton: boolean; contacts: boolean; wireframe: boolean; treadmill: boolean; warden: boolean; trails: boolean }, history: Pose[]): Pose {
+ update(input: PoseInput, ball: T.Vector3 | undefined, options: { skeleton: boolean; contacts: boolean; wireframe: boolean; treadmill: boolean; warden: boolean; trails: boolean; colliders: boolean; soft: boolean }, history: Pose[]): Pose {
   const pose = this.model.update(input, options.warden); this.model.setWireframe(options.wireframe);
+  // The soft pass, with the one collider the lab has: the ball, in the hands or not.
+  // Off, the body is the body the rig drew, which is what the lab is for comparing.
+  const held = ball ? ball.clone().add(pose.ballShift ?? new T.Vector3()) : null;
+  const gripped = held && pose.carry && Math.max(...pose.handCurl) > .5;
+  if (options.soft) {
+   const colliders: Collider[] = held ? [{ kind: "sphere", sphere: { c: held, r: BALL_RADIUS } }] : [];
+   this.model.deform({ colliders, tissue: null });
+   this.model.capsules(this.capsules);
+   const onBall: Collider[] = [];
+   if (held) for (const c of this.capsules) if (c.a.clone().lerp(c.b, .5).distanceTo(held) < c.r + BALL_RADIUS + c.a.distanceTo(c.b) / 2)
+    onBall.push({ kind: "capsule", capsule: { a: c.a.clone().sub(held), b: c.b.clone().sub(held), r: c.r } });
+   const grip = gripped ? [{ t: 0, normal: [0, 0, 1] as [number, number, number], speed: 0, force: GRIP_FORCE_N }] : [];
+   this.ballSurface.apply(squashAt(grip, 1), onBall, held ?? new T.Vector3());
+  } else this.ballSurface.restore();
+  this.colliders.visible = options.colliders;
+  if (options.colliders) { this.model.capsules(this.capsules); this.capsules.forEach((c, i) => this.hoops[i]!.geometry.setFromPoints(hoopPoints(c))); }
   // A leap takes the athlete half a metre out of a frame built around a standing one.
   // The stage rides with the hips: the orbit target and the camera move together, so
   // the angle and the distance the operator chose are untouched and only the height
@@ -119,4 +152,18 @@ export class LabStage {
  }
  screenshot() { return this.renderer.domElement.toDataURL("image/png"); }
  dispose() { this.observer.disconnect(); this.controls.dispose(); this.model.dispose(); this.renderer.dispose(); }
+}
+/** A capsule as line segments: a hoop at each end, and four rails between them. */
+function hoopPoints(c: BodyCapsule): T.Vector3[] {
+ const axis = c.b.clone().sub(c.a); const len = axis.length();
+ const along = len > 1e-6 ? axis.divideScalar(len) : new T.Vector3(0, 1, 0);
+ const u = Math.abs(along.y) < .9 ? new T.Vector3(0, 1, 0).cross(along).normalize() : new T.Vector3(1, 0, 0).cross(along).normalize();
+ const v = along.clone().cross(u);
+ const points: T.Vector3[] = [];
+ for (const centre of [c.a, c.b]) for (let i = 0; i < 16; i++) {
+  const a0 = i / 16 * Math.PI * 2, a1 = (i + 1) / 16 * Math.PI * 2;
+  points.push(centre.clone().addScaledVector(u, Math.cos(a0) * c.r).addScaledVector(v, Math.sin(a0) * c.r), centre.clone().addScaledVector(u, Math.cos(a1) * c.r).addScaledVector(v, Math.sin(a1) * c.r));
+ }
+ for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI * 2; const off = u.clone().multiplyScalar(Math.cos(a) * c.r).addScaledVector(v, Math.sin(a) * c.r); points.push(c.a.clone().add(off), c.b.clone().add(off)); }
+ return points;
 }

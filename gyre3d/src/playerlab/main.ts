@@ -24,6 +24,7 @@ const state = {
  skeleton: params.get("skeleton") === "1", contacts: params.get("contacts") !== "0",
  wireframe: params.get("wireframe") === "1", treadmill: params.get("treadmill") !== "0",
  trails: params.get("trails") === "1", warden: params.get("warden") === "1",
+ colliders: params.get("colliders") === "1", soft: params.get("soft") !== "0",
 };
 if (!(state.camera in CAMERAS)) state.camera = "quarter";
 // The two clubs the standalone broadcast fields. The lab dresses its specimen in
@@ -47,7 +48,7 @@ app.innerHTML = `
   <section><h2>Animation</h2><label class="sr-only" for="clip">Animation</label><select id="clip">${Object.entries(CLIPS).map(([id, c]) => `<option value="${id}">${c.label}</option>`).join("")}</select><p id="description" class="help"></p><div id="keys" class="key-buttons" aria-label="Animation keyframes"></div><div class="field-line"><label for="movement">Movement speed</label><output id="movement-label"></output></div><input id="movement" type="range" min="0" max="8" step="0.1"><p class="help compact">Change pace without changing playback time.</p></section>
   <section><h2>Player</h2><div class="player-fields"><label>Kit<select id="team"><option value="home">Harbour Gyre</option><option value="away">Northgate Keep</option></select></label><label>Number<select id="number">${Array.from({ length: 14 }, (_, i) => `<option value="${i + 1}">${String(i + 1).padStart(2, "0")}</option>`).join("")}</select></label></div><label class="toggle"><input id="warden" type="checkbox">Warden armbands</label></section>
   <section><h2>Camera</h2><div class="camera-buttons">${Object.entries(CAMERAS).map(([id, label]) => `<button data-camera="${id}" aria-pressed="false">${label}</button>`).join("")}</div></section>
-  <section><h2>Inspection overlays</h2><div class="toggles">${[["skeleton", "Skeleton & joints"], ["wireframe", "Wireframe"], ["contacts", "Foot contacts"], ["trails", "Foot paths"], ["treadmill", "Moving surface"]].map(([id, label]) => `<label class="toggle"><input id="${id}" type="checkbox">${label}</label>`).join("")}</div><div class="measurements"><div><span>Target cadence</span><output id="cadence"></output></div><div><span>Full stride</span><output id="stride"></output></div><div><span>Stride phase</span><output id="phase"></output></div><div><span>Left sole height</span><output id="left-height"></output></div><div><span>Right sole height</span><output id="right-height"></output></div><div><span>Leg reach adjustment</span><output id="reach-adjustment"></output></div><div><span>Hand target error</span><output id="hand-gap"></output></div><div><span>Head / ball clearance</span><output id="head-gap"></output></div></div></section>
+  <section><h2>Inspection overlays</h2><div class="toggles">${[["skeleton", "Skeleton & joints"], ["wireframe", "Wireframe"], ["contacts", "Foot contacts"], ["trails", "Foot paths"], ["treadmill", "Moving surface"], ["colliders", "Body colliders"], ["soft", "Soft bodies"]].map(([id, label]) => `<label class="toggle"><input id="${id}" type="checkbox">${label}</label>`).join("")}</div><div class="measurements"><div><span>Target cadence</span><output id="cadence"></output></div><div><span>Full stride</span><output id="stride"></output></div><div><span>Stride phase</span><output id="phase"></output></div><div><span>Left sole height</span><output id="left-height"></output></div><div><span>Right sole height</span><output id="right-height"></output></div><div><span>Leg reach adjustment</span><output id="reach-adjustment"></output></div><div><span>Hand target error</span><output id="hand-gap"></output></div><div><span>Head / ball clearance</span><output id="head-gap"></output></div></div></section>
   <section><h2>Capture & verify</h2><div class="utility-buttons"><button id="capture">Save image</button><button id="export">Export pose</button><button id="share">Copy view link</button><button id="audit">Audit all clips</button></div><p id="notice" role="status" aria-live="polite">Uses the same player model and poses as the broadcast.</p><button id="reset" class="reset">Reset lab</button><p class="help compact">Space to pause. Arrow keys step at 60 fps.</p></section>
  </aside>
 </main>`;
@@ -76,7 +77,7 @@ function syncControls() {
  el<HTMLInputElement>("movement").value = String(state.speed); text("movement-label", `${state.speed.toFixed(1)} m/s`);
  el<HTMLSelectElement>("rate").value = String(state.rate);
  el<HTMLSelectElement>("team").value = state.side; el<HTMLSelectElement>("number").value = String(state.number);
- for (const id of ["skeleton", "contacts", "wireframe", "treadmill", "trails", "warden"] as const) el<HTMLInputElement>(id).checked = state[id];
+ for (const id of ["skeleton", "contacts", "wireframe", "treadmill", "trails", "warden", "colliders", "soft"] as const) el<HTMLInputElement>(id).checked = state[id];
  document.querySelectorAll<HTMLButtonElement>("[data-camera]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.camera === state.camera)));
  text("camera-label", CAMERAS[state.camera]); text("specimen", `${LAB_CLUBS[state.side].name} / No. ${String(state.number).padStart(2, "0")}`);
 }
@@ -137,7 +138,7 @@ try {
  el("play").onclick = () => { if (state.time >= clipDuration(state.clip,state.speed)) state.time = 0; state.paused = !state.paused; remember(); };
  el("back").onclick = () => step(-1); el("next").onclick = () => step(1);
  el("rate").onchange = () => { state.rate = Number(el<HTMLSelectElement>("rate").value); remember(); };
- for (const id of ["skeleton", "contacts", "wireframe", "treadmill", "trails", "warden"] as const) el(id).onchange = () => { state[id] = el<HTMLInputElement>(id).checked; remember(); };
+ for (const id of ["skeleton", "contacts", "wireframe", "treadmill", "trails", "warden", "colliders", "soft"] as const) el(id).onchange = () => { state[id] = el<HTMLInputElement>(id).checked; remember(); };
  for (const id of ["team", "number"]) el(id).onchange = () => { state.side = el<HTMLSelectElement>("team").value as "home" | "away"; state.number = Number(el<HTMLSelectElement>("number").value); stage.setPlayer(kitOf(), state.number); syncControls(); remember(); };
  document.querySelectorAll<HTMLButtonElement>("[data-camera]").forEach(b => b.onclick = () => { state.camera = b.dataset.camera as CameraName; stage.setCamera(state.camera); syncControls(); remember(); });
  el("capture").onclick = () => { render(); save(stage.screenshot(), `gyre-${state.clip}-${state.time.toFixed(2)}.png`); notice("Studio image saved."); };

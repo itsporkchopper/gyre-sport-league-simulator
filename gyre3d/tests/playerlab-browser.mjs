@@ -41,6 +41,13 @@ try{
  console.log('PASS playback, frame steps, cameras, overlays, keyframes, keyboard focus, URL restore, exports and '+audit.clips+' clips');
  await mkdir('artifacts',{recursive:true});
  await page.goto('http://127.0.0.1:4183/playerlab.html?clip=steadyRun&time=2.15&paused=1&camera=quarter');await page.waitForFunction(()=>window.__playerLab?.pose);await page.screenshot({path:'artifacts/playerlab-desktop.png'});
+ await page.goto('http://127.0.0.1:4183/playerlab.html?clip=carry&time=1.2&paused=1&camera=quarter&colliders=1&soft=1');await page.waitForFunction(()=>window.__playerLab?.pose);
+ assert.equal(await page.locator('#colliders').isChecked(),true);assert.equal(await page.locator('#soft').isChecked(),true);
+ await page.screenshot({path:'artifacts/playerlab-soft.png'});
+ await page.getByLabel('Soft bodies').uncheck();await page.getByLabel('Body colliders').uncheck();
+ assert.equal(await page.locator('#soft').isChecked(),false);
+ console.log('PASS body colliders overlay and the soft pass are lab toggles, pinned from the URL');
+ await page.goto('http://127.0.0.1:4183/playerlab.html?clip=steadyRun&time=2.15&paused=1&camera=quarter');await page.waitForFunction(()=>window.__playerLab?.pose);
  await page.setViewportSize({width:390,height:844});await page.screenshot({path:'artifacts/playerlab-mobile.png',fullPage:true});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.getByRole('link',{name:'Watch broadcast',exact:true}).click();await page.getByRole('button',{name:'Watch the match'}).waitFor();await page.getByRole('button',{name:'Watch the match'}).click();
