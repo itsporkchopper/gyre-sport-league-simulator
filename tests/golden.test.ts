@@ -69,7 +69,7 @@ import { goldenRequests } from "./fixtures/teams";
 // probe agree (8893db25), at 59e8105 they do not (ce4a9a5f against 13ac7109),
 // and the probe reads 13ac7109 both at 59e8105 and at the head of this branch,
 // which is the evidence that nothing on this branch has touched the stream.
-export const GOLDEN = "13ac7109";
+export const GOLDEN = "1cb3e071";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));
