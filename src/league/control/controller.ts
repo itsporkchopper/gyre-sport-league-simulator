@@ -30,6 +30,7 @@ import {
 	hireCoach,
 } from "../actions";
 import type { LeagueConfigInput } from "../config";
+import { careerTotals, splits as splitsOf, type SplitBy } from "../splits";
 import type { BegunMatchday } from "../definitions";
 import { advancePhase, beginMatchday, createLeague, finishMatchday, LeagueError, PHASE_DEFINITIONS } from "../engine";
 import { regularSeasonComplete } from "../effects/regularSeason";
@@ -132,6 +133,27 @@ export class GameController {
 
 	inspectPlayer(playerId: string) {
 		return playerDetailOf(this.st, playerId);
+	}
+
+	/**
+	 * A player's season cut one way, plus his career line. The read side had one
+	 * row per player -- this season, everything summed -- so a GM could not ask
+	 * whether a man travelled, whether he had ever done anything against the club
+	 * he was about to be traded to, or what he had done before this year.
+	 */
+	splits(playerId: string, opts: { by?: SplitBy; season?: number | "all" } = {}) {
+		const by = opts.by ?? "venue";
+		const rows = splitsOf(this.st, playerId, opts.season === undefined ? { by } : { by, season: opts.season });
+		return {
+			playerId,
+			by,
+			season: opts.season ?? this.st.season,
+			splits: rows.map((r) => ({ key: r.key, label: r.label, gp: r.totals.gp, minutes: r.totals.minutes, points: r.totals.points, assists: r.totals.assists, blocks: r.totals.blocks, intercepts: r.totals.intercepts, strips: r.totals.strips, turnovers: r.totals.turnovers, plusMinus: r.totals.plusMinus })),
+			career: (() => {
+				const c = careerTotals(this.st, playerId, { playoffs: true });
+				return { gp: c.gp, minutes: c.minutes, points: c.points, assists: c.assists, blocks: c.blocks, intercepts: c.intercepts, strips: c.strips, turnovers: c.turnovers, plusMinus: c.plusMinus };
+			})(),
+		};
 	}
 
 	boxScore(fixtureId: string) {
