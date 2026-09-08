@@ -52,6 +52,23 @@ The user requested a premium real-life television broadcast presentation. The ar
   athlete running where they look. The engine supplies the facing that makes the
   distinction: a marker watches his man until the travel across his chest passes
   what a slide carries, and then turns and races for the ground instead.
+- Defenders defend. The engine names five things a defender does (`mark`, `close`,
+  `press`, `guard`, `strip`) and publishes the man or the ball each is played
+  against with a weight it fades over the approach; before that, one word,
+  `block`, and every marker, closer and set Warden was posed as a bystander on a
+  formation point. The four duties share a ready stance -- the hips sink, the base
+  widens (widest for the Warden), the trunk comes over the feet and the hands come
+  up where they can play a ball, which is the guard a slide already carried -- and
+  it is gated off the run on the gait's own curve, so a marker sprinting to recover
+  is a runner and takes the stance as he arrives. A close-out sets the arms up and
+  wide with the one on the ball's side highest; the Warden carries both lower and
+  wider, palms open, where the shot comes at the chest. A press is a hand that
+  keeps going for the ball at the carrier's chest and coming back short of it, the
+  trunk going with the jab, because a strip attempt is a movement and not a place
+  to park a hand. A strip is the body that went and got the ball: the hips lunge
+  into the carrier's space over the engine's own gather and pull back in with it,
+  and both ends of it are the carry. Every term is an exact no-op with nothing to
+  defend, and with a weight arriving on any other word.
 - Athletes leave the floor. A leap (TDD 6.5) is a hip height the engine rules and
   the rig draws: the step planner suspends the gait, holds both feet against the
   take-off and gathers them under the hips, and lands into a footfall the planner
@@ -158,7 +175,8 @@ The user requested a premium real-life television broadcast presentation. The ar
   the picture. `npm run pose` does the same for the athlete: the Player Lab is
   entirely URL-driven, so a frame is a query string, and it saves a contact sheet
   of the poses a rig gets wrong -- the stride at three speeds, both ends of a
-  throw, a carry, a slide, a block and the top of a leap. Two contracts came out
+  throw, a carry, a slide, a block, the top of a leap and the five defensive
+  duties. Two contracts came out
   of what those pictures found and now hold the rig to it: no joint may move
   further between two frames than a limb of that mass reaches (measured against
   the athlete's own pelvis, because a sprinter's hand really does do seventeen

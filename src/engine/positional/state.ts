@@ -67,6 +67,23 @@ export interface PlayerLive {
 	reacquireUntilT: number;
 	/** The point along his arc an attacker is running, as a signed offset from his formation target, and when it was last re-evaluated: a marked shooter's cut on the rush, everyone else's spacing. */
 	cut: { deg: number; evalT: number } | null;
+	/** What this defender is doing off the ball this tick and to whom, as `assignTargets`
+	 * resolved it: shadowing a mark, closing the carrier, helping onto him, or the Warden
+	 * on the axis. Null for an attacker, a chaser, a carrier and anyone the tick gave no
+	 * duty. Read by the presentation alone (`live.ts`), so that a marker holding a stance
+	 * and an attacker standing on a formation point stop looking like the same athlete;
+	 * nothing in the engine decides on it. */
+	duty: PlayerDuty | null;
+	/** When this athlete last took the ball off a carrier by a strip, running seconds.
+	 * The engine rules a strip in one tick; the body that made it is drawn over the
+	 * window after. Minus infinity until it happens. */
+	stripT: number;
+}
+
+/** A defender's off-ball duty: what, and the id of the man it is on. */
+export interface PlayerDuty {
+	kind: "mark" | "close" | "help" | "warden";
+	on: string;
 }
 
 export interface SubProcedure {

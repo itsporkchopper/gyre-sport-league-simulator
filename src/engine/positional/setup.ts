@@ -57,6 +57,8 @@ const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: S
 			secsPlayedMatch: 0,
 			reacquireUntilT: 0,
 			cut: null,
+			duty: null,
+			stripT: -Infinity,
 		};
 		state.players.set(p.playerId, live);
 	}

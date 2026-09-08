@@ -234,6 +234,8 @@ export const assignTargets = (state: MatchState): void => {
 		const helperMark = helper?.slot ? markOf(state, side, helper.slot) : null;
 		for (const id of team.onPitch) {
 			const p = player(state, id);
+			// A duty is this tick's, and it is recorded where the target is decided, below.
+			p.duty = null;
 			if (p.mode === "gate" || p.mode === "off" || p.mode === "procedure") continue;
 			if (p.mode === "carry") continue; // carry target set by the action
 			if (p === spoutCollector && spoutPoint) {
@@ -339,6 +341,7 @@ export const assignTargets = (state: MatchState): void => {
 			if (helper && p.id === helper.id) {
 				const c = state.ball.kind === "held" ? player(state, state.ball.by) : null;
 				p.target = goalSideOf(c ? leadPoint(c, p) : ball ?? p.pos, MARK_STANDOFF);
+				if (c) p.duty = { kind: "help", on: c.id };
 				continue;
 			}
 			// Defence.
@@ -346,6 +349,8 @@ export const assignTargets = (state: MatchState): void => {
 				const c = state.ball.kind === "held" ? player(state, state.ball.by) : null;
 				let offset = 0;
 				if (c) {
+					// Resting or orbiting, the axis is his and the carrier is what comes down it.
+					p.duty = { kind: "warden", on: c.id };
 					const co = offsetFromHeading(polarOf(c.pos).bearing, state.heading, state.dir);
 					if (Math.abs(co) > WARDEN_REST_OFFSET_DEG) {
 						// The threat is far from the Window: hold position rather than orbit (10.2 stillness and rush).
@@ -371,6 +376,7 @@ export const assignTargets = (state: MatchState): void => {
 					const heat = team.intel ? Math.max(0, team.intel.hot.get(mark.id) ?? 0) : 0;
 					const believed = believedPosition(mark, p.attrs.shadowing, state.heading, state.dir, half);
 					p.target = goalSideOf(believed, MARK_STANDOFF * (1 - HOT_MARK_TIGHTEN * heat));
+					p.duty = { kind: "mark", on: mark.id };
 					continue;
 				}
 			}
@@ -393,9 +399,11 @@ export const assignTargets = (state: MatchState): void => {
 						// While a helper has the carrier, the beaten man recovers to the helper's vacated mark.
 						if (helper && helperMark) {
 							p.target = goalSideOf(believedPosition(helperMark, p.attrs.shadowing, state.heading, state.dir, half), MARK_STANDOFF);
+							p.duty = { kind: "mark", on: helperMark.id };
 							continue;
 						}
 						p.target = goalSideOf(leadPoint(c, p), MARK_STANDOFF);
+						p.duty = { kind: "close", on: c.id };
 						continue;
 					}
 				}
@@ -407,6 +415,7 @@ export const assignTargets = (state: MatchState): void => {
 					const mp = polarOf(mark.pos);
 					if (mp.r <= state.rs.cinderRadiusM + 2 && Math.abs(offsetFromHeading(mp.bearing, state.heading, state.dir)) <= half + 15) {
 						p.target = goalSideOf(believedPosition(mark, p.attrs.shadowing, state.heading, state.dir, half), MARK_STANDOFF);
+						p.duty = { kind: "mark", on: mark.id };
 						continue;
 					}
 				}

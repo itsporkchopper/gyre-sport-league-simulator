@@ -119,7 +119,8 @@ SPEED=7 node tests/pose.mjs steadyRun side 1.20 1.34   # one clip, one angle, ti
 `npm run pose` photographs the Player Lab, which is entirely URL-driven, so a
 frame is a query string. The default is a contact sheet of the poses a rig gets
 wrong: the stride at three speeds, both ends of a throw, a carry, a slide, a
-block and the top of a leap, each from the angle that shows what it does. Nothing
+block, the top of a leap and the five defensive duties (a mark, a close-out, a
+press, the Warden set, a strip), each from the angle that shows what it does. Nothing
 in the test suite could see geometry, so a knee through a shin, a seam opening at
 the waist or a leap with the arms eight degrees above the horizontal passed every
 assertion in it -- all three of those were found this way. Three contracts now hold

@@ -1145,6 +1145,7 @@ export class MatchLoop {
 		const s = this.state;
 		if (s.possession.side !== null && s.possession.side !== p.side && how !== "ground") observePossessionEnd(this.tel, s, "turnover");
 		this.hold(p);
+		if (how === "strip") p.stripT = s.t;
 		if (how === "ground") this.occupancyOnPlay(p, true);
 	}
 

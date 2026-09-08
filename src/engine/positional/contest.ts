@@ -27,10 +27,15 @@ export const contestFoulP = (base: number, d: PlayerLive): number =>
 export const contestDamp = (d: Pick<PlayerLive, "foulsMajor">, foulDiscipline: number): number =>
 	d.foulsMajor >= 1 ? 1 - FOUL_TROUBLE_DAMP * foulDiscipline : 1;
 
-/** One tick of strip pressure on the carrier from the nearest defender in range. */
-export const stripHazard = (state: MatchState, c: PlayerLive, dt: number, rng: Rng, foulDiscipline: number): StripResult => {
+/**
+ * The defender pressing the carrier: the nearest opponent within `range` of him, or null.
+ * This is who the strip hazard is charged to, and it is also who the presentation draws
+ * with his hands at the ball -- the one reads it at STRIP_RANGE, the other a little
+ * beyond it so the hands arrive before the hazard does. Draws nothing.
+ */
+export const pressingDefender = (state: MatchState, c: PlayerLive, range = STRIP_RANGE): PlayerLive | null => {
 	let nearest: PlayerLive | null = null;
-	let nd = STRIP_RANGE;
+	let nd = range;
 	for (const d of onPitchPlayers(state, otherSide(c.side))) {
 		const x = dist(d.pos, c.pos);
 		if (x <= nd) {
@@ -38,6 +43,12 @@ export const stripHazard = (state: MatchState, c: PlayerLive, dt: number, rng: R
 			nearest = d;
 		}
 	}
+	return nearest;
+};
+
+/** One tick of strip pressure on the carrier from the nearest defender in range. */
+export const stripHazard = (state: MatchState, c: PlayerLive, dt: number, rng: Rng, foulDiscipline: number): StripResult => {
+	const nearest = pressingDefender(state, c);
 	if (!nearest) return { kind: "none" };
 	const fx = fatigueEffects(c.fatigue);
 	const inCone = Math.abs(offsetFromHeading(polarOf(c.pos).bearing, state.heading, state.dir)) <= state.rs.practicalHalfAngleDeg && radiusOf(c.pos) <= state.rs.cinderRadiusM;

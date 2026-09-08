@@ -34,6 +34,8 @@ const SHEET = [
 	["strafeRight", "front", 1.50, 3], ["backpedal", "quarter", 1.50, 2.4],
 	["leap", "side", 3.30, 4], ["standingLeap", "quarter", 3.34, 0],
 	["contest", "front", 0.44, 0], ["contest", "quarter", 0.50, 0], ["contestRun", "quarter", 0.48, 4],
+	["mark", "quarter", 2.00, 0], ["close", "front", 2.00, 0], ["press", "quarter", 2.00, 0],
+	["guard", "front", 2.00, 0], ["guard", "side", 2.00, 0], ["strip", "quarter", 0.12, 0],
 	["idle", "quarter", 2.00, 0], ["idle", "front", 5.00, 0],
 	["turnLeft", "quarter", 3.20, 4], ["brake", "side", 3.10, 5],
 ];

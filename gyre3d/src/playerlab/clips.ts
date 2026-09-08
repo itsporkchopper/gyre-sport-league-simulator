@@ -5,6 +5,7 @@ import { gaitProfile, phaseOffset } from "../rig/gait";
 import { BALL_GATHER_SECONDS, BALL_HAND_HEIGHT } from "../../../src/engine/positional/constants";
 import { sampleGather, sampleTrajectory, trajectorySegment } from "../../../src/engine/positional/ballMotion";
 import { contestOf } from "../rig/contest";
+import { MathUtils as M } from "three";
 import type { PoseInput } from "../rig/pose";
 
 interface Clip { label: string; action: PlayerAction; speed: number; duration: number; description: string }
@@ -22,6 +23,11 @@ const actions: Record<PlayerAction, Clip> = {
  chase: { label: "Chase", action: "chase", speed: 6, duration: 4, description: "Fast pursuit stride, including flight between foot contacts." },
  procedure: { label: "Gate / procedure", action: "procedure", speed: 1.2, duration: 4, description: "Walking during a gate transition or stopped-clock procedure." },
  off: { label: "Off court", action: "off", speed: 0, duration: 4, description: "Off-court neutral pose, shown here for inspection. Hidden in the broadcast when not visible." },
+ mark: { label: "Mark", action: "mark", speed: 0, duration: 4, description: "A shelf marker arriving on his man, two metres ahead. The engagement rises over the first second and holds: the hips sink, the base widens, the trunk comes over the feet and the hands come up where they can play a ball. Before it, this athlete stood like a bystander." },
+ close: { label: "Close out", action: "close", speed: 0, duration: 4, description: "The Pivot closing the carrier, a stride and a half ahead and to the right. The set arms go up and wide, the arm on the ball's side higher: a hand between the ball and the Keep." },
+ press: { label: "Press", action: "press", speed: 0, duration: 4, description: "Inside a stride of the carrier, where the engine charges the strip hazard. The near hand keeps going for the ball at the carrier's chest and coming back, short of it; the other holds the guard." },
+ guard: { label: "Warden set", action: "guard", speed: 0, duration: 4, description: "The Warden set on the axis with the shooter in the cone: the deepest crouch and the widest base in the rig, both arms up and wide, palms open, where the shot comes at the chest." },
+ strip: { label: "Strip", action: "strip", speed: 0, duration: .35, description: "The ball taken off a carrier at arm's length. The engine's own gather brings it into the hands; this is the body that went and got it -- the lunge into the carrier's space, and the pull-in. Both ends are the carry." },
 };
 /** A slide is not a run: past about a metre and a half a second an athlete stops
  * sliding and turns to run, so the slide clips are shown at speeds a slide has. */
@@ -54,7 +60,10 @@ export const CLIPS: Record<string, Clip> = {
 /** The lab's own ball for a contest: a pass crossing the athlete at head height and
  * arriving at half a second, in the engine's own frame and read with the engine's own
  * sampler, so the lab and the broadcast are looking at exactly the same thing. */
-const CONTEST_LANE = [trajectorySegment({ x: 3, y: -.55 }, { x: -3, y: -.55 }, 0, 1, 1.75, 1.55, 0)];
+// In FRONT of the athlete: the lab's athlete faces engine +y, and a lane at -y crossed
+// behind their back -- and the rig, which had no idea where a shoulder stops, reached
+// straight through the trunk for it.
+const CONTEST_LANE = [trajectorySegment({ x: 3, y: .55 }, { x: -3, y: .55 }, 0, 1, 1.75, 1.55, 0)];
 export function sampleClip(clipId: string, time: number, speed: number, id: string): { input: PoseInput; ball?: Vector3; held: boolean; position?: Vector3; heading?: number } {
  if(clipId in SCENARIOS)return sampleScenario(clipId,time,speed,id);
  const clip = CLIPS[clipId] ?? CLIPS.idle!;
@@ -87,6 +96,28 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
   ball = new Vector3(.28, 1.94, -.34).addScaledVector(new Vector3(-.62, -1.9, 1.7), time - .12);
   input.contact = ball;
  }
+ // The defensive duties. The engine fades the engagement over the metres of approach;
+ // here it rises over the first second of the clip and holds, so the settle into the
+ // stance and the stance itself are both on the sheet. The man is where the engine
+ // would put him: a mark at the stand-off, a carrier a stride and a half off for the
+ // close, inside a stride for the press, the shooter well out on the axis for the Warden.
+ if (["mark", "close", "press", "guard"].includes(clip.action)) {
+  const at = clip.action === "mark" ? new Vector3(0, 0, -2.2) : clip.action === "close" ? new Vector3(.6, 0, -2.0)
+   : clip.action === "press" ? new Vector3(.25, 0, -.95) : new Vector3(0, 0, -6);
+  input.engage = { at, weight: M.smoothstep(time, 0, 1.0) };
+  // The ball is on the man for all but the mark, where it is with a carrier off to the side.
+  ball = clip.action === "mark" ? new Vector3(-3, 1.7, -1.5) : at.clone().setY(1.7);
+  input.lookAt = ball;
+ }
+ if (clip.action === "strip") {
+  // The engine's gather from where the ball was taken, and what is left of the window.
+  const taken = { x: .55, y: .95 };
+  const sampled = sampleGather({ from: taken, height: 1.45, startedT: 0, durationSec: BALL_GATHER_SECONDS }, { pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } }, Math.min(time, BALL_GATHER_SECONDS));
+  ball = new Vector3(sampled.pos!.x, sampled.height, -sampled.pos!.y);
+  input.ball = ball; held = true;
+  input.gather = Math.min(1, time / BALL_GATHER_SECONDS);
+  input.engage = { at: new Vector3(taken.x, 0, -taken.y), weight: Math.max(0, 1 - time / .35) };
+ }
  if (["pass", "wallPass", "shot", "releaseRecover"].includes(clip.action)) {
   held = false;
   input.releaseOrigin=new Vector3(0,BALL_HAND_HEIGHT,0);
@@ -97,13 +128,15 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
  return { input, ball, held };
 }
 
-export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","releaseRecover","block","lowGather","wideGather","highGather"].includes(id);
+export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","releaseRecover","block","strip","lowGather","wideGather","highGather"].includes(id);
 export const clipDuration = (id:string,speed:number) => loops(id) && speed>.01 ? 4*gaitProfile(speed).stride/speed : CLIPS[id]!.duration;
 export function keyframes(id:string,speed:number,player=""):{label:string;time:number}[] {
  if(id in SCENARIOS)return [{label:"Start",time:0},{label:"Build / enter",time:2},{label:"Cruise / exit",time:4},{label:"Settle",time:6},{label:"Finish",time:8}];
  if(id.endsWith("Gather")) return [{label:"Contact",time:0},{label:"Absorb",time:BALL_GATHER_SECONDS*.4},{label:"Hold",time:BALL_GATHER_SECONDS}];
  if(["pass","wallPass","shot","releaseRecover"].includes(id)) return [{label:"Release",time:0},{label:"Follow-through",time:.12},{label:"Recover",time:.25},{label:"Ready",time:.35}];
  if(id==="block") return [{label:"Contact",time:0},{label:"Recoil",time:.1},{label:"Ready",time:.25}];
+ if(id==="strip") return [{label:"Taken",time:0},{label:"Lunge",time:.10},{label:"Pull-in",time:.22},{label:"Carry",time:.35}];
+ if(["mark","close","press","guard"].includes(id)) return [{label:"Arriving",time:.4},{label:"Set",time:1.2},{label:"Holding",time:3}];
  if(id==="contest"||id==="contestRun") return [{label:"Reads it",time:.26},{label:"Reaching",time:.40},{label:"At the ball",time:.50},{label:"Gone",time:.62},{label:"Ready",time:.75}];
  if(speed<.01) return [{label:"Neutral",time:0}];
  const {stride,duty,run}=gaitProfile(speed), period=stride/speed;

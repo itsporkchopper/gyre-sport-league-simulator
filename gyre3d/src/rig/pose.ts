@@ -84,6 +84,15 @@ export interface PoseInput {
 	 * not have to be going anywhere to give. Absent is nothing pressing, and every term
 	 * keyed on it is an exact no-op at zero. */
 	crowd?: { left: number; right: number; yield: V };
+	/** What a defensive action is played against, in athlete space, and how much of the
+	 * body is on it: the man a `mark` or a `close` is on, the carrier a `press` is at,
+	 * the shooter a `guard` is set for, the point a `strip` took the ball from. `weight`
+	 * is 1 with the duty in hand and 0 with none of it, and the engine fades it over the
+	 * metres of approach -- except for a strip, where it is what is left of the window,
+	 * so a stateless pose can time the snatch off it. Absent is an athlete with nothing
+	 * to defend, and every term keyed on it is an exact no-op there; so is a weight on
+	 * an action that is not one of those five. */
+	engage?: { at: V; weight: number };
 	/** Recorded foot targets, in athlete space. */
 	footTargets?: { point: V; pitch: number; yaw: number; roll?: number; contact: boolean;
 		/** Where the planner has this foot in its own cycle, [0,1) from its footfall. The
@@ -558,6 +567,43 @@ export function solvePose(input: PoseInput): Pose {
 	// thirty metres a second of hand. Reaching for a ball is a movement, and this is it.
 	// A ball simply held has no gather and passes 1, so a carry is what it always was.
 	const settling = M.smoothstep(input.gather ?? 1, 0, .88);
+
+	// The defence, as the engine names it (`PlayerAction`). Until these there was one
+	// defensive word in the vocabulary, `block`, and a marker holding his stance, the
+	// Pivot closing the carrier and the Warden set on the axis were all posed as a body
+	// standing on a formation point -- upright, hands by the hips, waiting for a bus.
+	// Each is a share of the engagement the engine publishes, keyed on the action so
+	// that a weight arriving on the wrong word is nothing, and the stance they share is
+	// gated off the run: a marker sprinting to recover is a runner, and takes the
+	// stance as the gait gives way, on the same curve the gait blends on.
+	const engaged = input.engage?.weight ?? 0;
+	const marking = input.action === "mark" ? engaged : 0;
+	const closing = input.action === "close" ? engaged : 0;
+	const pressing = input.action === "press" ? engaged : 0;
+	const guarding = input.action === "guard" ? engaged : 0;
+	/** A ready stance: low, wide, hands where they can play a ball. All four take it. */
+	const stance = Math.max(marking, closing, pressing, guarding) * (1 - run);
+	/** How much of the set arms are the Warden's rather than a close-out's: the same wide
+	 * raise, carried lower and wider on the axis, where the ball comes at the chest. */
+	const set = Math.min(1, closing + guarding) * (1 - run);
+	const guardShare = guarding / Math.max(1e-6, closing + guarding);
+	// A strip is the one of these with a clock in it. The engine takes the ball in one
+	// tick and starts its own gather at the same instant, so the ball is already coming
+	// into the hands on the reach solver's curve; what that lacks is the body that went
+	// and got it. The lunge rises over the first tenth of the window and is gone by the
+	// end of it, read off what the engine says is left, so both ends of it are the carry.
+	const stripAge = input.action === "strip" && input.engage ? (1 - input.engage.weight) * .35 : Number.NaN;
+	const stripping = Number.isNaN(stripAge) ? 0 : M.smoothstep(stripAge, 0, .10) * (1 - M.smoothstep(stripAge, .16, .35));
+	/** Where the duty is, in plan, as a unit direction; forward where it has no bearing. */
+	const dutyDir = input.engage ? new V(input.engage.at.x, 0, input.engage.at.z) : FORWARD.clone();
+	dutyDir.lengthSq() > 1e-4 ? dutyDir.normalize() : dutyDir.copy(FORWARD);
+	/** The press's own clock: a hand that keeps going for the ball and coming back. A
+	 * carrier's chest is an arm's length and more from a defender standing inside a
+	 * stride of him, so the arm alone saturates at the reach cap; the trunk goes with
+	 * the jab, which is what a strip attempt does. At the athlete's own tempo, so
+	 * fourteen pressers do not jab in chorus. */
+	const jab = .5 + .5 * Math.sin(input.time * 5.2 * mix(.86, 1.19, traitOf(input.id, "tempo")) + phaseOffset(input.id) * Math.PI * 2);
+	const lunge = pressing * (.30 + .70 * jab);
 	// The hips get there sooner than the rest of it. The engine lifts the ball off the
 	// floor over the same quarter second the athlete is bending for it, so a fold on the
 	// slow curve meets a ball that has already come up to the waist -- an athlete barely
@@ -663,8 +709,11 @@ export function solvePose(input: PoseInput): Pose {
 	// them straight past each other. A slide cannot -- there the line of travel is the
 	// line between the feet -- so its base widens to hold them apart, which is why a
 	// defender sliding hard finishes wide and a slow one does not.
+	// A defender's base is wider than a bystander's, and the Warden's wider again: a
+	// stance is what lets the next step go either way, and it is read as a stance from
+	// the width before anything else.
 	const stanceHalf = stanceHalfOf(input.speed, posture,
-		mix(RIG.standHalf * mix(.90, 1.13, build) + (reach ? .03 * carrying : 0), .09, moving));
+		mix(RIG.standHalf * mix(.90, 1.13, build) * mix(1, mix(1.25, 1.45, guardShare), stance) + (reach ? .03 * carrying : 0), .09, moving));
 	// The feet of a slide and a backpedal stay pointed where the athlete is looking,
 	// turned a little further out for a base that has to hold against a cut.
 	const toeOut = mix(.17 * mix(.60, 1.36, build), .02, moving) + mix(.10, .06, run) * moving * Math.max(posture.sideways, posture.backward);
@@ -909,7 +958,11 @@ export function solvePose(input: PoseInput): Pose {
 	// not: the whole value of a sunk stance is being able to go back the other way on the
 	// next step, and the frame a defender actually does that is the frame their speed is
 	// nought. An athlete who is simply standing has no sideways travel to settle from.
-	const sink = .17 * posture.sideways + .075 * posture.backward;
+	// And a defender standing on his man sinks the same way, for the same reason: the
+	// stance is the ability to go either way on the next step. Past the slide's own sink
+	// where the two overlap, never on top of it.
+	const sink = .17 * posture.sideways + .075 * posture.backward
+		+ (.085 + .050 * guardShare) * stance * (1 - Math.max(posture.sideways, posture.backward));
 	// And carries the hips lower. A tired athlete sits into the stride: less extension at
 	// the hip and the ankle, so the whole body rides a couple of centimetres down.
 	const onFoot = mix(RIG.standHip + settle * .008 - transfer * .012, mix(walkingHeight, runningHeight, run), moving)
@@ -921,6 +974,11 @@ export function solvePose(input: PoseInput): Pose {
 	// between two planted feet, the trunk angle reads as a bow rather than as a body
 	// carrying its own momentum through a bend.
 	pelvis.addScaledVector(FORWARD, leanPitch * .10).addScaledVector(RIGHT, -bank * .11);
+	// The snatch: the hips go after the ball and come back with it. A strip is taken at
+	// arm's length, so the body that made it is leaning into the carrier's space on the
+	// frame the engine rules it, and the recovery is the pull-in.
+	pelvis.addScaledVector(dutyDir, .09 * stripping + .08 * lunge);
+	pelvis.y -= .035 * stripping;
 
 	// Trunk rotation. The pelvis turns with the swinging leg and the shoulder girdle
 	// turns against it; without this pair the athlete scissors like a doll.
@@ -1007,10 +1065,14 @@ export function solvePose(input: PoseInput): Pose {
 	// at all. Both are exact no-ops for a runner on the ground.
 	const absorb = compress * moving * run * (1 - aloft)
 		* (1 - Math.max(posture.sideways, posture.backward));
-	let pPitch = mix(.02, mix(.075, .105, sprint), run) * moving + absorb * .018 + leanPitch * .58 + upright;
+	// A defender's trunk is over his feet, not on top of them: a few degrees at the hips
+	// and more at the ribs, deepest for the Warden, and the lunge of a strip on top.
+	const brace = (.030 + .010 * guardShare) * stance + .05 * stripping + .03 * lunge;
+	let pPitch = mix(.02, mix(.075, .105, sprint), run) * moving + absorb * .018 + leanPitch * .58 + upright + brace;
 	let pYaw = (-lead * mix(.10, mix(.13, .18, sprint), run)) * separation + shift * .018 - bank * .11 * moving;
 	let pRoll = -list * mix(.07, .085, run) - bank * .46 + shift * .076;
-	let cPitch = pPitch + mix(.035, mix(.06, mix(.13, .17, sprint), run), moving) + absorb * mix(.030, .046, sprint) + leanPitch * .30 - breath * .006 - heave * .014;
+	let cPitch = pPitch + mix(.035, mix(.06, mix(.13, .17, sprint), run), moving) + absorb * mix(.030, .046, sprint) + leanPitch * .30 - breath * .006 - heave * .014
+		+ (.050 + .030 * guardShare) * stance + .05 * stripping + .06 * lunge;
 	// The shoulder girdle turns against the pelvis, and the amplitude does not keep
 	// growing with pace: a run carries the shoulders through about nineteen degrees
 	// against the pelvis' thirteen, and a sprint through twenty-six against eighteen.
@@ -1458,7 +1520,10 @@ export function solvePose(input: PoseInput): Pose {
 		// Whether this is a slide is a question about the GAIT, and `rig/motion.ts` settles
 		// that already -- an athlete who is simply standing has no sideways travel to settle
 		// from and reads zero here, as they always did.
-		const guard = Math.max(posture.sideways, .45 * posture.backward);
+		// And a standing defender carries them the same way. `stance` is the engine's own
+		// word for it, so a marker who has arrived holds the guard the slide holds while
+		// moving, and one who is still running to his man does not.
+		const guard = Math.max(posture.sideways, .45 * posture.backward, stance);
 		// A tired athlete stops driving the arms first. It is the earliest thing to go and
 		// the easiest to read at any distance a match is watched from, and it is the whole
 		// swing that shrinks -- the shoulder, the elbow and the cross together -- rather
@@ -1529,21 +1594,34 @@ export function solvePose(input: PoseInput): Pose {
 		// crowded the side is, and nothing else about the arm changes: a leap's arms
 		// still go up, a guard's hands still come forward. Zero is the swing it was.
 		const crowded = M.clamp(sign > 0 ? input.crowd?.right ?? 0 : input.crowd?.left ?? 0, 0, 1);
+		// The set arms of a close-out and of the Warden on the axis: up and wide, where a
+		// shot or a pass has to go through them. A closer raises the arm on the side the
+		// ball is on higher than the other -- a hand between the ball and the Keep, not
+		// two hands in the air -- and the Warden carries both lower and wider, because
+		// what comes down the axis comes at the chest. Blended into the swing's own
+		// parameters rather than solved separately, so the set arrives on the engagement
+		// the way the guard does and there is no second solve to cross over from. A leap
+		// keeps its own arms.
+		const nearSide = input.engage ? M.smoothstep(input.engage.at.x * sign, -.20, .20) : .5;
+		const setFlex = mix(1.55 + .40 * nearSide, 1.25, guardShare), setAbduct = mix(.95 - .15 * nearSide, 1.15, guardShare), setBend = mix(.68, .58, guardShare);
+		const setting = set * (1 - reachUp) * mix(1, .55, crowded);
 		const swing = armSwing(sign, chestQuat, shoulder,
-			mix(flex + mix(.12, 0, moving), .60, guard) * mix(1, .55, crowded) + mix(0, leading ? 2.58 : 2.26, reachUp) + breath * .014,
-			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .56, guard) * mix(1, .35, crowded) - cross - crowded * .08 + mix(0, .15, reachUp) + breath * .010,
-			mix(.05, .24, run), mix(mix(bend, 1.30, guard), leading ? .30 : .46, reachUp));
+			mix(mix(flex + mix(.12, 0, moving), mix(.60, .80, marking), guard) * mix(1, .55, crowded) + mix(0, leading ? 2.58 : 2.26, reachUp) + breath * .014, setFlex, setting),
+			mix(mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .56, guard) * mix(1, .35, crowded) - cross - crowded * .08 + mix(0, .15, reachUp) + breath * .010, setAbduct, setting),
+			mix(.05, .24, run), mix(mix(mix(bend, 1.30, guard), leading ? .30 : .46, reachUp), setBend, setting));
 		let target = swing.hand, pole2 = swing.elbow.clone().sub(shoulder);
 		// Which way is out, for the pole solver to lean on. See `poleToward`.
 		const outboard = axisOf(chestQuat, new V(sign, 0, 0));
 		// A runner's hands are not open and not clenched: they close a little as the pace
 		// rises and the arms start to drive, and a guard's stay readier than either.
-		let curl = mix(mix(.38, .56, run), .26, guard);
+		let curl = mix(mix(mix(.38, .56, run), .26, guard), .08, set);
 		// Turned in, so the palms face each other rather than the floor. A carry wants the
 		// same thing -- a ball cradled at the chest or tucked at the ribs is held with the
 		// palm inboard -- and it is only a contest and a throw that want the palm opened
 		// out to where the ball is, which is what the two branches below undo it for.
-		let roll = -sign * mix(1.24, 1.42, run);
+		// A set hand is opened out to what it is playing, palm to the ball, the way a
+		// contest opens it below; a guard's stays inboard.
+		let roll = mix(-sign * mix(1.24, 1.42, run), -sign * .45, set);
 		const grip = (ball: V, lift: number) => ball.clone().addScaledVector(axisOf(chestQuat, new V(sign * .082, lift, 0)), 1);
 		// How much of a ball this arm has claimed, and the one quantity both the contest
 		// and the carry have to agree on. An athlete catches with whichever hand the ball
@@ -1569,6 +1647,23 @@ export function solvePose(input: PoseInput): Pose {
 		const committed = input.contact ? Math.max(
 			mix(.10, 1, M.smoothstep(input.contact.x * sign, -.14, .14)),
 			1 - M.smoothstep(Math.abs(input.contact.x), .10, .40)) : 0;
+		if (pressing > 1e-6 && input.engage) {
+			// The press: the near hand goes for the ball, at the carrier's chest, and comes
+			// back, and goes again. The engine charges a strip hazard every tick a defender
+			// is inside a stride of the carrier, and the picture of that is a hand that
+			// keeps arriving at the ball rather than one parked beside it. Which hand is
+			// the one on the ball's side, and the carrying hand where the ball is straight
+			// ahead; the other keeps the guard. Never at full stretch -- `reachToward` at
+			// less than one is the poke short of the ball, which is what a strip attempt
+			// that has not landed looks like -- and the jab is slow enough that the hand
+			// never outruns the joint under it.
+			const near = mix(leading ? 1 : 0, nearSide, M.smoothstep(Math.abs(input.engage.at.x), .05, .30));
+			const ball = input.engage.at.clone().add(new V(0, 1.25, 0));
+			const poke = pressing * near * mix(.30, .80, jab) * (1 - reachUp);
+			target = reachToward(shoulder, target, ball, poke);
+			pole2 = poleToward(target.clone().sub(shoulder), pole2, axisOf(chestQuat, new V(sign * .70, -.55, .10)), poke, outboard);
+			curl = mix(curl, .04, poke); roll = mix(roll, -sign * .20, poke);
+		}
 		if (input.action === "block" || contesting > 1e-6) {
 			// The same curve the rest of the contest is on: up over the first half of the
 			// engine's quarter second and down over the second, and zero at both ends.
@@ -1597,9 +1692,27 @@ export function solvePose(input: PoseInput): Pose {
 				// Beside the ball rather than through the middle of it, which is where a hand
 				// goes and also where a carry puts it: a reach that aimed at the centre had
 				// eight centimetres to travel sideways on the frame a catch landed.
-				lift = grip(input.contact, -.015);
-				liftPole = carry ? cradleOf(sign, carry.tuck) : axisOf(chestQuat, new V(sign * .78, -.52, .18));
-				reachedBy = up * committed;
+				// And only as far round as a shoulder goes. A ball behind the athlete is a
+				// ball the engine may still rule a touch on -- the resolver reads reach, not
+				// facing -- and the arm was sent to it through the trunk: both hands folded
+				// behind the back, palms up, holding a ball at the kidneys. An arm reaches a
+				// little past the frontal plane and no further, so past that the ball's pull
+				// on the hand gives way to the generic raise, on the ball's bearing in the
+				// chest's own frame (which already carries the turn the trunk made toward it),
+				// and the trunk and the eyes go on doing what they can.
+				const local = input.contact.clone().sub(shoulder).applyQuaternion(chestQuat.clone().invert());
+				const round = Math.atan2(Math.abs(local.x), -local.z);
+				// The band starts well behind the frontal plane: a ball at a hundred and ten
+				// degrees is caught with a turned trunk and a reach past the shoulder, which is
+				// a thing a body does, and the gather that follows a catch goes to the ball
+				// wherever the engine put it -- so a band that gave way there handed the
+				// gather a hand half a metre from the ball on the frame it began.
+				const front = 1 - M.smoothstep(round, 2.0, 2.6);
+				const ball = grip(input.contact, -.015);
+				lift = reachToward(shoulder, raised.hand, ball, front);
+				const cradle = carry ? cradleOf(sign, carry.tuck) : axisOf(chestQuat, new V(sign * .78, -.52, .18));
+				liftPole = liftPole.clone().lerp(cradle, front);
+				reachedBy = up * mix(1, committed, front);
 			}
 			target = reachToward(shoulder, target, lift, reachedBy);
 			pole2 = poleToward(target.clone().sub(shoulder), pole2, liftPole, reachedBy, outboard);

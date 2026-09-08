@@ -101,3 +101,19 @@ defender yielding off its line, not with the ball diverted. TDD section 5's mass
 and inflation joined `src/geometry/constants.ts` for it, read by nothing in the
 engine. The design is `docs/superpowers/specs/2026-09-08-soft-body-design.md`.
 
+## The defence, named
+
+The renderer contract grows by one field and five words, and stays presentation
+only. `players[].action` gains `mark`, `close`, `press`, `guard` and `strip`, and
+`players[].engage` carries the point each is played against and a weight the
+engine fades over the approach -- a marker two strides from his man is still a
+runner, and the stance arrives with him. Every one is read off state the engine
+already resolved (the duty `assignTargets` recorded, the strip hazard's own
+search, the possession the loop took); none of them is decided for the picture.
+Absent, the snapshot is what it was, and the golden fingerprint is untouched.
+`gyre3d` draws them: the ready stance the four duties share (low, wide, hands
+up), the set arms of a close-out and of the Warden on the axis, the press's hand
+that keeps going for the ball, and the lunge and pull-in of a strip over the
+engine's own gather. The Player Lab has a clip for each and `npm run pose`
+photographs them.
+

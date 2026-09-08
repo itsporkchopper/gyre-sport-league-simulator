@@ -78,7 +78,10 @@ export class Athlete implements SoftBody {
   const contact = snapshot.ball.pos && (p.action === "block" || reaching > 0)
    ? new T.Vector3(...toWorld(contest ? contest.at : snapshot.ball.pos, contest ? contest.height : snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse)
    : undefined;
-  const pose = this.model.update({ id: p.id, time: snapshot.elapsedSec, speed: motion?.speed ?? Math.hypot(p.vel.x, p.vel.y), action: p.action,
+  // What a defensive action is played against, in this athlete's own frame. The engine
+  // fades the weight over the approach, so the stance arrives with the athlete.
+  const engage = p.engage ? { at: new T.Vector3(...toWorld(p.engage.at, 0)).sub(this.root.position).applyQuaternion(inverse), weight: p.engage.weight } : undefined;
+  const pose = this.model.update({ id: p.id, time: snapshot.elapsedSec, speed: motion?.speed ?? Math.hypot(p.vel.x, p.vel.y), action: p.action, engage,
    distance: snapshot.motion?.[p.id]?.distance ?? 0, cycle: snapshot.motion?.[p.id]?.cycle, ball, actionTime, releaseOrigin, releaseDirection, contact,
    gather: gather && snapshot.ball.carrier === p.id ? (snapshot.t - gather.startedT) / gather.durationSec : undefined,
    moveDirection: new T.Vector3(p.vel.x, 0, -p.vel.y).applyQuaternion(inverse),

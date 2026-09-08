@@ -2,13 +2,36 @@
 import type { MatchEvent, Side, TurnNumber } from "./events";
 import type { MatchResult } from "./types";
 import type { BallState, MatchState, PlayerLive, PlayerMode, Vec2 } from "./positional/state";
-import { leapHeightAt, player } from "./positional/state";
-import { signedDelta, toPolar, wrapDeg } from "../geometry/angles";
+import { dist, leapHeightAt, player, polarOf } from "./positional/state";
+import { offsetFromHeading, signedDelta, toPolar, wrapDeg } from "../geometry/angles";
 import { sampleBall } from "./positional/ballMotion";
+import { pressingDefender } from "./positional/contest";
+import { MARK_STANDOFF, STRIP_RANGE, WARDEN_REST_OFFSET_DEG } from "./positional/constants";
 
 type FlightState = Extract<BallState, { kind: "flight" }>;
 
-export type PlayerAction = "idle" | "run" | "carry" | "hold" | "releaseRecover" | "pass" | "wallPass" | "shot" | "block" | "chase" | "procedure" | "off";
+/**
+ * What an athlete is doing, as the presentation names it. The defensive half of this
+ * vocabulary -- `mark`, `close`, `press`, `guard`, `strip` -- names nothing the engine
+ * decides on: every one of them is read off a duty `assignTargets` already resolved, the
+ * strip pressure the loop already charges, or a possession the loop already took. Before
+ * it, `block` was the only defensive word here, and a marker holding his stance, a Pivot
+ * closing the carrier and the Warden set on the axis all published as `run` or `idle` --
+ * the same words as an attacker standing on a formation point.
+ */
+export type PlayerAction = "idle" | "run" | "carry" | "hold" | "releaseRecover" | "pass" | "wallPass" | "shot" | "block" | "chase" | "procedure" | "off"
+	| "mark" | "close" | "press" | "guard" | "strip";
+
+/**
+ * What a defensive action is played against: where the man (or the ball) is, and how much
+ * of the body is on him. `weight` is 1 with the duty in hand and fades to 0 with the
+ * distance to it, so a marker still running to his man is drawn running and takes the
+ * stance as he arrives, without a switch anywhere. Absent on anyone without a duty.
+ */
+export interface PlayerEngage {
+	at: Vec2;
+	weight: number;
+}
 
 export interface MatchSnapshot {
 	/** Running match seconds at the latest resolved engine tick; frozen during stoppages. */
@@ -32,6 +55,8 @@ export interface MatchSnapshot {
 		flight: Pick<FlightState, "purpose" | "by" | "intended" | "releaseT" | "arriveT" | "timeBase" | "trajectory" | "touch" | "hands"> | null;
 	};
 	players: { id: string; side: Side; pos: Vec2; vel: Vec2; onPitch: boolean; visible: boolean; isWarden: boolean; mode: PlayerMode; facing: number; action: PlayerAction;
+		/** The man or the ball a defensive action is played against; null for everyone else. */
+		engage: PlayerEngage | null;
 		/** How far this athlete's hips are off the floor, m (6.5). Zero for anyone on it,
 		 * which is almost everyone on almost every tick; the rig reads it as the arc. */
 		lift: number;
@@ -55,22 +80,89 @@ export interface LiveMatch {
 	advanceTo(timeSec: number): LiveMatchFrame;
 }
 
-const actionOf = (s: MatchState, p: PlayerLive): PlayerAction => {
-	if (p.transition) return "procedure";
-	if (!p.onPitch) return "off";
-	if (p.mode === "procedure" || p.mode === "gate") return "procedure";
+/**
+ * How near a duty has to be before the body is playing it. A marker or a closer is fully
+ * on his man from the stand-off plus ENGAGE_NEAR_M and not at all beyond the stand-off
+ * plus ENGAGE_FAR_M; between the two he is arriving. The Warden is set on the axis by how
+ * far inside the cone the carrier is, over the band from the practical half-angle to the
+ * offset at which he rests (10.2), and by how close the carrier has come: fully for
+ * anyone inside the Field, not at all for a carrier still out on the Verge.
+ */
+const ENGAGE_NEAR_M = 0.6, ENGAGE_FAR_M = 3.0;
+const ramp = (x: number, lo: number, hi: number): number => {
+	const u = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
+	return u * u * (3 - 2 * u);
+};
+const GUARD_NEAR_M = 9, GUARD_FAR_M = 15;
+/** A press engages a little outside the range the hazard is charged at, so the hands are at the ball before it is. */
+const PRESS_FADE_M = 0.5;
+/** How long after a strip the snatch is still what the thief's body is doing, s. The
+ * gather the engine starts at the same instant is a quarter of a second; this outlives
+ * it by the pull-in. */
+const STRIP_WINDOW_SEC = 0.35;
+
+/** The defender pressing the carrier this tick, if the ball is held: resolved state, read once per snapshot. */
+const presserOf = (s: MatchState): string | null =>
+	s.ball.kind === "held" ? pressingDefender(s, player(s, s.ball.by), STRIP_RANGE + PRESS_FADE_M)?.id ?? null : null;
+
+/**
+ * What this athlete is doing and against whom. `presser` is the id `presserOf` found,
+ * passed in so a fourteen-athlete snapshot reads the carrier's neighbourhood once.
+ */
+const dutyOf = (s: MatchState, p: PlayerLive, presser: string | null): { action: PlayerAction; engage: PlayerEngage | null } => {
+	const none = (action: PlayerAction) => ({ action, engage: null });
+	if (p.transition) return none("procedure");
+	if (!p.onPitch) return none("off");
+	if (p.mode === "procedure" || p.mode === "gate") return none("procedure");
 	if (s.ball.kind === "flight" && s.ball.touch?.by === p.id && s.ball.touch.resolved) {
 		const time = s.ball.timeBase === "elapsed" ? s.elapsedSec : s.t;
-		if (time >= s.ball.touch.atT && time - s.ball.touch.atT < 0.25) return "block";
+		if (time >= s.ball.touch.atT && time - s.ball.touch.atT < 0.25) return none("block");
 	}
-	if (s.ball.kind === "held" && s.ball.by === p.id) return s.ball.action?.kind ?? "hold";
+	if (s.ball.kind === "held" && s.ball.by === p.id) {
+		if (s.ball.action) return none(s.ball.action.kind);
+		// The thief's snatch, drawn against where the ball was taken from: the carrier who
+		// had it is the man standing there. The engine's own gather (`ball.gather`) runs
+		// alongside and brings the ball into the hands; this is the body that went for it.
+		// The weight is what is left of the window, 1 at the strip and 0 at its end, so a
+		// stateless pose can time the snatch off it.
+		if (s.t - p.stripT < STRIP_WINDOW_SEC) return { action: "strip", engage: { at: { ...s.ball.gather?.from ?? p.pos }, weight: 1 - (s.t - p.stripT) / STRIP_WINDOW_SEC } };
+		return none("hold");
+	}
 	if (s.ball.kind === "flight" && s.ball.by === p.id) {
 		const time = s.ball.timeBase === "elapsed" ? s.elapsedSec : s.t;
-		if (time - s.ball.releaseT < 0.35 && s.ball.purpose !== "rebound") return s.ball.purpose === "recover" ? "releaseRecover" : s.ball.purpose;
+		if (time - s.ball.releaseT < 0.35 && s.ball.purpose !== "rebound") return none(s.ball.purpose === "recover" ? "releaseRecover" : s.ball.purpose);
 	}
-	if (p.mode === "ball") return "chase";
-	return Math.hypot(p.vel.x, p.vel.y) > 0.1 ? "run" : "idle";
+	if (p.mode === "ball") return none("chase");
+	const moving = Math.hypot(p.vel.x, p.vel.y) > 0.1;
+	if (p.mode !== "formation") return none(moving ? "run" : "idle");
+	// The press outranks the duty: whoever is within a stride of the carrier has his
+	// hands at the ball, whatever the coach had him doing.
+	if (presser === p.id && s.ball.kind === "held") {
+		const c = player(s, s.ball.by);
+		const weight = 1 - ramp(dist(p.pos, c.pos), STRIP_RANGE, STRIP_RANGE + PRESS_FADE_M);
+		if (weight > 1e-6) return { action: "press", engage: { at: { ...c.pos }, weight } };
+	}
+	if (p.duty) {
+		const on = player(s, p.duty.on);
+		if (on.onPitch) {
+			const d = dist(p.pos, on.pos);
+			let weight: number;
+			if (p.duty.kind === "warden") {
+				const co = Math.abs(offsetFromHeading(polarOf(on.pos).bearing, s.heading, s.dir));
+				weight = (1 - ramp(co, s.rs.practicalHalfAngleDeg, WARDEN_REST_OFFSET_DEG)) * (1 - ramp(d, GUARD_NEAR_M, GUARD_FAR_M));
+			} else {
+				weight = 1 - ramp(d, MARK_STANDOFF + ENGAGE_NEAR_M, MARK_STANDOFF + ENGAGE_FAR_M);
+			}
+			if (weight > 1e-6) {
+				const action: PlayerAction = p.duty.kind === "warden" ? "guard" : p.duty.kind === "mark" ? "mark" : "close";
+				return { action, engage: { at: { ...on.pos }, weight } };
+			}
+		}
+	}
+	return none(moving ? "run" : "idle");
 };
+
+const actionOf = (s: MatchState, p: PlayerLive): PlayerAction => dutyOf(s, p, null).action;
 
 /**
  * How much travel across a watching body a slide carries, in m/s. A slide's step
@@ -84,10 +176,6 @@ const SLIDE_ACROSS = 1.4;
  * second they are running, and a runner faces where they run.
  */
 const GIVE_GROUND = 1.6, TURN_AND_RUN = 2.8;
-const ramp = (x: number, lo: number, hi: number): number => {
-	const u = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
-	return u * u * (3 - 2 * u);
-};
 
 /**
  * What this athlete has their eyes on, or null when it is simply where they are going.
@@ -155,6 +243,7 @@ const facingOf = (s: MatchState, p: PlayerLive, ball: Vec2 | null): number => {
 export const snapshotOf = (s: MatchState): MatchSnapshot => {
 	const b = s.ball;
 	const sampled = sampleBall(s);
+	const presser = presserOf(s);
 	return {
 		t: s.t, elapsedSec: s.elapsedSec, phase: s.phase,
 		turn: s.turn, clock: s.clock, heading: s.heading,
@@ -177,13 +266,17 @@ export const snapshotOf = (s: MatchState): MatchSnapshot => {
 				...(b.touch ? { touch: b.touch } : {}),
 			}) : null,
 		},
-		players: [...s.players.values()].map((p) => ({
-			id: p.id, side: p.side, pos: { ...p.pos }, vel: { ...p.vel },
-			onPitch: p.onPitch, visible: p.onPitch || p.transition !== undefined, isWarden: p.isWarden, mode: p.mode,
-			facing: facingOf(s, p, sampled.pos),
-			action: actionOf(s, p),
-			lift: leapHeightAt(p, s.t),
-			fatigue: p.fatigue,
-		})),
+		players: [...s.players.values()].map((p) => {
+			const duty = dutyOf(s, p, presser);
+			return {
+				id: p.id, side: p.side, pos: { ...p.pos }, vel: { ...p.vel },
+				onPitch: p.onPitch, visible: p.onPitch || p.transition !== undefined, isWarden: p.isWarden, mode: p.mode,
+				facing: facingOf(s, p, sampled.pos),
+				action: duty.action,
+				engage: duty.engage,
+				lift: leapHeightAt(p, s.t),
+				fatigue: p.fatigue,
+			};
+		}),
 	};
 };

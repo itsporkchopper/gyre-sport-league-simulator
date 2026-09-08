@@ -325,6 +325,22 @@ describe("blocking", () => {
    expect(p.hands[i]!.distanceTo(ball), "near hand contests the ball").toBeLessThan(.26);
   }
  });
+ it("does not reach through its own back for a ball behind it", () => {
+  // The engine's resolver reads reach and not facing, so it can rule a touch on a ball
+  // passing behind an athlete; the arm went to it through the trunk -- both hands
+  // folded behind the back, palms up. A shoulder reaches a little past the frontal
+  // plane and no further: behind that the hands go up, not round.
+  for (const x of [.3, -.3, 0]) {
+   const behind = block(new Vector3(x, 1.9, .60), TOP);
+   for (let i = 0; i < 2; i++) {
+    expect(behind.hands[i]!.z, `hand ${i} stays ahead of the shoulder line`).toBeLessThan(behind.shoulders[i]!.z + .12);
+    expect(behind.hands[i]!.y, `and goes up`).toBeGreaterThan(behind.shoulders[i]!.y + .25);
+   }
+  }
+  // And a ball beside the athlete is still played: the transition is a band, not a wall.
+  const beside = block(new Vector3(.6, 1.9, .05), TOP);
+  expect(beside.hands[1]!.distanceTo(new Vector3(.6, 1.9, .05))).toBeLessThan(.30);
+ });
  it("enters and leaves the contest from the ready pose it interrupted", () => {
   const ball = new Vector3(.5, 1.95, -.35);
   const ready = solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action: "idle" });
@@ -344,6 +360,113 @@ describe("blocking", () => {
   // against a block that snapped up in one frame and only ever eased down -- it never
   // saw the raise at all.
   expect(worst, "no jump through the block").toBeLessThan(.135);
+ });
+});
+
+describe("defending", () => {
+ // The defence the engine names: a marker on his man, a Pivot closing the carrier, the
+ // presser inside a stride of him, the Warden set on the axis, and the thief's snatch.
+ // Before these there was one defensive word in the vocabulary, `block`, and every one
+ // of these athletes was posed as a body standing on a formation point.
+ type Action = "mark" | "close" | "press" | "guard";
+ const still = (action: Action | "idle", at: Vector3, weight: number, time = 0) =>
+  solvePose({ id: "player-a", time, speed: 0, distance: 0, action, ...(weight > 0 ? { engage: { at, weight } } : {}), lookAt: at.clone().setY(1.7) });
+ const ready = solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action: "idle", lookAt: new Vector3(0, 1.7, -2.2) });
+ const joints = (p: typeof ready) => [p.head, p.chest, p.pelvis, ...p.hands, ...p.elbows, ...p.feet, ...p.knees];
+ const apart = (a: typeof ready, b: typeof ready) => Math.max(...joints(a).map((j, i) => j.distanceTo(joints(b)[i]!)));
+ const MAN = new Vector3(0, 0, -2.2), CARRIER = new Vector3(.6, 0, -2.0), CLOSE = new Vector3(.25, 0, -.95), SHOOTER = new Vector3(0, 0, -6);
+ it("is exactly the bystander with nothing to defend, and with a weight on the wrong word", () => {
+  for (const [action, at] of [["mark", MAN], ["close", CARRIER], ["press", CLOSE], ["guard", SHOOTER]] as const)
+   expect(still(action, at, 0), `${action} at nothing`).toEqual(still("idle", at, 0));
+  // A weight arriving on an action that is not a duty is nothing either.
+  expect(solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action: "idle", engage: { at: MAN, weight: 1 }, lookAt: MAN.clone().setY(1.7) })).toEqual(ready);
+ });
+ it("a marker sinks, widens and brings the hands up in front", () => {
+  const mark = still("mark", MAN, 1);
+  expect(mark.pelvis.y, "lower").toBeLessThan(ready.pelvis.y - .06);
+  expect(mark.feet[1]!.x - mark.feet[0]!.x, "wider").toBeGreaterThan((ready.feet[1]!.x - ready.feet[0]!.x) * 1.15);
+  for (let i = 0; i < 2; i++) {
+   expect(mark.hands[i]!.y, "hands up").toBeGreaterThan(ready.hands[i]!.y + .15);
+   expect(mark.hands[i]!.z, "and in front").toBeLessThan(ready.hands[i]!.z - .10);
+   expect(mark.handCurl[i], "ready, not fisted").toBeLessThan(ready.handCurl[i]!);
+  }
+  expect(mark.chest.z - mark.pelvis.z, "trunk over the feet").toBeLessThan(ready.chest.z - ready.pelvis.z - .02);
+ });
+ it("a close-out puts the arm on the ball's side highest and both hands wide", () => {
+  const close = still("close", CARRIER, 1);
+  for (let i = 0; i < 2; i++) expect(close.hands[i]!.y, "above the shoulder").toBeGreaterThan(close.shoulders[i]!.y);
+  expect(close.hands[1]!.y, "the near arm leads").toBeGreaterThan(close.hands[0]!.y + .08);
+  expect(close.hands[1]!.x - close.hands[0]!.x, "wide").toBeGreaterThan((ready.hands[1]!.x - ready.hands[0]!.x) + .30);
+  // Mirrored for a carrier on the other side.
+  const other = still("close", new Vector3(-.6, 0, -2.0), 1);
+  expect(other.hands[0]!.y).toBeGreaterThan(other.hands[1]!.y + .08);
+ });
+ it("the Warden is set lower and wider than anyone, with open palms", () => {
+  const set = still("guard", SHOOTER, 1), mark = still("mark", MAN, 1);
+  expect(set.pelvis.y).toBeLessThan(mark.pelvis.y - .03);
+  expect(set.feet[1]!.x - set.feet[0]!.x).toBeGreaterThan(mark.feet[1]!.x - mark.feet[0]!.x + .05);
+  for (let i = 0; i < 2; i++) {
+   expect(set.hands[i]!.y).toBeGreaterThan(set.shoulders[i]!.y - .05);
+   expect(Math.abs(set.hands[i]!.x), "wide").toBeGreaterThan(.45);
+   expect(set.handCurl[i]).toBeLessThan(.15);
+  }
+  // Every sole stays on the floor: a set is a stance, not a crouch on the toes.
+  for (const foot of set.feet) expect(foot.y).toBeCloseTo(0, 6);
+ });
+ it("a press keeps one hand going for the ball and never at full stretch", () => {
+  const ball = CLOSE.clone().add(new Vector3(0, 1.25, 0));
+  let nearest = Infinity, furthest = 0;
+  for (let f = 0; f <= 240; f++) {
+   const p = still("press", CLOSE, 1, f / 120);
+   const d = Math.min(...p.hands.map(h => h.distanceTo(ball)));
+   nearest = Math.min(nearest, d); furthest = Math.max(furthest, d);
+   // The near hand is the one on the ball's side; the other holds the guard up.
+   expect(p.hands[1]!.distanceTo(ball)).toBeLessThan(p.hands[0]!.distanceTo(ball));
+   expect(p.hands[0]!.y).toBeGreaterThan(ready.hands[0]!.y + .10);
+  }
+  expect(nearest, "reaches for it").toBeLessThan(.30);
+  expect(nearest, "short of it").toBeGreaterThan(.08);
+  expect(furthest - nearest, "and keeps going").toBeGreaterThan(.10);
+ });
+ it("arrives on the engagement without a step in it", () => {
+  // The engine fades the weight over the metres of approach; whatever it publishes
+  // between two frames, the body between the bystander and the stance is continuous.
+  for (const [action, at] of [["mark", MAN], ["close", CARRIER], ["press", CLOSE], ["guard", SHOOTER]] as const) {
+   let previous = still(action, at, 0);
+   for (let w = 1; w <= 100; w++) {
+    const now = still(action, at, w / 100);
+    // A hand goes from the hip to overhead across the sweep, so a hundredth of it is
+    // a centimetre and a half; the engine spends the sweep over two and a half metres
+    // of approach, which at a sprint is still six milliseconds a step.
+    expect(apart(now, previous), `${action} at ${w}%`).toBeLessThan(.025);
+    previous = now;
+   }
+  }
+ });
+ it("a marker running to his man is a runner", () => {
+  // The stance is gated off the run, on the gait's own curve: a marker at pace is not
+  // holding a stance, he is getting there. Recorded footfalls are left to the planner.
+  const running = (weight: number) => solvePose({ id: "player-a", time: 0, speed: 4, distance: 1.3, action: "mark", ...(weight > 0 ? { engage: { at: MAN, weight } } : {}) });
+  expect(apart(running(1), running(0))).toBeLessThan(.002);
+ });
+ it("a strip enters from the carry and is back in it by the end", () => {
+  const taken = new Vector3(.55, 1.45, -.95);
+  const snatch = (weight: number) => solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action: "strip", ball: taken, gather: 1 - weight, engage: { at: taken.clone().setY(0), weight } });
+  const carry = (weight: number) => solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action: "hold", ball: taken, gather: 1 - weight });
+  expect(apart(snatch(1), carry(1)), "enters from the gather it interrupted").toBeLessThan(.002);
+  expect(apart(snatch(0), carry(0)), "and is the carry by the end").toBeLessThan(.002);
+  const top = snatch(1 - .12 / .35), same = carry(1 - .12 / .35);
+  expect(top.pelvis.clone().setY(0).distanceTo(same.pelvis.clone().setY(0)), "the hips go after the ball").toBeGreaterThan(.05);
+  expect(top.pelvis.z, "toward the carrier").toBeLessThan(same.pelvis.z);
+  // Against the gather the engine runs underneath it, which is the fast thing here: a
+  // hand brings a ball in from arm's length in a quarter of a second. The snatch adds
+  // the hips and the trunk to that, and must not add a step.
+  let worst = 0, baseline = 0;
+  for (let f = 1; f <= 42; f++) {
+   worst = Math.max(worst, apart(snatch(1 - f / 120 / .35), snatch(1 - (f - 1) / 120 / .35)));
+   baseline = Math.max(baseline, apart(carry(1 - f / 120 / .35), carry(1 - (f - 1) / 120 / .35)));
+  }
+  expect(worst, "no jump through the snatch").toBeLessThan(baseline + .015);
  });
 });
 

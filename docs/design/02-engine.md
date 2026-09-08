@@ -79,6 +79,76 @@ never come. About 115 leaps a match and 0.14% of player-time off the floor
 above `BALL_CONTACT_HEIGHT` passed over every athlete standing under it,
 sixteen per cent of all flight time, with nobody able to do anything about it.
 
+**The spatial pass (8 September 2026, spec
+`docs/superpowers/specs/2026-09-08-spatial-movement-design.md`).** Until this
+pass every off-ball attacker walked to his formation point whoever was standing
+on it, a defender closed where his man stood rather than where he was going,
+the sidestep chose its side from the parity of a player id, and every line was
+a clamp that a runner hit at sprint speed. Four things changed, all RNG-free
+and all in `movement.ts` and the new `spacing.ts`:
+
+- *Spacing.* An attacker who reaches the plain formation branch (not the
+  carrier, a chaser, a receiver on a flight, the Spout collector, shot support
+  or a marked shooter cutting on the rush) chooses among five points along his
+  arc at the formation radius — the formation point and half and full
+  tolerance either way — scored by the quadratic pull of the formation, the
+  room from his teammates (`SPACING_M`, quadratic in the shortfall), a clear
+  lane from the carrier (`laneOccluded`: through the drum, or an opponent
+  within `LANE_WIDTH_M` of the segment) and the nearest opponent. The
+  crowding weight swings on `laneReading` and the lane weight on `vision`,
+  both the base weight at the measured role centre. Hysteresis and a
+  re-evaluation beat (`SPACING_HYSTERESIS`, `SPACING_EVAL_SEC`) keep a still
+  formation still; the offset lives in `PlayerLive.cut`, the same field a
+  shooter's rush cut uses, because it is the same thing.
+- *The lead point.* The nearer Pivot closing an inside carrier and the helper
+  closing the ball close `leadPoint`: the man led on his velocity by
+  `CLOSE_LEAD_SEC` (swung by `laneReading`) and scaled down by contact so a
+  defender already on his man does not overshoot one about to stop. Marks
+  (shelf markers, P2 on the Runner) keep `believedPosition`.
+- *Predictive avoidance.* For each body ahead that can close to the clearance
+  within `AVOID_HORIZON_SEC`, the integrator computes the time and offset of
+  the closest approach against the desired velocity and steers away from
+  where the body will be, not where it is: a body crossing the line faster
+  than `AVOID_CROSSING_SPEED` is passed behind, otherwise on the side away
+  from the closest approach, and only a still body dead ahead falls back to
+  the pair's id convention. The short-range repulsion and `separateBodies`
+  are unchanged.
+- *Line awareness.* The radial component of the desired velocity is capped by
+  the braking distance to the line the player cannot cross — outward to the
+  coping (`COPING_MARGIN_M`), inward to the Ring or to a full Cinder line
+  (`cinderClosed`, shared with `routeTarget`) — so a runner decelerates into
+  a line at `amax` and arrives walking; the clamp absorbs only the one-tick
+  residual of a discrete brake.
+
+The stray knobs (`BODY_DIAMETER_M`, `ROUTE_CLEARANCE_M`, `GATE_CLEARANCE_M`,
+`ROOTED_ACCEL`, the repulsion numbers) moved into `constants.ts` under the
+Movement banner with the new ones. Pins: `tests/movementRealism.test.ts`
+(crossing runners, the lead point, braking into the coping, a crowded
+formation point) and `src/engine/positional/spacing.test.ts`.
+
+**The defence, named (8 September 2026).** The presentation's action vocabulary
+(`PlayerAction` in `live.ts`) had one defensive word, `block`, and it fired for
+a quarter of a second after a ruled touch. A shelf marker holding his stance,
+the Pivot closing the carrier, the helper, the defender inside a stride of the
+carrier being charged the strip hazard and the Warden set on the axis all
+published as `run` or `idle` -- the same words as an attacker standing on a
+formation point -- so the rig posed all of them as a bystander. Five words were
+added, none of which the engine decides on: `mark`, `close` (a Pivot or a
+helper closing the carrier), `press` (whoever `pressingDefender` finds inside
+`STRIP_RANGE` plus a fade, the same search the hazard uses, factored out of
+`stripHazard` without moving a draw), `guard` (the Warden with the carrier
+inside the cone) and `strip` (the thief, for the window after `takePossession`
+stamps `stripT`). The duty itself is recorded on `PlayerLive.duty` where
+`assignTargets` decides the target, one line per branch, and cleared at the top
+of every player's turn. The snapshot carries `engage: { at, weight }` beside the
+action: the man or the ball the action is played against, and how much of the
+body is on it, faded over the metres of approach (the stand-off plus 0.6 m to
+the stand-off plus 3 m; the cone half-angle to `WARDEN_REST_OFFSET_DEG` for the
+Warden; what is left of the window for a strip) so a marker still running to
+his man is a runner and takes the stance as he arrives. `film.ts` samples both
+across frames. Nothing here reaches the stream: the golden is untouched and
+`tests/defence.test.ts` pins every word against a constructed state.
+
 Half of §6.5 remains unmodelled and deliberately so. Shot value by take-off
 point needs a *shooter* who leaps, and a leaping shot re-opens the shot model
 and its measured anchors; only defenders, receivers and interceptors leave the

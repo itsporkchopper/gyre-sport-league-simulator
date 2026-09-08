@@ -60,6 +60,13 @@ export const sampleMatchFilm = (film: Pick<MatchFilm, "frames">, elapsedSec: num
 			// crosses fifteen film samples between the floor and the top of one. Left
 			// unsampled the arc would step, and every renderer downstream reads this.
 			p.lift = lerp(p.lift, next.lift, alpha);
+			// A duty engages over metres of approach, and the man it is on moves; both are
+			// sampled so the stance arrives at the frame rate the arc does. Across a frame
+			// where the duty appears or ends the sample keeps its own side of the boundary.
+			if (p.engage && next.engage) {
+				p.engage.at = mixVec(p.engage.at, next.engage.at, alpha);
+				p.engage.weight = lerp(p.engage.weight, next.engage.weight, alpha);
+			}
 		}
 	}
 	const flight = a.ball.flight;

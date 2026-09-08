@@ -400,3 +400,70 @@ at a jog, a run and a sprint (a rise being a climb after a fall of more than a
 centimetre), and that the feet are within .06 of half a cycle apart with even steps
 after an acceleration and a start-stop. The running leap clip's "ends on the floor"
 assertion, and the rig test's, used to pass only because the stances overlapped.
+
+## Seventh correction pass: the defence (2026-09-08)
+
+Every defender on the floor who was not touching the ball was posed as a
+bystander. The engine's action vocabulary had one defensive word, `block`, and
+it fired for the quarter of a second after a ruled touch; a marker holding his
+stance on the shelf, the Pivot closing the carrier, the defender inside a stride
+of him being charged the strip hazard every tick and the Warden set on the axis
+all reached the rig as `run` or `idle`, which is what an attacker standing on a
+formation point sends too. The slide and the backpedal had given a MOVING
+defender a body -- the guard, the sunk stance, the square shoulders -- and the
+moment he arrived and stood still all of it went away, because every one of
+those terms was keyed on the posture and a standing athlete has none.
+
+**What the engine now says.** Five words, none of them decided for the picture:
+`mark`, `close`, `press`, `guard`, `strip`, each read off state the engine had
+already resolved (the duty `assignTargets` records where it sets the target; the
+strip hazard's own nearest-defender search, factored out without moving a draw;
+the possession the loop took). Beside the action, `engage: { at, weight }` -- the
+man or the ball the action is played against and how much of the body is on it,
+faded by the engine over the metres of approach so the stance arrives with the
+athlete rather than switching on at a threshold. For a strip the weight is what
+is left of the window, which is how a stateless pose times the snatch.
+
+**What the rig does with it.** The four duties share a ready stance: the hips
+sink (`sink`, past the slide's own where the two overlap, never on top of it),
+the base widens (a quarter, the Warden nearly a half), the trunk braces over the
+feet, the hands come up on the guard the slide already carried -- `stance` is
+simply a third thing `guard` takes its maximum over. It is gated off `run` on
+the gait's own curve, so a marker at pace is a runner. A close-out and the
+Warden set the arms: the parameters of the one `armSwing` the free arm is built
+on are blended toward a raised, abducted, half-bent set rather than a second
+solve being crossed over from, with the near arm highest for a closer and both
+lower and wider for the Warden. A press is a hand that keeps going for the ball
+at the carrier's chest -- `reachToward` at well under one, so it stops short --
+and the trunk goes with the jab, because a standing defender's arm alone
+saturates at the reach cap an arm's length from a carrier a stride away. A
+strip lunges the hips into the carrier's space over the engine's own gather and
+pulls them back in with the ball; both ends are the carry, measured.
+
+**Contracts.** `tests/rig.test.ts` "defending": every duty at nothing is the
+bystander to the bit, and so is a weight on the wrong word; the stance sinks,
+widens and raises the hands; the close-out's near arm leads; the Warden is lower
+and wider than a mark with open palms and every sole on the floor; the press
+reaches to within thirty centimetres and never within eight, and keeps going;
+the engagement sweep has no step in it; a running marker is a runner; the strip
+enters from and returns to the carry and adds no step to the gather under it.
+The joint-speed and self-intersection sweeps in `tests/locomotion.test.ts` run
+over the five new clips. `probe:motion` is unchanged on every cycle, continuity,
+reach, plant and action reading.
+
+**A contest reached through the back.** Found on the lab's own contest clip, which
+had its lane at engine `y = -.55`: the lab's athlete faces `+y`, so the ball crossed
+behind them, and the side camera showed both hands folded behind the back, palms up,
+holding a ball at the kidneys. The lane is in front now. The rig's half of it was
+real: the engine's resolver reads reach and not facing, so it can rule a touch on a
+ball passing behind an athlete, and the contest arm was sent to the ball wherever it
+was. `front` in the contest branch reads the ball's bearing in the chest's own frame
+(after the turn the trunk makes toward it) and gives the ball's pull on the hand
+back to the generic raise past a hundred and fifteen degrees, gone by a hundred and
+fifty. The band starts that far round on purpose: the gather that follows a catch
+goes to the ball wherever the engine put it, and a band that gave way at a hundred
+degrees handed `contest.test.ts`'s handover a hand half a metre from the ball on the
+frame the catch began. A catch ruled further behind than that still crosses the
+band at the handover; it is rare and it is noted. Pinned in `tests/rig.test.ts`
+"does not reach through its own back for a ball behind it".
+
