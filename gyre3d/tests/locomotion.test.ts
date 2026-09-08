@@ -440,7 +440,7 @@ describe("nothing moves faster than a body can",()=>{
   ["elbow", p=>p.elbows, 30],
  ];
  it.each(["block","pass","shot","wallPass","releaseRecover","lowGather","wideGather","highGather",
-  "hold","carry","walk","sprint","chase","procedure","mark","close","press","guard","strip"])("keeps every joint of the %s action inside one too",clip=>{
+  "hold","carry","walk","sprint","chase","procedure","mark","close","press","guard","strip","shield","set","show","cut","jab","lob"])("keeps every joint of the %s action inside one too",clip=>{
   // Several athletes, because which arm throws is drawn off the id and the traits that
   // set the swing are too: one id exercises one half of every branch here.
   for(const who of ['action-audit','p-1','p-2','p-3','p-4']){
@@ -602,11 +602,11 @@ describe("the body does not pass through itself",()=>{
    for(let f=60;f<=8*120;f+=3)
     audit(solvePose(sampleScenario(clip,f/120,SPEED[clip]??4,who).input),`${clip} ${who}@${(f/120).toFixed(2)}`);
  });
- it.each(["block","pass","shot","wallPass","releaseRecover","lowGather","wideGather","highGather","hold","carry","walk","sprint","chase","mark","close","press","guard","strip"])(
+ it.each(["block","pass","shot","wallPass","releaseRecover","lowGather","wideGather","highGather","hold","carry","walk","sprint","chase","mark","close","press","guard","strip","shield","set","show","cut","jab","lob"])(
   "keeps the %s action out of itself",clip=>{
   for(const who of ['solid','p-2','p-5'])
    for(let f=0;f<=2*120;f+=2)
     audit(solvePose(sampleClip(clip,f/120,CLIPS[clip]!.speed,who).input),`${clip} ${who}@${(f/120).toFixed(2)}`,
-     !["pass","shot","wallPass","releaseRecover"].includes(clip));
+     !["pass","shot","jab","lob","wallPass","releaseRecover"].includes(clip));
  });
 });

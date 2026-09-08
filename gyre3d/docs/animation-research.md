@@ -467,3 +467,70 @@ frame the catch began. A catch ruled further behind than that still crosses the
 band at the handover; it is rare and it is noted. Pinned in `tests/rig.test.ts`
 "does not reach through its own back for a ball behind it".
 
+## Eighth correction pass: the attack (2026-09-08)
+
+The defence pass gave every defender a body and left the side with the ball
+exactly where it was. A carrier with a defender inside a stride of him -- the
+one the engine charges the strip hazard every tick, and the one the press now
+drew with a hand at the ball -- cradled the ball at his chest an arm's length
+from that hand. A carrier the engine had decided to hold, which is a carrier
+waiting for the Window, stood watching his own hands. And every teammate on a
+route arrived on his point and stood there as a bystander stands, with the ball
+two passes away and nothing on him saying he wanted it.
+
+**What the engine now says.** Four words, none of them decided for the picture,
+the mirror of the five: `shield` (the carrier, read off the same presser search
+the press reads, with the same fade, so both athletes engage on the same frame),
+`set` (a carrier whose held action is a hold; the hold records the tick it was
+decided and the weight rises over half a second from it, fading with the
+carrier's own speed), `show` and `cut` (a formation-mode teammate of the carrier,
+standing or moving, fading out over the last metres of pass range). `engage`
+carries the presser, the Keep and the carrier. The golden is untouched.
+
+**What the rig does with it.** The shield goes through the carry: `carryFrame`
+takes a play, and the ball's side becomes a continuous quantity -- a presser
+straight ahead has no side, and a ball that flipped hips as he crossed the
+athlete's own axis would cross the chest in a frame -- so the ball goes to the
+far hip, lower and further back than a running tuck, and the hands hand it over
+as it crosses. The trunk turns its back on the presser (the same bearing the
+block turns into, negated and clamped at forty degrees), the base widens and
+sinks, and the free arm -- the one the ball left -- is posed as a bent guard
+across the front at fifty degrees of flexion and ninety of elbow, because a
+straight arm fending him off is a foul (7.3). The set is the other play the
+carry takes: the ball cocked at the throwing shoulder, both hands still on it,
+the base staggered toward the Keep by eleven centimetres with the weight three
+and a half back, the throwing shoulder closed sixteen degrees, and the gaze
+handed from the ball to the Window at a metre and a half up the Keep. A receiver
+is one share and two looks: standing, both arms are built to a presented hand
+(seventy degrees of flexion, eighty of elbow) nudged eight centimetres toward
+the carrier, open; moving, the arm on the carrier's side is built to a raised
+one instead, and the two cross over on `moving` rather than on the word -- the
+engine changes the word with the pace, and a receiver slowing onto his point
+brings the second hand up as the first comes down to meet it. The shot reads
+`releaseRange` off the published trajectory's first leg: a jab shortens the
+follow-through to the chest and takes the trunk whip to a third, a lob carries
+the hand on up and out along the arc and tips the head after it; absent, both
+are zero and the shot is the shot it was. The roll replaces `effort = .45`:
+the hand swings down beside the hip and forward -- beside, not across, because
+a hand sent down the middle went through the trunk folding forward over it --
+the hips dip, the ribs fold, and the eyes go to the floor ahead.
+
+**Contracts.** `tests/rig.test.ts` "attacking": every word at nothing is the
+hold or the bystander to the bit, and so is a weight on the wrong word; the
+shield puts the ball on the far side at the hip, further from the presser than
+the hold left it, lower, with the near arm bent and below the shoulder, and
+mirrors; the set carries the ball higher, to the throwing side and off the
+chest, staggers, keeps both hands on it and lifts the eyes; showing puts both
+hands chest-high, in front, open and on the carrier's side; a cut keeps the
+run's feet, raises the near hand and leaves the other arm within six
+centimetres of the run's; `show` and `cut` are the same pose to the bit at
+three speeds either side of the word's threshold; the engagement sweep has no
+step in it; a shield at pace keeps the carry's stride. "The shot by its range,
+and the roll": the lob's hand is higher than the jab's and the jab's nearer the
+chest with less trunk, the range sweeps without a step, and the roll's hand
+finishes below the hip and ahead with the trunk folded and the eyes down, and
+is a release at both ends. `tests/attack.test.ts` pins the four words in the
+engine. The joint-speed and self-intersection sweeps in
+`tests/locomotion.test.ts` run over the six new clips; the roll's first shape
+failed both, with the hand through the folded trunk and a forty-eight metre a
+second frame, and moving the follow-through beside the hip cleared both.

@@ -6,7 +6,7 @@ import { dist, leapHeightAt, player, polarOf } from "./positional/state";
 import { offsetFromHeading, signedDelta, toPolar, wrapDeg } from "../geometry/angles";
 import { sampleBall } from "./positional/ballMotion";
 import { pressingDefender } from "./positional/contest";
-import { MARK_STANDOFF, STRIP_RANGE, WARDEN_REST_OFFSET_DEG } from "./positional/constants";
+import { MARK_STANDOFF, PASS_MAX_M, STRIP_RANGE, WARDEN_REST_OFFSET_DEG } from "./positional/constants";
 
 type FlightState = Extract<BallState, { kind: "flight" }>;
 
@@ -18,15 +18,30 @@ type FlightState = Extract<BallState, { kind: "flight" }>;
  * it, `block` was the only defensive word here, and a marker holding his stance, a Pivot
  * closing the carrier and the Warden set on the axis all published as `run` or `idle` --
  * the same words as an attacker standing on a formation point.
+ *
+ * The attacking half is the mirror of it and decides on nothing either: `shield` is the
+ * carrier with the presser the strip hazard is charging inside a stride of him, `set` is
+ * a carrier the loop has decided to hold and who is reading the Window, and `show` and
+ * `cut` are his teammates on their routes, standing and running. Before them a pressed
+ * carrier cradled the ball at his chest with a hand at it, a set shooter held it the same
+ * way while he watched his own hands, and every receiver stood on his point exactly as a
+ * bystander stands.
  */
 export type PlayerAction = "idle" | "run" | "carry" | "hold" | "releaseRecover" | "pass" | "wallPass" | "shot" | "block" | "chase" | "procedure" | "off"
-	| "mark" | "close" | "press" | "guard" | "strip";
+	| "mark" | "close" | "press" | "guard" | "strip"
+	| "shield" | "set" | "show" | "cut";
 
 /**
  * What a defensive action is played against: where the man (or the ball) is, and how much
  * of the body is on him. `weight` is 1 with the duty in hand and fades to 0 with the
  * distance to it, so a marker still running to his man is drawn running and takes the
  * stance as he arrives, without a switch anywhere. Absent on anyone without a duty.
+ *
+ * The attacking words use it the same way: the presser a `shield` is turned against,
+ * the Keep a `set` carrier is reading, the carrier a `show` or a `cut` is for. A set's
+ * weight is faded over time rather than metres -- the hold is decided in one tick, and a
+ * carrier does not get set in one -- and over his own speed, since a set is a standing
+ * thing and a running hold is a carry.
  */
 export interface PlayerEngage {
 	at: Vec2;
@@ -96,6 +111,14 @@ const ramp = (x: number, lo: number, hi: number): number => {
 const GUARD_NEAR_M = 9, GUARD_FAR_M = 15;
 /** A press engages a little outside the range the hazard is charged at, so the hands are at the ball before it is. */
 const PRESS_FADE_M = 0.5;
+/** How long a carrier takes to get set once the loop has decided he is holding, s. */
+const SET_RISE_SEC = 0.5;
+/** A set is a standing thing: over this band of carrier speed it gives way to the carry. */
+const SET_STILL_MPS = 0.3, SET_MOVING_MPS = 1.2;
+/** A teammate shows for a pass the carrier could throw; over the last metres of `PASS_MAX_M` he stops asking. */
+const SHOW_FADE_M = 4;
+/** Past this a receiver is running his route rather than standing on it: the word is `cut`, the engagement the same. */
+const CUT_MPS = 1.2;
 /** How long after a strip the snatch is still what the thief's body is doing, s. The
  * gather the engine starts at the same instant is a quarter of a second; this outlives
  * it by the pull-in. */
@@ -119,13 +142,35 @@ const dutyOf = (s: MatchState, p: PlayerLive, presser: string | null): { action:
 		if (time >= s.ball.touch.atT && time - s.ball.touch.atT < 0.25) return none("block");
 	}
 	if (s.ball.kind === "held" && s.ball.by === p.id) {
-		if (s.ball.action) return none(s.ball.action.kind);
 		// The thief's snatch, drawn against where the ball was taken from: the carrier who
 		// had it is the man standing there. The engine's own gather (`ball.gather`) runs
 		// alongside and brings the ball into the hands; this is the body that went for it.
 		// The weight is what is left of the window, 1 at the strip and 0 at its end, so a
 		// stateless pose can time the snatch off it.
 		if (s.t - p.stripT < STRIP_WINDOW_SEC) return { action: "strip", engage: { at: { ...s.ball.gather?.from ?? p.pos }, weight: 1 - (s.t - p.stripT) / STRIP_WINDOW_SEC } };
+		// The shield outranks whatever the carrier was doing with the ball: a defender
+		// inside a stride of him is being charged the strip hazard every tick, and the
+		// body that answers that turns between the two and takes the ball to the far hip
+		// -- standing, holding or on the move, since the rig poses the carry off the ball
+		// and not off the word. The same search and the same fade the press reads, so the
+		// two athletes engage on the same frame.
+		if (presser !== null) {
+			const d = player(s, presser);
+			const weight = 1 - ramp(dist(p.pos, d.pos), STRIP_RANGE, STRIP_RANGE + PRESS_FADE_M);
+			if (weight > 1e-6) return { action: "shield", engage: { at: { ...d.pos }, weight } };
+		}
+		if (s.ball.action?.kind === "hold") {
+			// A hold the loop decided is a carrier waiting for the Window: it is priced at
+			// the value of where the ball is when the Window arrives, and the body that
+			// waits for it is set to throw, eyes on the Keep. The weight rises over the
+			// first half second of the hold, because the decision takes one tick and the
+			// body does not, and fades with the carrier's own speed: a running hold is the
+			// carry the rig already draws, and the set arrives as he stops.
+			const speed = Math.hypot(p.vel.x, p.vel.y);
+			const weight = ramp(s.t - s.ball.action.sinceT, 0, SET_RISE_SEC) * (1 - ramp(speed, SET_STILL_MPS, SET_MOVING_MPS));
+			return { action: "set", engage: { at: { x: 0, y: 0 }, weight } };
+		}
+		if (s.ball.action) return none(s.ball.action.kind);
 		return none("hold");
 	}
 	if (s.ball.kind === "flight" && s.ball.by === p.id) {
@@ -133,8 +178,22 @@ const dutyOf = (s: MatchState, p: PlayerLive, presser: string | null): { action:
 		if (time - s.ball.releaseT < 0.35 && s.ball.purpose !== "rebound") return none(s.ball.purpose === "recover" ? "releaseRecover" : s.ball.purpose);
 	}
 	if (p.mode === "ball") return none("chase");
-	const moving = Math.hypot(p.vel.x, p.vel.y) > 0.1;
+	const speed = Math.hypot(p.vel.x, p.vel.y);
+	const moving = speed > 0.1;
 	if (p.mode !== "formation") return none(moving ? "run" : "idle");
+	// The carrier's teammates on their routes, standing on the point or running to it.
+	// Both are played against the carrier -- the hands go up to him, the eyes are on
+	// him -- and the engagement is one thing: the word changes with the gait so the
+	// broadcast can say which, and the rig draws the same share either way, so nothing
+	// switches at the speed it changes on. A receiver a pass cannot reach is not asking
+	// for one, and the weight fades over the last metres of the pass range.
+	if (s.ball.kind === "held") {
+		const c = player(s, s.ball.by);
+		if (c.side === p.side) {
+			const weight = 1 - ramp(dist(p.pos, c.pos), PASS_MAX_M - SHOW_FADE_M, PASS_MAX_M);
+			if (weight > 1e-6) return { action: speed >= CUT_MPS ? "cut" : "show", engage: { at: { ...c.pos }, weight } };
+		}
+	}
 	// The press outranks the duty: whoever is within a stride of the carrier has his
 	// hands at the ball, whatever the coach had him doing.
 	if (presser === p.id && s.ball.kind === "held") {

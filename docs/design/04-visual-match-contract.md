@@ -117,3 +117,21 @@ that keeps going for the ball, and the lunge and pull-in of a strip over the
 engine's own gather. The Player Lab has a clip for each and `npm run pose`
 photographs them.
 
+## The attack, named
+
+Four more words on the same field, still presentation only and still decided
+by nothing: `shield` (the carrier with the presser inside a stride of him,
+played against the presser with the press's own fade), `set` (a carrier the
+loop has decided to hold, played against the Keep, the weight rising over half a
+second of the hold and fading with his speed), and `show` and `cut` (a teammate
+of the carrier on his route, standing and running, played against the carrier
+and fading out past pass range). Absent, the snapshot is what it was, and the
+golden fingerprint is untouched. `gyre3d` draws them: the shield takes the ball
+to the far hip, turns its back on the presser and holds a bent guard arm across
+the front; the set cocks the ball at the throwing shoulder, staggers toward the
+Keep and puts the eyes on the Window; showing presents both hands to the carrier
+and cutting raises the near one over the stride. The rig also reads two things
+the words never said: a `shot` is a jab or a lob by the range of the published
+trajectory's first leg, and a `releaseRecover` is a roll rather than a throw at
+half effort. The Player Lab has a clip for each and `npm run pose` photographs
+them.

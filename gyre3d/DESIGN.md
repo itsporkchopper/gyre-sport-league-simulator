@@ -69,6 +69,26 @@ The user requested a premium real-life television broadcast presentation. The ar
   into the carrier's space over the engine's own gather and pull back in with it,
   and both ends of it are the carry. Every term is an exact no-op with nothing to
   defend, and with a weight arriving on any other word.
+- Attackers attack. The engine names four things the side with the ball does
+  (`shield`, `set`, `show`, `cut`), the mirror of the five above, and publishes
+  the presser, the Keep or the carrier each is played against with the same
+  faded weight. A shield takes the ball to the far hip -- the carry's side
+  becomes a continuous quantity, so the ball crosses the chest on its way and
+  the hands hand it over as it goes -- turns its back on the presser so the body
+  is between him and the ball, widens and sinks the base, and holds the free arm
+  as a bent guard across the front, because a straight arm fending him off is a
+  foul (7.3). A set cocks the ball at the throwing shoulder with both hands on
+  it, staggers toward the Keep with the weight on the back foot, closes the
+  throwing shoulder and takes the eyes off the hands and onto the Window.
+  Showing brings both hands up open to the carrier; cutting raises the near hand
+  over the stride while the other arm keeps the gait, and the two cross over on
+  the athlete's own movement rather than on the word, which the engine changes
+  with the pace and the rig never reads. The shot is one word and two shots: the
+  published trajectory's range makes a four-metre jab a push from the chest with
+  the trunk barely in it and a thirteen-metre lob a tall finish up and out along
+  the arc. The release-and-recover is a roll: the hand swings down beside the
+  hip and forward, the trunk folds over it and the eyes follow the ball to the
+  floor. Same contract as the defence: every term is an exact no-op at nothing.
 - Athletes leave the floor. A leap (TDD 6.5) is a hip height the engine rules and
   the rig draws: the step planner suspends the gait, holds both feet against the
   take-off and gathers them under the hips, and lands into a footfall the planner
@@ -175,8 +195,9 @@ The user requested a premium real-life television broadcast presentation. The ar
   the picture. `npm run pose` does the same for the athlete: the Player Lab is
   entirely URL-driven, so a frame is a query string, and it saves a contact sheet
   of the poses a rig gets wrong -- the stride at three speeds, both ends of a
-  throw, a carry, a slide, a block, the top of a leap and the five defensive
-  duties. Two contracts came out
+  throw, a carry, a slide, a block, the top of a leap, the five defensive
+  duties and the four attacking ones with the jab, the lob and the roll. Two
+  contracts came out
   of what those pictures found and now hold the rig to it: no joint may move
   further between two frames than a limb of that mass reaches (measured against
   the athlete's own pelvis, because a sprinter's hand really does do seventeen

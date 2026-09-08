@@ -46,6 +46,9 @@ export class Athlete implements SoftBody {
   const firstLeg = flight?.trajectory?.[0];
   const releaseOrigin = released && firstLeg ? new T.Vector3(...toWorld(firstLeg.from, firstLeg.startHeight)).sub(this.root.position).applyQuaternion(inverse) : undefined;
   const releaseDirection = released && firstLeg ? new T.Vector3(firstLeg.to.x-firstLeg.from.x, firstLeg.endHeight-firstLeg.startHeight, -(firstLeg.to.y-firstLeg.from.y)).applyQuaternion(inverse).normalize() : undefined;
+  // How far the release travels in plan, off the same published leg: a four-metre jab
+  // and a thirteen-metre lob are one word, and this is what tells them apart.
+  const releaseRange = released && firstLeg ? Math.hypot(firstLeg.to.x-firstLeg.from.x, firstLeg.to.y-firstLeg.from.y) : undefined;
   const actionTime = p.action === "block" && flight?.touch ? flightTime-flight.touch.atT : released ? flightTime-flight!.releaseT : undefined;
   // A block is posed against the ball being contested, not as a generic raise.
   // Where the play is. Every athlete with nothing nearer to look at watches it, which
@@ -78,11 +81,13 @@ export class Athlete implements SoftBody {
   const contact = snapshot.ball.pos && (p.action === "block" || reaching > 0)
    ? new T.Vector3(...toWorld(contest ? contest.at : snapshot.ball.pos, contest ? contest.height : snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse)
    : undefined;
-  // What a defensive action is played against, in this athlete's own frame. The engine
-  // fades the weight over the approach, so the stance arrives with the athlete.
+  // What an action is played against, in this athlete's own frame: the man a defender
+  // is on, the presser a carrier shields from, the Keep a set carrier reads, the carrier
+  // a receiver shows to. The engine fades the weight over the approach, so the stance
+  // arrives with the athlete.
   const engage = p.engage ? { at: new T.Vector3(...toWorld(p.engage.at, 0)).sub(this.root.position).applyQuaternion(inverse), weight: p.engage.weight } : undefined;
   const pose = this.model.update({ id: p.id, time: snapshot.elapsedSec, speed: motion?.speed ?? Math.hypot(p.vel.x, p.vel.y), action: p.action, engage,
-   distance: snapshot.motion?.[p.id]?.distance ?? 0, cycle: snapshot.motion?.[p.id]?.cycle, ball, actionTime, releaseOrigin, releaseDirection, contact,
+   distance: snapshot.motion?.[p.id]?.distance ?? 0, cycle: snapshot.motion?.[p.id]?.cycle, ball, actionTime, releaseOrigin, releaseDirection, releaseRange, contact,
    gather: gather && snapshot.ball.carrier === p.id ? (snapshot.t - gather.startedT) / gather.durationSec : undefined,
    moveDirection: new T.Vector3(p.vel.x, 0, -p.vel.y).applyQuaternion(inverse),
    // A leap the engine ruled, drawn as one. The root stays on the floor and the pose

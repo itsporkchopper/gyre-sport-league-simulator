@@ -1,6 +1,7 @@
 import { RIG } from "../src/rig/dimensions";
 import { describe, expect, it } from "vitest";
 import { solvePose } from "../src/rig/pose";
+import { carrySide } from "../src/rig/carry";
 import { MotionTrack } from "../src/rig/motion";
 import { Vector3 } from "three";
 
@@ -467,6 +468,141 @@ describe("defending", () => {
    baseline = Math.max(baseline, apart(carry(1 - f / 120 / .35), carry(1 - (f - 1) / 120 / .35)));
   }
   expect(worst, "no jump through the snatch").toBeLessThan(baseline + .015);
+ });
+});
+
+describe("attacking", () => {
+ // The attack the engine names, the mirror of the defence above: the carrier shielding
+ // the ball from a presser, the carrier set and reading the Window, and his teammates
+ // showing for the ball on their points and cutting for it on the move. Before these
+ // a pressed carrier cradled the ball at his chest with the presser's hand at it, a set
+ // shooter watched his own hands, and every receiver stood exactly as a bystander stands.
+ type Action = "shield" | "set" | "show" | "cut";
+ const BALL = new Vector3(0, 1.7, 0);
+ const PRESSER = new Vector3(.35, 0, -.9), KEEP = new Vector3(0, 0, -9), CARRIER = new Vector3(-3, 0, -4);
+ const still = (action: Action | "idle" | "hold", at: Vector3, weight: number, time = 0) =>
+  solvePose({ id: "player-a", time, speed: 0, distance: 0, action, ...(weight > 0 ? { engage: { at, weight } } : {}),
+   ...(action === "shield" || action === "set" || action === "hold" ? { ball: BALL } : {}), lookAt: at.clone().setY(1.6) });
+ const hold = still("hold", PRESSER, 0), ready = still("idle", CARRIER, 0);
+ const joints = (p: typeof ready) => [p.head, p.chest, p.pelvis, ...p.hands, ...p.elbows, ...p.feet, ...p.knees];
+ const apart = (a: typeof ready, b: typeof ready) => Math.max(...joints(a).map((j, i) => j.distanceTo(joints(b)[i]!)));
+ const forward = (p: typeof ready) => new Vector3(0, 0, -1).applyQuaternion(p.headQuat);
+ it("is exactly the hold or the bystander with nothing to play against, and with a weight on the wrong word", () => {
+  expect(still("shield", PRESSER, 0)).toEqual(hold);
+  expect(still("set", KEEP, 0)).toEqual(still("hold", KEEP, 0));
+  expect(still("show", CARRIER, 0)).toEqual(ready);
+  expect(still("cut", CARRIER, 0)).toEqual(ready);
+  expect(solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action: "hold", ball: BALL, engage: { at: PRESSER, weight: 1 }, lookAt: PRESSER.clone().setY(1.6) })).toEqual(hold);
+ });
+ it("a shield takes the ball to the hip away from the presser and turns the body between", () => {
+  const shield = still("shield", PRESSER, 1);
+  expect(Math.sign(shield.carry!.x), "the ball on the far side").toBe(-Math.sign(PRESSER.x));
+  expect(Math.abs(shield.carry!.x), "at the hip, not the chest").toBeGreaterThan(.12);
+  expect(shield.carry!.y).toBeLessThan(hold.carry!.y - .10);
+  expect(shield.carry!.distanceTo(PRESSER.clone().setY(1.25)), "further from him than the hold left it").toBeGreaterThan(hold.carry!.distanceTo(PRESSER.clone().setY(1.25)) + .10);
+  expect(shield.pelvis.y, "lower").toBeLessThan(hold.pelvis.y - .04);
+  // The free arm is the one on the presser's side, and it is bent and low across the
+  // front -- a straight arm fending him off is a foul (7.3), so it is a guard, not a bar.
+  const near = PRESSER.x > 0 ? 1 : 0;
+  expect(shield.hands[near]!.distanceTo(shield.shoulders[near]!), "bent").toBeLessThan(.48);
+  expect(shield.hands[near]!.y).toBeLessThan(shield.shoulders[near]!.y);
+  expect(shield.hands[near]!.y).toBeGreaterThan(shield.pelvis.y - .05);
+  // Mirrored for a presser on the other side.
+  const other = still("shield", new Vector3(-.35, 0, -.9), 1);
+  expect(Math.sign(other.carry!.x)).toBe(1);
+ });
+ it("a set cocks the ball at the shoulder, staggers toward the Keep and looks at the Window", () => {
+  const set = still("set", KEEP, 1), plain = still("hold", KEEP, 0);
+  expect(set.carry!.y, "up at the shoulder").toBeGreaterThan(plain.carry!.y + .06);
+  expect(Math.abs(set.carry!.x), "to the throwing side").toBeGreaterThan(.14);
+  expect(set.carry!.z, "and back off the chest").toBeGreaterThan(plain.carry!.z - .02);
+  expect(Math.abs(set.feet[0]!.z - set.feet[1]!.z), "staggered").toBeGreaterThan(Math.abs(plain.feet[0]!.z - plain.feet[1]!.z) + .06);
+  expect(forward(set).y, "the eyes up off the hands and on the Window").toBeGreaterThan(forward(plain).y + .12);
+  expect(Math.min(...set.hands.map(h => h.distanceTo(set.carry!))), "both hands still on the ball").toBeLessThan(.16);
+ });
+ it("showing presents both hands to the carrier, open", () => {
+  const show = still("show", CARRIER, 1);
+  for (let i = 0; i < 2; i++) {
+   expect(show.hands[i]!.y, "chest high").toBeGreaterThan(show.pelvis.y + .20);
+   expect(show.hands[i]!.y).toBeLessThan(show.shoulders[i]!.y + .12);
+   expect(show.hands[i]!.z, "in front").toBeLessThan(show.shoulders[i]!.z - .22);
+   expect(show.handCurl[i], "open").toBeLessThan(.15);
+  }
+  // Toward the carrier: the hands go to him, so they sit on his side of the athlete.
+  expect((show.hands[0]!.x + show.hands[1]!.x) / 2).toBeLessThan((ready.hands[0]!.x + ready.hands[1]!.x) / 2 - .04);
+  expect(forward(show).x, "and the eyes on him").toBeLessThan(-.25);
+ });
+ it("a cut keeps the run and raises the near hand to the carrier", () => {
+  const running = (action: "run" | "cut", weight: number) => solvePose({ id: "player-a", time: 0, speed: 4, distance: 1.3, action, ...(weight > 0 ? { engage: { at: CARRIER, weight } } : {}), lookAt: CARRIER.clone().setY(1.6) });
+  const cut = running("cut", 1), run = running("run", 0);
+  expect(cut.feet.map(f => f.toArray()), "the stride is the stride").toEqual(run.feet.map(f => f.toArray()));
+  expect(cut.hands[0]!.y, "the near hand up").toBeGreaterThan(cut.shoulders[0]!.y - .06);
+  expect(cut.hands[0]!.y).toBeGreaterThan(run.hands[0]!.y + .20);
+  expect(cut.handCurl[0], "open to him").toBeLessThan(.15);
+  expect(cut.hands[1]!.distanceTo(run.hands[1]!), "the other arm keeps its swing").toBeLessThan(.06);
+ });
+ it("shows and cuts the same at the speed the word changes on", () => {
+  // The engine changes the word with the gait; the rig draws one share for both, so
+  // nothing on the athlete switches at the speed it changes on.
+  for (const speed of [.8, 1.2, 1.6]) {
+   const a = solvePose({ id: "player-a", time: 0, speed, distance: .4, action: "show", engage: { at: CARRIER, weight: 1 }, lookAt: CARRIER.clone().setY(1.6) });
+   const b = solvePose({ id: "player-a", time: 0, speed, distance: .4, action: "cut", engage: { at: CARRIER, weight: 1 }, lookAt: CARRIER.clone().setY(1.6) });
+   expect(apart(a, b)).toBeLessThan(1e-9);
+  }
+ });
+ it("arrives on the engagement without a step in it", () => {
+  for (const [action, at] of [["shield", PRESSER], ["set", KEEP], ["show", CARRIER]] as const) {
+   let previous = still(action, at, 0);
+   for (let w = 1; w <= 100; w++) {
+    const now = still(action, at, w / 100);
+    expect(apart(now, previous), `${action} at ${w}%`).toBeLessThan(.025);
+    previous = now;
+   }
+  }
+ });
+ it("a shield on the move keeps the carry's stride", () => {
+  const carry = (weight: number) => solvePose({ id: "player-a", time: 0, speed: 4, distance: 1.3, action: "shield", ball: BALL, ...(weight > 0 ? { engage: { at: PRESSER, weight } } : {}) });
+  expect(carry(1).feet.map(f => f.toArray())).toEqual(carry(0).feet.map(f => f.toArray()));
+  expect(Math.sign(carry(1).carry!.x), "and still takes the ball away from him").toBe(-Math.sign(PRESSER.x));
+ });
+});
+
+describe("the shot by its range, and the roll", () => {
+ // One word, `shot`, covers a four-metre jab and a thirteen-metre lob (TDD 8.4), and the
+ // trajectory the engine publishes says which. The release-and-recover (3.4) is a roll
+ // past a defender, not a throw at half effort.
+ const release = (action: "shot" | "pass" | "releaseRecover", age: number, range?: number, pitch = .1) =>
+  solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action, actionTime: age, releaseOrigin: new Vector3(0, 1.7, 0),
+   releaseDirection: new Vector3(0, pitch, -1).normalize(), ...(range !== undefined ? { releaseRange: range } : {}) });
+ const throwing = (p: ReturnType<typeof solvePose>) => p.hands[carrySide("player-a") > 0 ? 1 : 0]!;
+ it("a jab pushes from the chest and a lob finishes tall", () => {
+  const jab = release("shot", .20, 4, .05), lob = release("shot", .20, 13, .45), plain = release("shot", .20, undefined, .3);
+  expect(throwing(lob).y, "the lob's hand higher").toBeGreaterThan(throwing(jab).y + .15);
+  expect(throwing(jab).distanceTo(jab.chest), "the jab stays near the chest").toBeLessThan(throwing(lob).distanceTo(lob.chest) - .10);
+  expect(jab.chest.z - jab.pelvis.z, "and whips the trunk less").toBeGreaterThan(lob.chest.z - lob.pelvis.z - .01);
+  expect(throwing(plain).y, "no range, the shot it was: between the two").toBeGreaterThan(throwing(jab).y);
+  expect(throwing(plain).y).toBeLessThan(throwing(lob).y);
+ });
+ it("the range arrives without a step in it", () => {
+  let previous = release("shot", .20, 3, .2);
+  for (let r = 3.2; r <= 15; r += .2) {
+   const now = release("shot", .20, r, .2);
+   expect(Math.max(...now.hands.map((h, i) => h.distanceTo(previous.hands[i]!))), `at ${r} m`).toBeLessThan(.03);
+   previous = now;
+  }
+ });
+ it("a roll goes down and forward off the hand, and the eyes go with it", () => {
+  const roll = release("releaseRecover", .18, undefined, -.6), pass = release("pass", .18);
+  expect(throwing(roll).y, "the hand below the hip").toBeLessThan(roll.pelvis.y + .05);
+  expect(throwing(roll).z, "and ahead").toBeLessThan(-.25);
+  expect(roll.chest.z - roll.pelvis.z, "the trunk folds forward over it").toBeLessThan(pass.chest.z - pass.pelvis.z - .02);
+  expect(new Vector3(0, 0, -1).applyQuaternion(roll.headQuat).y, "watching it away").toBeLessThan(-.15);
+  // And it is a release like any other at both ends: the hand starts on the ball and
+  // the athlete is handed back to the ready stance.
+  const start = release("releaseRecover", 0, undefined, -.6);
+  expect(throwing(start).distanceTo(start.carry!)).toBeLessThan(.16);
+  const done = release("releaseRecover", .35, undefined, -.6), idle = solvePose({ id: "player-a", time: 0, speed: 0, distance: 0, action: "idle" });
+  expect(Math.max(...done.hands.map((h, i) => h.distanceTo(idle.hands[i]!)))).toBeLessThan(.02);
  });
 });
 

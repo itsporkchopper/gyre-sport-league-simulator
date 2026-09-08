@@ -215,7 +215,8 @@ export interface BallTrajectorySegment {
 }
 
 export type HeldAction =
-	| { kind: "hold"; untilT: number }
+	/** `sinceT` is when the hold was decided: the presentation draws the carrier setting himself over it. */
+	| { kind: "hold"; untilT: number; sinceT: number }
 	| { kind: "carry"; target: Vec2; stepsBudget: number; startPos: Vec2 }
 	| { kind: "releaseRecover"; recoverT: number };
 

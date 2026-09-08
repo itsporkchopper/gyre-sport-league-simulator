@@ -680,7 +680,7 @@ export class MatchLoop {
 		const b = s.ball;
 		switch (d.kind) {
 			case "hold":
-				b.action = { kind: "hold", untilT: d.untilT };
+				b.action = { kind: "hold", untilT: d.untilT, sinceT: s.t };
 				b.actionEndT = d.untilT;
 				return;
 			case "carry":

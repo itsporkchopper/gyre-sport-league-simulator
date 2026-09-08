@@ -19,7 +19,7 @@ const actions: Record<PlayerAction, Clip> = {
  wallPass: { label: "Wall pass", action: "wallPass", speed: 0, duration: 2, description: "Wall-pass release. Shares the broadcast's throwing pose." },
  shot: { label: "Shot", action: "shot", speed: 0, duration: 2, description: "Release at 0 s and the raised shooting follow-through." },
  block: { label: "Block", action: "block", speed: 0, duration: 2, description: "A contested ball crossing the athlete. The near arm leads, the trunk turns into it, then the recoil. Inspect shoulders and elbow bend." },
- releaseRecover: { label: "Release & recover", action: "releaseRecover", speed: 1.5, duration: 2, description: "Recovery release with the athlete continuing to move." },
+ releaseRecover: { label: "Roll & recover", action: "releaseRecover", speed: 0, duration: 2, description: "The release-and-recover (3.4): the ball rolled past a defender to be picked up again, the closest thing the game has to a dribble. The hand goes down and forward off the ball, the trunk folds over it and the eyes follow it to the floor. The pickup is the engine's own gather." },
  chase: { label: "Chase", action: "chase", speed: 6, duration: 4, description: "Fast pursuit stride, including flight between foot contacts." },
  procedure: { label: "Gate / procedure", action: "procedure", speed: 1.2, duration: 4, description: "Walking during a gate transition or stopped-clock procedure." },
  off: { label: "Off court", action: "off", speed: 0, duration: 4, description: "Off-court neutral pose, shown here for inspection. Hidden in the broadcast when not visible." },
@@ -28,6 +28,10 @@ const actions: Record<PlayerAction, Clip> = {
  press: { label: "Press", action: "press", speed: 0, duration: 4, description: "Inside a stride of the carrier, where the engine charges the strip hazard. The near hand keeps going for the ball at the carrier's chest and coming back, short of it; the other holds the guard." },
  guard: { label: "Warden set", action: "guard", speed: 0, duration: 4, description: "The Warden set on the axis with the shooter in the cone: the deepest crouch and the widest base in the rig, both arms up and wide, palms open, where the shot comes at the chest." },
  strip: { label: "Strip", action: "strip", speed: 0, duration: .35, description: "The ball taken off a carrier at arm's length. The engine's own gather brings it into the hands; this is the body that went and got it -- the lunge into the carrier's space, and the pull-in. Both ends are the carry." },
+ shield: { label: "Shield", action: "shield", speed: 0, duration: 4, description: "The carrier with a presser inside a stride of him, ahead and to the right. The ball goes to the far hip, the back turns to the presser so the body is between him and the ball, the base widens and sinks, and the free arm is a bent guard across the front -- a straight arm would be a foul (7.3). The eyes are past the presser, on the pass." },
+ set: { label: "Set", action: "set", speed: 0, duration: 4, description: "A carrier the engine has decided to hold: he is waiting for the Window, nine metres ahead. The ball comes up cocked at the throwing shoulder with both hands on it, the feet stagger toward the Keep with the weight on the back foot, the throwing shoulder closes, and the eyes leave the hands for the Window." },
+ show: { label: "Show", action: "show", speed: 0, duration: 4, description: "A receiver on his point while a teammate carries, four metres ahead and to the left. Both hands come up open in front of the chest to the carrier, the trunk squares up to him and the eyes are on him: a target, which is what a receiver is. Before this he stood exactly as a bystander stands." },
+ cut: { label: "Cut", action: "cut", speed: 4, duration: 4, description: "The same receiver running his route. The stride is the stride; the hand on the carrier's side goes up over it, open, and the other arm keeps the gait. The engine changes the word with the pace and the rig reads neither, so sweep the speed: nothing switches." },
 };
 /** A slide is not a run: past about a metre and a half a second an athlete stops
  * sliding and turns to run, so the slide clips are shown at speeds a slide has. */
@@ -52,6 +56,8 @@ export const CLIPS: Record<string, Clip> = {
  lowGather: { ...actions.hold, label: "Low gather", duration: 1, description: "Ground pickup from 9 cm, rising to the normal hold. Pause at the start to inspect the crouch." },
  wideGather: { ...actions.hold, label: "Wide gather", duration: 1, description: "A 1.145 m ground reach observed in foundry-01 at 362.3 s. Ball coordinates stay fixed; the whole body reaches." },
  highGather: { ...actions.hold, label: "High gather", duration: 1, description: "Gather from 1.875 m, matching the high-ball case found in recorded matches." },
+ jab: { ...actions.shot, label: "Jab (one point)", description: "A one-point shot from four metres (8.4): a straight push from the chest, the trunk barely in it and the hand stopping short. The published trajectory's range is what tells a jab from a lob; the word is the same." },
+ lob: { ...actions.shot, label: "Lob (two points)", description: "A two-point shot from thirteen metres (8.4): the slight upward release with the flat-ish arc, finishing tall with the hand up and out along it and the eyes following the ball over. Same word, same release, different range." },
  contest: { label: "Contest a ball in flight", action: "idle", speed: 0, duration: 1,
   description: "A ball crossing the athlete at head height, half a metre to one side, arriving at .5 s. The hands go up to meet it and come down after it, read off the published trajectory rather than off the engine's ruling -- which is the only anticipation the engine makes possible, and the reason nobody on the floor used to react to a ball in the air at all." },
  contestRun: { label: "Contest on the move", action: "run", speed: 4, duration: 1,
@@ -69,7 +75,7 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
  const clip = CLIPS[clipId] ?? CLIPS.idle!;
  const input: PoseInput = { id, time, speed, distance: speed * time, action: clip.action, actionTime: time, fatigue: labFatigue() };
  let ball: Vector3 | undefined;
- let held = ["carry", "hold"].includes(clip.action);
+ let held = ["carry", "hold", "shield", "set"].includes(clip.action);
  if (held) ball = new Vector3(0, 1.7, 0);
  if (clipId.endsWith("Gather")) {
   const sampled=sampleGather({from:{x:clipId === "highGather" ? .1:0,y:clipId === "wideGather" ? 1.145:clipId === "lowGather" ? .4:0},height:clipId === "highGather" ? 1.875:.09,startedT:0,durationSec:BALL_GATHER_SECONDS},{pos:{x:0,y:0},vel:{x:0,y:0}},time);
@@ -109,6 +115,19 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
   ball = clip.action === "mark" ? new Vector3(-3, 1.7, -1.5) : at.clone().setY(1.7);
   input.lookAt = ball;
  }
+ // The attack the engine names. The shield and the set hold the ball; the show and the
+ // cut are played against a carrier who has it, so the ball is drawn in his hands.
+ if (clip.action === "shield" || clip.action === "set") {
+  const at = clip.action === "shield" ? new Vector3(.35, 0, -.9) : new Vector3(0, 0, -9);
+  input.engage = { at, weight: M.smoothstep(time, 0, clip.action === "shield" ? .8 : .5) };
+  input.lookAt = clip.action === "shield" ? new Vector3(-2.5, 1.6, -6) : at.clone().setY(1.5);
+ }
+ if (clip.action === "show" || clip.action === "cut") {
+  const at = clip.action === "show" ? new Vector3(-3, 0, -4) : new Vector3(-4, 0, -2.5);
+  input.engage = { at, weight: clip.action === "show" ? M.smoothstep(time, 0, .8) : 1 };
+  ball = at.clone().setY(1.7);
+  input.lookAt = ball;
+ }
  if (clip.action === "strip") {
   // The engine's gather from where the ball was taken, and what is left of the window.
   const taken = { x: .55, y: .95 };
@@ -122,21 +141,33 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
   held = false;
   input.releaseOrigin=new Vector3(0,BALL_HAND_HEIGHT,0);
   ball=new Vector3(0,BALL_HAND_HEIGHT+(clip.action === "shot" ? time*1.3:0),-time*4);
+  // A jab and a lob are one word told apart by the range the engine publishes; the
+  // ball here is the arc of each. A roll is the engine's own recover: the ball dropped
+  // at the feet, to be gathered from the floor.
+  if (clipId === "jab") { input.releaseRange = 4; input.releaseDirection = new Vector3(0, .05, -1).normalize(); ball = new Vector3(0, BALL_HAND_HEIGHT + time * .3, -time * 6); }
+  if (clipId === "lob") { input.releaseRange = 13; input.releaseDirection = new Vector3(0, .45, -1).normalize(); ball = new Vector3(0, BALL_HAND_HEIGHT + time * 4.2 - 4.9 * time * time, -time * 9); }
+  if (clip.action === "releaseRecover") {
+   input.releaseDirection = new Vector3(0, -1, 0);
+   const drop = Math.min(1, time / .43), rise = Math.max(0, Math.min(1, (time - .43) / .42));
+   // The engine drops it on the athlete's own axis; the lab draws it a step ahead so
+   // the drop and the bounce can be seen past the body.
+   ball = new Vector3(0, drop < 1 ? BALL_HAND_HEIGHT - (BALL_HAND_HEIGHT - .09) * drop * drop : .09 + (.75 - .09) * (1 - (1 - rise) * (1 - rise)), -.35 - .4 * time);
+  }
   if(time>=.35) input.action="idle";
  }
  if (held) input.ball = ball;
  return { input, ball, held };
 }
 
-export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","releaseRecover","block","strip","lowGather","wideGather","highGather"].includes(id);
+export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","jab","lob","releaseRecover","block","strip","lowGather","wideGather","highGather"].includes(id);
 export const clipDuration = (id:string,speed:number) => loops(id) && speed>.01 ? 4*gaitProfile(speed).stride/speed : CLIPS[id]!.duration;
 export function keyframes(id:string,speed:number,player=""):{label:string;time:number}[] {
  if(id in SCENARIOS)return [{label:"Start",time:0},{label:"Build / enter",time:2},{label:"Cruise / exit",time:4},{label:"Settle",time:6},{label:"Finish",time:8}];
  if(id.endsWith("Gather")) return [{label:"Contact",time:0},{label:"Absorb",time:BALL_GATHER_SECONDS*.4},{label:"Hold",time:BALL_GATHER_SECONDS}];
- if(["pass","wallPass","shot","releaseRecover"].includes(id)) return [{label:"Release",time:0},{label:"Follow-through",time:.12},{label:"Recover",time:.25},{label:"Ready",time:.35}];
+ if(["pass","wallPass","shot","jab","lob","releaseRecover"].includes(id)) return [{label:"Release",time:0},{label:"Follow-through",time:.12},{label:"Recover",time:.25},{label:"Ready",time:.35}];
  if(id==="block") return [{label:"Contact",time:0},{label:"Recoil",time:.1},{label:"Ready",time:.25}];
  if(id==="strip") return [{label:"Taken",time:0},{label:"Lunge",time:.10},{label:"Pull-in",time:.22},{label:"Carry",time:.35}];
- if(["mark","close","press","guard"].includes(id)) return [{label:"Arriving",time:.4},{label:"Set",time:1.2},{label:"Holding",time:3}];
+ if(["mark","close","press","guard","shield","set","show"].includes(id)) return [{label:"Arriving",time:.4},{label:"Set",time:1.2},{label:"Holding",time:3}];
  if(id==="contest"||id==="contestRun") return [{label:"Reads it",time:.26},{label:"Reaching",time:.40},{label:"At the ball",time:.50},{label:"Gone",time:.62},{label:"Ready",time:.75}];
  if(speed<.01) return [{label:"Neutral",time:0}];
  const {stride,duty,run}=gaitProfile(speed), period=stride/speed;

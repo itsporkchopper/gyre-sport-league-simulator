@@ -159,6 +159,33 @@ line he could not cross on foot, so no leap carries anyone over an occupied
 Cinder line and there is no landing for the clause to rule on. Both come back
 the day a shooter leaps, and neither should be half-wired before then.
 
+**The attack, named (8 September 2026).** The mirror of the defence. With the
+five defensive words in, the attacking side of the same snapshot was still
+`hold`, `carry`, `run` and `idle`: a carrier with a defender inside a stride of
+him -- the one the strip hazard is charging -- cradled the ball at his chest
+with the presser's hand at it; a carrier the loop had decided to hold, priced at
+the value of where the ball is when the Window arrives, watched his own hands;
+and every one of his teammates on a route stood on his point exactly as a
+bystander stands. Four words, none of which the engine decides on: `shield` (the
+carrier, with the presser `presserOf` already found, the same search and the same
+fade the `press` reads, so the two athletes engage on the same frame; it outranks
+the hold and the carry, since the rig poses the carry off the ball and not off
+the word, and sits behind the strip's own window), `set` (a carrier whose
+`ball.action` is a `hold`; the hold now records `sinceT`, the tick it was
+decided, and the weight rises over half a second from it and fades with the
+carrier's own speed, because a set is a standing thing and a running hold is a
+carry), and `show` and `cut` (a formation-mode teammate of the carrier, standing
+on his point or running to it -- the word changes with the gait at 1.2 m/s so
+the broadcast can say which, and the rig draws one share for both, so nothing on
+the athlete switches at the speed the word does; the weight fades over the last
+four metres of `PASS_MAX_M`, since a receiver a pass cannot reach is not asking
+for one). `engage` carries the presser, the Keep and the carrier respectively.
+Nothing here reaches the stream: `sinceT` is read by `live.ts` alone, the golden
+is untouched, and `tests/attack.test.ts` pins every word against a constructed
+state. Two things the words do not cover are read off what the snapshot already
+publishes: a `shot` is a four-metre jab or a thirteen-metre lob (8.4) by the
+range of the first leg of its trajectory, and a `releaseRecover` is a roll.
+
 ### 12.4 Carrier decision (`select.ts`, `values.ts`)
 
 Action set (`ActionKind = shot1 | shot2 | shotTrail | pass | wallPass | dumpToWarden | hold | carry | releaseRecover`), instantiated per candidate: one `pass` per teammate with an open-enough lane, `wallPass` per teammate where a coping reflection point exists (12.5) and the receiver is moving, `shot1/shot2` by release radius (`shotTrail` = shot from offset < −10°), `carry` toward 2–3 candidate points (meet the leading edge at the shelf, step out for two, drive in for one), `hold` (duration up to remaining possession seconds), `releaseRecover` once (§7.3.4, beats a shadowing defender: after success the defender's stand-off resets), `dumpToWarden`.

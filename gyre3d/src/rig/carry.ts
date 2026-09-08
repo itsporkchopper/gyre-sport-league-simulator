@@ -31,6 +31,24 @@ const HOLD = new V(0, BALL_HAND_HEIGHT, 0);
 const SKULL = new V(0, RIG.standHip + RIG.torso + RIG.headOffset, 0), SKULL_ROOM = .30;
 /** Two hands at the chest, and one hand at the ribs once the athlete is running. */
 const CRADLE = { lateral: 0, rise: -.34, ahead: -.26 }, TUCKED = { lateral: .19, rise: -.50, ahead: -.12 };
+/** Where a shield takes the ball -- the far hip, lower and further back than a running
+ * tuck, on whichever side the presser is not -- and where a set carries it: cocked at the
+ * throwing shoulder, both hands still on it, where a throw starts from. */
+const SHIELDED = { lateral: .21, rise: -.58, ahead: -.06 }, COCKED = { lateral: .23, rise: -.17, ahead: -.12 };
+
+/** How the carrier is playing the ball over the carry, as the engine names it. A shield
+ * takes the ball to the hip away from a presser; a set cocks it at the throwing shoulder.
+ * Both are the engine's own words with the engine's own weight, and both are exact
+ * no-ops at zero: the carry is the carry it always was. */
+export interface CarryPlay {
+	/** The side to take the ball to, -1 left to +1 right and continuous between -- a
+	 * presser straight ahead has no side, and a ball that flipped hips as he crossed
+	 * the athlete's own axis would cross the chest in a frame -- and how much of the
+	 * carry is the shield. */
+	shield?: { away: number; weight: number };
+	/** How set the carrier is: how far the ball has come up to the throwing shoulder. */
+	cock?: number;
+}
 
 /** -1 carries on the left, +1 on the right. Deterministic per athlete, like the gait phase. */
 export const carrySide = (id: string) => (phaseOffset(id) < .5 ? -1 : 1);
@@ -44,19 +62,27 @@ export interface CarryFrame {
 	 * a ball nowhere near the hold point never takes one at all. */
 	settle: number;
 	/** How far the carry has left the two-handed cradle for a one-armed tuck. A walk
-	 * still needs both hands; a runner needs the free arm back for the gait. */
+	 * still needs both hands; a runner needs the free arm back for the gait. A shield is
+	 * a tuck at any pace: the free arm is wanted for the guard. */
 	tuck: number;
+	/** Which side the ball is carried on, -1 left to +1 right. Signed for a carry and a
+	 * throw; continuous through a shield, which moves the ball across the body. */
 	side: number;
 }
 
 /** `gather` is the engine's gather progress: 0 at the catch, 1 once the ball has
  * arrived in the hand. A ball that is simply held has no gather and passes 1. */
-export function carryFrame(id: string, ball: V, speed: number, gather = 1): CarryFrame {
+export function carryFrame(id: string, ball: V, speed: number, gather = 1, play?: CarryPlay): CarryFrame {
 	const settle = (1 - M.smoothstep(ball.distanceTo(HOLD), .10, .90)) * M.clamp(gather, 0, 1);
-	const tuck = M.smoothstep(speed, 1.2, 3.0), side = carrySide(id);
+	const shield = M.clamp(play?.shield?.weight ?? 0, 0, 1), cock = M.clamp(play?.cock ?? 0, 0, 1);
+	const tuck = Math.max(M.smoothstep(speed, 1.2, 3.0), shield);
+	const side = M.lerp(carrySide(id), play?.shield?.away ?? 0, shield);
 	const offset = new V(side * TUCKED.lateral * tuck,
 		M.lerp(CRADLE.rise, TUCKED.rise, tuck),
-		M.lerp(CRADLE.ahead, TUCKED.ahead, tuck)).multiplyScalar(settle);
+		M.lerp(CRADLE.ahead, TUCKED.ahead, tuck))
+		.lerp(new V(side * SHIELDED.lateral, SHIELDED.rise, SHIELDED.ahead), shield)
+		.lerp(new V(carrySide(id) * COCKED.lateral, COCKED.rise, COCKED.ahead), cock)
+		.multiplyScalar(settle);
 	const off = ball.clone().add(offset).sub(SKULL), room = off.length();
 	if (room < SKULL_ROOM) {
 		// Out of the skull along the line it is already off it, biased hard forward: a ball

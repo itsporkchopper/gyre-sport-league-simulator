@@ -35,6 +35,10 @@ export interface PoseInput {
 	actionTime?: number;
 	releaseOrigin?: V;
 	releaseDirection?: V;
+	/** How far the release the engine published travels in plan, m: the first leg of its
+	 * trajectory. One word, `shot`, covers a four-metre jab and a thirteen-metre lob (TDD
+	 * 8.4), and this is what tells them apart. Absent is the shot as it always was. */
+	releaseRange?: number;
 	moveDirection?: V;
 	/** How far the hips are off their standing height, m, and how fast, from
 	 * `rig/motion.ts`. Positive is a leap, negative the crouch that loads one and the
@@ -91,7 +95,10 @@ export interface PoseInput {
 	 * metres of approach -- except for a strip, where it is what is left of the window,
 	 * so a stateless pose can time the snatch off it. Absent is an athlete with nothing
 	 * to defend, and every term keyed on it is an exact no-op there; so is a weight on
-	 * an action that is not one of those five. */
+	 * an action that is not one of those five.
+	 *
+	 * The attack uses it the same way: the presser a `shield` turns its back on, the Keep
+	 * a `set` carrier is reading, the carrier a `show` or a `cut` is asking. */
 	engage?: { at: V; weight: number };
 	/** Recorded foot targets, in athlete space. */
 	footTargets?: { point: V; pitch: number; yaw: number; roll?: number; contact: boolean;
@@ -581,6 +588,20 @@ export function solvePose(input: PoseInput): Pose {
 	const closing = input.action === "close" ? engaged : 0;
 	const pressing = input.action === "press" ? engaged : 0;
 	const guarding = input.action === "guard" ? engaged : 0;
+	// And the attack, as the engine names it, which is the mirror. A pressed carrier
+	// used to cradle the ball at his chest with the presser's hand at it; a carrier the
+	// engine had decided to hold watched his own hands; and every receiver stood on his
+	// point exactly as a bystander stands. Same contract as the defence: each is a
+	// share of the engagement keyed on its own word, and a weight arriving on any
+	// other word is nothing.
+	const shielded = input.action === "shield" ? engaged : 0;
+	const cocked = input.action === "set" ? engaged : 0;
+	const showing = input.action === "show" || input.action === "cut" ? engaged : 0;
+	/** Two receivers' looks in one share: standing, both hands come up to the carrier;
+	 * moving, the near hand goes up over the stride. The engine changes the WORD with
+	 * the gait so the broadcast can say which, and the rig reads neither, so nothing on
+	 * the athlete switches at the speed the word does. */
+	const presenting = showing * (1 - moving), signalling = showing * moving;
 	/** A ready stance: low, wide, hands where they can play a ball. All four take it. */
 	const stance = Math.max(marking, closing, pressing, guarding) * (1 - run);
 	/** How much of the set arms are the Warden's rather than a close-out's: the same wide
@@ -597,6 +618,12 @@ export function solvePose(input: PoseInput): Pose {
 	/** Where the duty is, in plan, as a unit direction; forward where it has no bearing. */
 	const dutyDir = input.engage ? new V(input.engage.at.x, 0, input.engage.at.z) : FORWARD.clone();
 	dutyDir.lengthSq() > 1e-4 ? dutyDir.normalize() : dutyDir.copy(FORWARD);
+	/** The yaw that turns the trunk onto the duty, and the shield's, which turns it away:
+	 * the back to the presser, so the body is between him and the ball. Both let go at a
+	 * half turn, where which way round is a coin toss; see the block's own bearing. */
+	const dutyYaw = input.engage ? Math.atan2(-input.engage.at.x, -input.engage.at.z) : 0;
+	const dutyTurn = M.clamp(dutyYaw, -.60, .60) * (1 - M.smoothstep(Math.abs(dutyYaw), 1.9, 3.10));
+	const shieldTurn = -M.clamp(dutyYaw * 2.4, -.70, .70) * (1 - M.smoothstep(Math.abs(dutyYaw), 1.9, 3.10));
 	/** The press's own clock: a hand that keeps going for the ball and coming back. A
 	 * carrier's chest is an arm's length and more from a defender standing inside a
 	 * stride of him, so the arm alone saturates at the reach cap; the trunk goes with
@@ -666,7 +693,17 @@ export function solvePose(input: PoseInput): Pose {
 	// shoulder sits on an elbow circle a third of a metre across.
 	const freeGround = FORWARD.clone().applyAxisAngle(UP, aimTurn);
 	const freeSide = new V(-freeGround.z, 0, freeGround.x);
-	const effort = input.action === "releaseRecover" ? .45 : 1;
+	// A release-and-recover (3.4) is a roll past a defender, not a throw at half effort:
+	// the hand goes down and forward off the ball and the trunk folds over it.
+	const rolling = input.action === "releaseRecover" ? 1 : 0;
+	const effort = 1;
+	// One word covers a four-metre jab and a thirteen-metre lob (8.4), and the published
+	// trajectory says which: a jab is pushed from the chest with the trunk barely in it,
+	// a lob finishes tall with the hand up and out along the arc. Absent, both are zero
+	// and the shot is the shot it was.
+	const shot = input.action === "shot";
+	const jabbing = shot && input.releaseRange !== undefined ? 1 - M.smoothstep(input.releaseRange, 4.5, 8.5) : 0;
+	const lobbing = shot && input.releaseRange !== undefined ? M.smoothstep(input.releaseRange, 9, 13) : 0;
 	const open = release ? (1 - M.smoothstep(age, 0, .16)) * effort : 0;
 	const through = release ? M.smoothstep(age, .04, .22) * (1 - recovery) * effort : 0;
 	// The release instant has to leave the carry it came out of, not replace it. Every
@@ -688,7 +725,11 @@ export function solvePose(input: PoseInput): Pose {
 	// throw starts in the hand that carried it and rejoins the engine's release line
 	// over the launch window, so neither the hands nor the drawn ball jump at the
 	// release frame -- and the ball mesh reads `Pose.carry`, so it goes with them.
-	const carry = held ? carryFrame(input.id, held, input.speed, input.gather) : undefined;
+	const carry = held ? carryFrame(input.id, held, input.speed, input.gather, {
+		// Away from the presser, and continuously: a presser straight ahead has no side.
+		shield: shielded > 1e-6 && input.engage ? { away: -M.clamp(input.engage.at.x / .25, -1, 1), weight: shielded } : undefined,
+		cock: cocked,
+	}) : undefined;
 	const reach = held && carry ? held.clone().addScaledVector(carry.offset, release ? 1 - launch : 1) : undefined;
 
 	// Feet. A standing athlete stands in a ready base, not with the soles touching.
@@ -700,11 +741,15 @@ export function solvePose(input: PoseInput): Pose {
 	const stagger = reach ? (.10 + smooth(M.clamp((1.28 - reach.y) / 1.18, 0, 1)) * .17) * carrying
 		// The throw has no wind-up to step into, so the base deepens through the
 		// follow-through instead of a foot sliding into place at the release frame.
-		+ (release ? M.smoothstep(age, 0, .13) * (1 - M.smoothstep(age, .16, .35)) * .07 * effort : 0) : 0;
+		+ (release ? M.smoothstep(age, 0, .13) * (1 - M.smoothstep(age, .16, .35)) * .07 * effort : 0)
+		// A set shooter stands staggered toward the Keep, the throwing foot back: it is
+		// the base a throw is taken from, and he is waiting to take one.
+		+ .11 * cocked : 0;
 	const staggerDir = FORWARD.clone();
 	if (release) staggerDir.lerp(aimGround, launch);
 	else if (reach && Math.hypot(reach.x, reach.z) > .04) staggerDir.set(reach.x, 0, reach.z);
 	staggerDir.lengthSq() > 1e-6 ? staggerDir.normalize() : staggerDir.copy(FORWARD);
+	if (cocked > 1e-6) staggerDir.lerp(dutyDir, cocked).normalize();
 	// A run keeps the feet a hand's width either side of the line it travels and swings
 	// them straight past each other. A slide cannot -- there the line of travel is the
 	// line between the feet -- so its base widens to hold them apart, which is why a
@@ -713,7 +758,10 @@ export function solvePose(input: PoseInput): Pose {
 	// stance is what lets the next step go either way, and it is read as a stance from
 	// the width before anything else.
 	const stanceHalf = stanceHalfOf(input.speed, posture,
-		mix(RIG.standHalf * mix(.90, 1.13, build) * mix(1, mix(1.25, 1.45, guardShare), stance) + (reach ? .03 * carrying : 0), .09, moving));
+		mix(RIG.standHalf * mix(.90, 1.13, build) * mix(1, mix(1.25, 1.45, guardShare), stance) + (reach ? .03 * carrying : 0)
+			// A shield is held from a wide base -- it is a stance against a man leaning on
+			// it -- and a receiver on his point stands a little readier than a bystander.
+			+ .05 * shielded + .02 * presenting, .09, moving));
 	// The feet of a slide and a backpedal stay pointed where the athlete is looking,
 	// turned a little further out for a base that has to hold against a cut.
 	const toeOut = mix(.17 * mix(.60, 1.36, build), .02, moving) + mix(.10, .06, run) * moving * Math.max(posture.sideways, posture.backward);
@@ -962,7 +1010,11 @@ export function solvePose(input: PoseInput): Pose {
 	// stance is the ability to go either way on the next step. Past the slide's own sink
 	// where the two overlap, never on top of it.
 	const sink = .17 * posture.sideways + .075 * posture.backward
-		+ (.085 + .050 * guardShare) * stance * (1 - Math.max(posture.sideways, posture.backward));
+		+ (.085 + .050 * guardShare) * stance * (1 - Math.max(posture.sideways, posture.backward))
+		// The attack sinks too: a shield deepest, because it is being leaned on; a set a
+		// little, into the throwing base; a receiver on his point a little, ready to go.
+		// Off the run on the gait's own curve, the way the stance is.
+		+ (.070 * shielded + .020 * cocked + .025 * presenting) * (1 - run);
 	// And carries the hips lower. A tired athlete sits into the stride: less extension at
 	// the hip and the ankle, so the whole body rides a couple of centimetres down.
 	const onFoot = mix(RIG.standHip + settle * .008 - transfer * .012, mix(walkingHeight, runningHeight, run), moving)
@@ -977,7 +1029,8 @@ export function solvePose(input: PoseInput): Pose {
 	// The snatch: the hips go after the ball and come back with it. A strip is taken at
 	// arm's length, so the body that made it is leaning into the carrier's space on the
 	// frame the engine rules it, and the recovery is the pull-in.
-	pelvis.addScaledVector(dutyDir, .09 * stripping + .08 * lunge);
+	// And a set shooter's weight is on the back foot, off the Keep, until the throw.
+	pelvis.addScaledVector(dutyDir, .09 * stripping + .08 * lunge - .035 * cocked * (1 - moving));
 	pelvis.y -= .035 * stripping;
 
 	// Trunk rotation. The pelvis turns with the swinging leg and the shoulder girdle
@@ -1067,12 +1120,14 @@ export function solvePose(input: PoseInput): Pose {
 		* (1 - Math.max(posture.sideways, posture.backward));
 	// A defender's trunk is over his feet, not on top of them: a few degrees at the hips
 	// and more at the ribs, deepest for the Warden, and the lunge of a strip on top.
-	const brace = (.030 + .010 * guardShare) * stance + .05 * stripping + .03 * lunge;
+	const brace = (.030 + .010 * guardShare) * stance + .05 * stripping + .03 * lunge
+		+ (.025 * shielded + .020 * presenting) * (1 - run);
 	let pPitch = mix(.02, mix(.075, .105, sprint), run) * moving + absorb * .018 + leanPitch * .58 + upright + brace;
 	let pYaw = (-lead * mix(.10, mix(.13, .18, sprint), run)) * separation + shift * .018 - bank * .11 * moving;
 	let pRoll = -list * mix(.07, .085, run) - bank * .46 + shift * .076;
 	let cPitch = pPitch + mix(.035, mix(.06, mix(.13, .17, sprint), run), moving) + absorb * mix(.030, .046, sprint) + leanPitch * .30 - breath * .006 - heave * .014
-		+ (.050 + .030 * guardShare) * stance + .05 * stripping + .06 * lunge;
+		+ (.050 + .030 * guardShare) * stance + .05 * stripping + .06 * lunge
+		+ (.060 * shielded + .050 * presenting) * (1 - run);
 	// The shoulder girdle turns against the pelvis, and the amplitude does not keep
 	// growing with pace: a run carries the shoulders through about nineteen degrees
 	// against the pelvis' thirteen, and a sprint through twenty-six against eighteen.
@@ -1090,6 +1145,12 @@ export function solvePose(input: PoseInput): Pose {
 	// as a running one, and the extra the ribs used to add on top of a third of a list
 	// became seven degrees of trunk on top of a full one -- a stroll with a sway in it.
 	let cRoll = pRoll - list * mix(.022, .040, run) - shift * .112 - bank * .34;
+	// The attack turns the trunk. A shield turns its back on the presser, so the body
+	// is between him and the ball; a set closes the throwing shoulder on the Keep, which
+	// is where a throw starts from; a receiver on his point squares up to the carrier he
+	// is asking. The pelvis takes a share and the ribs the rest, as a look does.
+	pYaw += shieldTurn * .40 * shielded + dutyTurn * .25 * presenting - .10 * carrySide(input.id) * cocked;
+	cYaw += shieldTurn * .95 * shielded + dutyTurn * .55 * presenting - .28 * carrySide(input.id) * cocked;
 	// The head keeps its own level; a trunk that leans does not drag the eyes down.
 	// The head goes with it: a tired athlete's gaze drops off the play and onto the floor
 	// a few metres ahead, which is the last thing a coach shouts about and the first thing
@@ -1190,6 +1251,17 @@ export function solvePose(input: PoseInput): Pose {
 		cPitch = mix(cPitch, hinge, claim); cYaw += (ballYaw + inFace * .52) * claim; cRoll = mix(cRoll, 0, claim);
 		headLevel = mix(headLevel, mix(.58, .80, crouch), claim); headTip = mix(headTip, 0, claim); headTurn = mix(headTurn, 0, claim);
 		gazes = [[reach.clone(), .38 * claim]]; claimed = true;
+		// A set shooter is not watching his hands: the ball is cocked where it will leave
+		// from and his eyes are on the Window coming round. And a shielding carrier is
+		// looking past the presser for the pass, not down at the ball he is protecting.
+		if (cocked > 1e-6 && input.engage) {
+			gazes = [[reach.clone(), .38 * claim * (1 - cocked)], [input.engage.at.clone().setY(1.5), .80 * cocked]];
+			headLevel = mix(headLevel, .80, cocked); headTip = mix(headTip, .04, cocked);
+		}
+		if (shielded > 1e-6 && input.lookAt) {
+			gazes = [[reach.clone(), .38 * claim * (1 - shielded)], [input.lookAt.clone(), .55 * shielded]];
+			headLevel = mix(headLevel, .74, shielded);
+		}
 	}
 	if (release) {
 		// A release is not a reach and cannot be posed as one. The engine parks the
@@ -1212,7 +1284,7 @@ export function solvePose(input: PoseInput): Pose {
 		const hand = carry?.side ?? 1;
 		const drivePelvis = freePelvis.clone();
 		// Enough knee to load the throw, not enough to read as sitting down.
-		drivePelvis.y -= .020 * open + .034 * through;
+		drivePelvis.y -= .020 * open + (.034 + .050 * rolling) * through;
 		drivePelvis.addScaledVector(aimGround, .06 * through - .05 * open);
 		pelvis.lerp(drivePelvis, launch);
 		pPitch = mix(pPitch, .05 * open + .22 * through, launch);
@@ -1220,10 +1292,13 @@ export function solvePose(input: PoseInput): Pose {
 		pRoll = mix(pRoll, (-.04 * open + .06 * through) * hand, launch);
 		// A shot finishes taller than a pass: the trunk extends up through the ball
 		// rather than folding over it.
-		cPitch = mix(cPitch, -.12 * open + (shooting ? .24 : .46) * through, launch);
+		// A jab is pushed with the trunk barely in it and a lob finishes taller still; a
+		// roll folds the trunk forward over the hand that let the ball go.
+		cPitch = mix(cPitch, -.12 * open + (shooting ? mix(mix(.24, .10, jabbing), .20, lobbing) : mix(.46, .62, rolling)) * through, launch);
 		cYaw = mix(cYaw, aimTurn + (-.20 * open + .62 * through) * hand, launch);
 		cRoll = mix(cRoll, (.20 * open - .12 * through) * hand, launch);
-		headLevel = mix(headLevel, .74, launch); headTip = mix(headTip, .05 * through, launch); headTurn = mix(headTurn, 0, launch);
+		// The eyes follow the arc: up after a lob, down after a roll.
+		headLevel = mix(headLevel, .74, launch); headTip = mix(headTip, (.05 + .12 * lobbing - .40 * rolling) * through, launch); headTurn = mix(headTurn, 0, launch);
 		// The eyes leave the ball for the line of the throw as the ball leaves the hand.
 		// They start on the ball where it was carried, not on the engine's release point:
 		// those are the same place only for an athlete standing still, and a head that
@@ -1232,8 +1307,10 @@ export function solvePose(input: PoseInput): Pose {
 		// still turned down the line when the engine hands the athlete back reads as a
 		// different pose from the idle it is supposed to have returned to.
 		const watching = .38 * (1 - moving * .62);
+		// A roll is watched down to the floor ahead, where the athlete is about to go for it.
+		const away = rolling ? releaseOrigin.clone().addScaledVector(aimGround, 1.4).setY(.1) : releaseOrigin.clone().addScaledVector(aimVec, 3);
 		gazes = [[(reach ?? releaseOrigin).clone(), watching * (1 - launch) * (1 - recovery)],
-			[releaseOrigin.clone().addScaledVector(aimVec, 3), .38 * launch * (1 - recovery)]];
+			[away, .38 * launch * (1 - recovery)]];
 		claimed = true;
 		// Recovery returns to the free pose without a pose switch at the boundary.
 		pelvis.lerp(freePelvis, recovery);
@@ -1719,6 +1796,26 @@ export function solvePose(input: PoseInput): Pose {
 			// A ball is contested with the fingers, not with two fists.
 			curl = mix(curl, .06, up); roll = mix(roll, -sign * .22, up);
 		}
+		if (showing > 1e-6 && input.engage) {
+			// Showing for the ball. Standing on his point a receiver brings both hands up in
+			// front of the chest, open, to the carrier: a target, which is what a receiver
+			// is. Running his route he puts the near hand up instead -- the one on the
+			// carrier's side -- over the stride, and the other arm keeps the gait. The two
+			// cross over on `moving`, so a receiver slowing onto his point brings the
+			// second hand up as the first comes down to meet it. A leap keeps its own arms.
+			const near = M.smoothstep(input.engage.at.x * sign, -.30, .30);
+			const shown = armSwing(sign, chestQuat, shoulder, .95, .12, .35, 1.50);
+			const present = presenting * (1 - reachUp) * mix(1, .55, crowded);
+			target = reachToward(shoulder, target, shown.hand.clone().addScaledVector(dutyDir, .08), present);
+			pole2 = poleToward(target.clone().sub(shoulder), pole2, shown.elbow.clone().sub(shoulder), present, outboard);
+			const raised = armSwing(sign, chestQuat, shoulder, 2.35, .30, .15, .40);
+			const signal = signalling * near * (1 - reachUp) * mix(1, .55, crowded);
+			target = reachToward(shoulder, target, raised.hand, signal);
+			pole2 = poleToward(target.clone().sub(shoulder), pole2, raised.elbow.clone().sub(shoulder), signal, outboard);
+			// Open, palm to the carrier: a hand asking for a ball is not a fist.
+			const asking = Math.max(present, signal);
+			curl = mix(curl, .05, asking); roll = mix(roll, -sign * .40, asking);
+		}
 		if (release) {
 			// The throwing hand starts on the engine's release point so the ball never
 			// jumps, then rides the aim through the follow-through. Both arms are built on
@@ -1756,8 +1853,16 @@ export function solvePose(input: PoseInput): Pose {
 			// A shot goes up and out along its own line rather than across the body: taken
 			// across, at a release point level with the head, the follow-through runs the
 			// forearm straight through the skull -- four centimetres from its centre.
-			const follow = throwing ? releaseOrigin.clone().addScaledVector(aimVec, shooting ? .58 : .70)
-				.addScaledVector(aimSide, -sign * (shooting ? .03 : .16)).add(new V(0, shooting ? -.14 : -.60, 0))
+			// A jab stops short, at the chest it was pushed from; a lob goes on up and out
+			// along the arc; and a roll goes down and forward, the hand finishing below the
+			// hip where it let the ball go.
+			const follow = throwing ? (rolling
+				// Beside the hip, not across it: a bowl swings the arm down past the body
+				// and forward, and a hand sent down the middle goes through the trunk that
+				// is folding forward over it.
+				? releaseOrigin.clone().addScaledVector(aimGround, .55).addScaledVector(aimSide, sign * .34).add(new V(0, -1.00, 0))
+				: releaseOrigin.clone().addScaledVector(aimVec, shooting ? mix(mix(.58, .42, jabbing), .74, lobbing) : .70)
+					.addScaledVector(aimSide, -sign * (shooting ? .03 : .16)).add(new V(0, shooting ? mix(mix(-.14, -.24, jabbing), .02, lobbing) : -.60, 0)))
 				: shoulder.clone().addScaledVector(freeGround, -.06).addScaledVector(freeSide, sign * .22).add(new V(0, -.36, 0));
 			// A throwing arm is straight a twentieth of a second after the ball has gone --
 			// the extension is what threw it, and it does not stop at the release. Spread
@@ -1824,13 +1929,27 @@ export function solvePose(input: PoseInput): Pose {
 			// hand's clock it would flip forty centimetres on the frame the catch landed.
 			// A hand that was already on the ball stays on it across the catch; one that was
 			// not comes onto it over the gather, from wherever the reach had left it.
-			const arrived = sign === carry.side ? 1 : 1 - carry.tuck;
+			// Which hand keeps it is the carry's side, which a shield moves across the body
+			// as a continuous quantity: the ball crosses the chest on its way to the far
+			// hip, and the hands hand it over as it goes.
+			const own = M.smoothstep(sign * carry.side, -.5, .5);
+			const arrived = mix(1 - carry.tuck, 1, own);
 			const holding = arrived * Math.min(1, catching + (input.contest ?? 0) * committed);
 			const cradle = cradleOf(sign, carry.tuck);
 			target = reachToward(shoulder, target, grip(reach, -.015), holding);
 			pole2 = poleToward(target.clone().sub(shoulder), pole2, cradle, Math.max(holding, arrived * catching), outboard);
 			// Only as far as a ball allows: a hand on a ball is a wide grip, not a fist.
 			curl = mix(curl, .60, holding * carry.settle);
+			// The shield's free arm: the one on the presser's side, bent and low across the
+			// front, between him and the ball. Not a straight arm -- fending him off with
+			// one is a foul (7.3) -- a guard: elbow in, forearm across the waist.
+			const free = shielded * (1 - arrived) * carry.settle * (1 - reachUp);
+			if (free > 1e-6) {
+				const guardArm = armSwing(sign, chestQuat, shoulder, .50, .35, .70, 1.55);
+				target = reachToward(shoulder, target, guardArm.hand, free);
+				pole2 = poleToward(target.clone().sub(shoulder), pole2, guardArm.elbow.clone().sub(shoulder), free, outboard);
+				curl = mix(curl, .30, free); roll = mix(roll, -sign * .90, free);
+			}
 		}
 		// Out of the head, radially, and over a band rather than at a hard edge: a clamp
 		// that bites on one frame and lets go on the next is a hand that flinches.
