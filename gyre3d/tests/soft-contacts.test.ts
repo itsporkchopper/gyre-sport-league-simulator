@@ -42,7 +42,8 @@ describe("reading the ball's contacts off the snapshot", () => {
 		expect(hand!.t).toBeCloseTo(10.5, 9);
 		// Into the hand: the normal is against the arrival, mostly along -x.
 		expect(hand!.normal[0]).toBeLessThan(-.9);
-		expect(hand!.speed).toBeGreaterThan(7.5);
+		// Cushioned: a catch puts a third of the arrival into the ball, as a block does.
+		expect(hand!.speed).toBeGreaterThan(7.5 * .35); expect(hand!.speed).toBeLessThan(9 * .35);
 	});
 	it("keeps the flight's own clock when the match clock is stopped", () => {
 		const stopped = [trajectorySegment({ x: 0, y: 0 }, { x: 2, y: 0 }, 100, 100.4, 1.7, BALL_RADIUS, 9.81),
@@ -81,3 +82,36 @@ describe("reading the ball's contacts off the snapshot", () => {
 		expect(grip).toHaveLength(1); expect(grip[0]!.normal[0]).toBe(1); expect(grip[0]!.force).toBe(GRIP_FORCE_N);
 	});
 });
+	it("reads a deflection off the record that replaces the flight, and nothing off the path that never happened", () => {
+		// A pass along +x at 8 m/s, meant to arrive at 10.5; a palm turns it at 10.2 and the
+		// engine publishes a new record from there (`flight.ts` relaunch).
+		const meant = [trajectorySegment({ x: 0, y: 0 }, { x: 4, y: 0 }, 10, 10.5, 1.6, 1.6, 0)];
+		const turned = [trajectorySegment({ x: 1.6, y: 0 }, { x: 1.6, y: 2 }, 10.2, 10.6, 1.6, BALL_RADIUS, 9.81)];
+		const ledger = new ContactLedger();
+		ledger.fold(inFlight(meant, 10.1), null);
+		ledger.fold(snapshot({ t: 10.22, elapsedSec: 10.22, ball: ball({ kind: "flight", pos: { x: 1.6, y: .1 }, height: 1.6, visible: true, flight: flight({ trajectory: turned, releaseT: 10.2 }) }) }), null);
+		const hits = keyed(ledger, 10.22);
+		expect(hits).toHaveLength(1);
+		expect(hits[0]!.t).toBeCloseTo(10.2, 9);
+		// The palm took the +x out of it and put +y (viewer -z) in.
+		expect(hits[0]!.normal[0]).toBeLessThan(-.5); expect(hits[0]!.normal[2]).toBeLessThan(-.3);
+		expect(hits[0]!.speed).toBeGreaterThan(5);
+		// The meant arrival at 10.5 never happens: no contact there.
+		ledger.fold(snapshot({ t: 10.51, elapsedSec: 10.51, ball: ball({ kind: "flight", pos: { x: 1.6, y: 1.5 }, height: 1, visible: true, flight: flight({ trajectory: turned, releaseT: 10.2 }) }) }), null);
+		expect(keyed(ledger, 10.51).filter(c => Math.abs(c.t - 10.5) < 1e-6)).toHaveLength(0);
+	});
+	it("closes an early catch at the catch, not at the arrival the pass was meant for", () => {
+		const meant = [trajectorySegment({ x: 0, y: 0 }, { x: 4, y: 0 }, 10, 10.5, 1.6, 1.6, 0)];
+		const ledger = new ContactLedger();
+		ledger.fold(inFlight(meant, 10.1), null);
+		ledger.fold(snapshot({ t: 10.31, elapsedSec: 10.31, ball: ball({ kind: "held", pos: { x: 2.4, y: 0 }, height: 1.7, visible: true, carrier: "i",
+			gather: { from: { x: 2.4, y: 0 }, height: 1.6, startedT: 10.3, durationSec: .25 } }) }), null);
+		const [hand, ...rest] = keyed(ledger, 10.31);
+		expect(rest).toHaveLength(0);
+		expect(hand!.t).toBeCloseTo(10.3, 9);
+		expect(hand!.normal[0]).toBeLessThan(-.99);
+		expect(hand!.speed).toBeCloseTo(8 * .35, 6);
+		// And at 10.5, nothing new: the flight is gone.
+		ledger.fold(snapshot({ t: 10.5, elapsedSec: 10.5, ball: ball({ kind: "held", pos: { x: 2.4, y: 0 }, height: 1.7, visible: true, carrier: "i" }) }), null);
+		expect(keyed(ledger, 10.5).filter(c => c.t > 10.31)).toHaveLength(0);
+	});
