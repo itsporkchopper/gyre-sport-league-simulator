@@ -7,6 +7,15 @@
  * press rate, shelf and leading-edge shares, pace) that travels through the
  * seam as `coach.scouting`. RNG-free; a club with no matches yet reports
  * nothing and the plan falls back to the attribute read alone.
+ *
+ * `shelfShare` used to be the same expression as `twoShare` -- a copy-paste
+ * that handed the adaptive plan one signal twice and left the Shelf pair
+ * unscouted. It is now what its name says: the share of the club's STARTERS'
+ * shots taken by whoever started at S1 or S2 that night, read off each box's
+ * own `lineups` so a lineup change is honoured match by match. The
+ * denominator is the seven who started, not the whole squad, because a
+ * substitute's slot is not recorded and folding him into the denominator
+ * would read as a quiet Shelf rather than a deep bench.
  */
 
 import type { ScoutingReport } from "../tactics/coach";
@@ -16,6 +25,15 @@ import { boxScore, recentFor } from "./queries";
 import type { LeagueState, MatchBox } from "./types";
 
 export const SCOUT_MATCHES = 6;
+/**
+ * The share of a club's starters' shots that the Shelf pair takes, measured
+ * over 160 club-matches of generated teams (`scratch`, seeds `shelf:0..79`):
+ * mean 0.478, sd 0.138. A club with no shots on record reports the centre, so
+ * an empty read is neutral rather than a claim that nobody shoots from the
+ * Shelf. Paired with `SHELF_SHARE_SD` in `tactics/adjust.ts`, which turns a
+ * deviation from this centre into a deviation in `shelfThreat`.
+ */
+export const SHELF_SHARE_CENTER = 0.48;
 /** Matches a staff of quality `scouting` (0..1) reads: three for a poor one, eight for the best. */
 export const scoutMatchesFor = (scouting: number): number => 3 + Math.round(5 * Math.max(0, Math.min(1, scouting)));
 /** Shooters and markers named in a report. */
@@ -46,6 +64,8 @@ export const scoutingReportOf = (state: LeagueState, teamId: string, matches = S
 	let shots = 0;
 	let shots2 = 0;
 	let leading = 0;
+	let starterShots = 0;
+	let shelfShots = 0;
 	let contested = 0;
 	let oppScores = 0;
 	let possessions = 0;
@@ -81,7 +101,14 @@ export const scoutingReportOf = (state: LeagueState, teamId: string, matches = S
 	const shooters = new Map<string, { shots: number; shots2: number; leading: number; scores: number }>();
 	const markers = new Map<string, number>();
 	for (const box of boxes) {
+		const slots = (box.home === teamId ? box.lineups.home : box.lineups.away).slots;
+		const shelfPair = new Set([slots.S1, slots.S2]);
+		const started = new Set(Object.values(slots));
 		for (const p of playersOf(box, teamId)) {
+			if (started.has(p.playerId)) {
+				starterShots += p.shots;
+				if (shelfPair.has(p.playerId)) shelfShots += p.shots;
+			}
 			const s = shooters.get(p.playerId) ?? { shots: 0, shots2: 0, leading: 0, scores: 0 };
 			s.shots += p.shots;
 			s.shots2 += p.shots2;
@@ -99,7 +126,7 @@ export const scoutingReportOf = (state: LeagueState, teamId: string, matches = S
 		matches: lines.length,
 		twoShare: r2(shots > 0 ? shots2 / shots : 0.5),
 		pressRate: r2(oppScores > 0 ? Math.min(1, contested / oppScores) : 0),
-		shelfShare: r2(shots > 0 ? shots2 / shots : 0.5),
+		shelfShare: r2(starterShots > 0 ? shelfShots / starterShots : SHELF_SHARE_CENTER),
 		leadingShare: r2(shots > 0 ? leading / shots : 0.5),
 		pace: r2(pace > 0 ? possessions / lines.length / pace : 1),
 		coneFoulRate: r2(foulsInCone / lines.length),
