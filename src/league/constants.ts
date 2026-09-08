@@ -30,7 +30,44 @@ export const INITIAL_ROSTER = 14;
 /** Multiplier applied when a club has fewer than seven fit players and must field an injured one. */
 export const EMERGENCY_PLAY_HURT_KNOCK = 0.9;
 /** Composites a knock or emergency appearance degrades. */
+/**
+ * The composites a knock drags down when the site is unknown -- the shape the
+ * model had before injuries had sites at all, kept as the fallback so an
+ * `Injury` restored from an older save still plays through correctly.
+ */
 export const KNOCK_KEYS: readonly GyreCompositeKey[] = ["pace", "lateral", "conditioning"];
+
+/**
+ * Where a player gets hurt.
+ *
+ * Every injury used to drag the same three composites down by the same 0.94,
+ * so a hand and a hamstring were the same event with a different name -- and
+ * the name was not even recorded. A site carries its own knock-out mix (an
+ * ankle is usually a knock; a knee usually is not) and its own set of
+ * composites, so a shooter with a bad wrist loses his shot rather than his
+ * legs. Weights are the share of injuries at each site.
+ */
+export interface InjurySite {
+	id: InjurySiteId;
+	/** How the site reads in a news line: "picked up an ANKLE knock". */
+	label: string;
+	weight: number;
+	/** Multipliers on `INJURY_SEVERITY`; a site that rarely plays through skews long. */
+	severity: Readonly<Record<"knock" | "minor" | "major", number>>;
+	knocks: readonly GyreCompositeKey[];
+}
+
+export type InjurySiteId = "ankle" | "hamstring" | "knee" | "shoulder" | "wrist" | "back" | "head";
+
+export const INJURY_SITES: readonly InjurySite[] = [
+	{ id: "ankle", label: "ankle", weight: 0.24, severity: { knock: 1.3, minor: 1, major: 0.5 }, knocks: ["pace", "lateral"] },
+	{ id: "hamstring", label: "hamstring", weight: 0.2, severity: { knock: 0.9, minor: 1.3, major: 0.8 }, knocks: ["pace", "conditioning"] },
+	{ id: "knee", label: "knee", weight: 0.1, severity: { knock: 0.3, minor: 0.9, major: 3 }, knocks: ["pace", "lateral", "conditioning"] },
+	{ id: "shoulder", label: "shoulder", weight: 0.14, severity: { knock: 1, minor: 1.1, major: 1.2 }, knocks: ["shooting", "range", "passing"] },
+	{ id: "wrist", label: "wrist", weight: 0.14, severity: { knock: 1.4, minor: 1, major: 0.6 }, knocks: ["handling", "shooting"] },
+	{ id: "back", label: "back", weight: 0.12, severity: { knock: 1.1, minor: 1.1, major: 0.9 }, knocks: ["conditioning", "frame"] },
+	{ id: "head", label: "head", weight: 0.06, severity: { knock: 0.4, minor: 1.6, major: 0.7 }, knocks: ["timing", "poise"] },
+];
 
 // ---------------------------------------------------------------------------
 // Competition shape (design decisions; the TDD defines no competition)
@@ -119,7 +156,19 @@ export const DRAFT_PICK_NOISE_SD = 1.0;
 // ---------------------------------------------------------------------------
 
 /** Per full match played: about eleven absences a club a season, so depth matters. */
-export const INJURY_BASE_PER_MATCH = 0.03;
+/**
+ * Base per-appearance injury chance for a league-average body.
+ *
+ * Was a flat 0.03 when exposure and robustness were the whole hazard. Age and
+ * fragility multiply it, and both are one-sided -- neither ever makes a player
+ * safer than the base -- so leaving 0.03 alone raised the league-wide rate by
+ * 8%. There is no TDD section on injuries to anchor a rate against, so the
+ * discipline is to hold the league where it was calibrated and let the new
+ * terms decide WHO gets hurt rather than how many: 0.0277 restores 4.6
+ * injuries per club-season, measured over 96 club-seasons at 12 clubs
+ * (`inj:0..7`, quick engine).
+ */
+export const INJURY_BASE_PER_MATCH = 0.0277;
 /** Log-rate swing per unit of (robustness - 50) / 50; 50 is the composite identity, not an engine centre. */
 export const INJURY_ROBUSTNESS_GAIN = 1.2;
 export const INJURY_SEVERITY: Readonly<Record<"knock" | "minor" | "major", number>> = { knock: 0.6, minor: 0.3, major: 0.1 };
@@ -127,6 +176,35 @@ export const INJURY_MINOR_MATCHES: readonly [number, number] = [1, 3];
 export const INJURY_MAJOR_MATCHES: readonly [number, number] = [4, 12];
 export const KNOCK_MULT = 0.94;
 export const KNOCK_RECOVERY_PER_MATCH = 0.02;
+
+/**
+ * Age and the injury rate.
+ *
+ * The hazard was exposure and robustness alone, so a 35-year-old and a
+ * 22-year-old with the same composite were equally likely to pull up. The knee
+ * is 28 because that is where `player/age.ts` already starts taking athletic
+ * attributes away -- the two models now agree about when a body stops being
+ * young rather than each choosing its own age.
+ */
+export const INJURY_AGE_KNEE = 28;
+/** Log-rate rise per year past the knee. */
+export const INJURY_AGE_GAIN = 0.09;
+
+/**
+ * Fragility: what a body remembers.
+ *
+ * A player who has broken down before breaks down again, and nothing in the
+ * old model carried anything from one injury to the next. `career.fragility`
+ * rises when a player is hurt, in proportion to how badly, and decays over the
+ * summer. It is optional on the career: absent is zero and reproduces the old
+ * hazard exactly.
+ */
+export const INJURY_FRAGILITY_GAIN: Readonly<Record<"knock" | "minor" | "major", number>> = { knock: 0.03, minor: 0.1, major: 0.3 };
+export const INJURY_FRAGILITY_CAP = 1;
+/** Share of accumulated fragility that survives an offseason. */
+export const INJURY_FRAGILITY_CARRY = 0.55;
+/** Rate multiplier at full fragility. */
+export const INJURY_FRAGILITY_RISK = 0.9;
 /** Matches of recovery the off-season is worth. */
 export const OFFSEASON_RECOVERY_MATCHES = 10;
 /**

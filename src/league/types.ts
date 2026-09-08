@@ -18,6 +18,7 @@ import type { Player } from "../player/types";
 import type { RngState } from "../rng/Rng";
 import type { PlayerStatLine, TeamStatLine } from "../stats/types";
 import type { CoachIdentity } from "../tactics/coach";
+import type { InjurySiteId } from "./constants";
 import type { TacticalMemory } from "./memory";
 import type { TacticsOverride } from "../tactics/types";
 import type { SlotId } from "../team/types";
@@ -53,6 +54,8 @@ export type InjuryKind = "knock" | "minor" | "major";
 
 export interface Injury {
 	kind: InjuryKind;
+	/** Where it happened. Absent on an injury restored from before sites existed. */
+	site?: InjurySiteId;
 	/** Matches still to miss; a knock has 0 and plays through `knocks`. */
 	matchesOut: number;
 	/** Multiplicative composite penalties while playing hurt; deleted at full recovery. */
@@ -120,6 +123,12 @@ export interface PlayerCareer {
 	contract?: Contract;
 	/** Hidden development scalar drawn once at creation. */
 	growth: number;
+	/**
+	 * 0..1; what the body remembers of past injuries. Rises with every knock
+	 * and decays over the summer. Absent is a clean bill of health and
+	 * reproduces the hazard from before the model carried anything forward.
+	 */
+	fragility?: number;
 	draft?: DraftOrigin;
 	injury?: Injury;
 	suspension?: Suspension;
