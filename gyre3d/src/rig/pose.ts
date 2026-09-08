@@ -75,6 +75,15 @@ export interface PoseInput {
 	 * frame by frame the athlete squares up and pumps their arms for two frames in the
 	 * middle of the one movement a slide exists to make. */
 	posture?: Posture;
+	/** What is pressing on the body, from `soft/crowd.ts`. `left` and `right` are how
+	 * crowded each side is, 0 to 1: a neighbour, a wall or a hand in the arc of that arm's
+	 * swing, which draws the arm in toward the trunk rather than through whatever is
+	 * there. `yield` is a lean the trunk gives, in athlete space and metres of chest --
+	 * away from a body leaning on it, or off the line of a ball the engine sends through
+	 * it -- and it is taken standing as well as moving, because a body leaned on does
+	 * not have to be going anywhere to give. Absent is nothing pressing, and every term
+	 * keyed on it is an exact no-op at zero. */
+	crowd?: { left: number; right: number; yield: V };
 	/** Recorded foot targets, in athlete space. */
 	footTargets?: { point: V; pitch: number; yaw: number; roll?: number; contact: boolean;
 		/** Where the planner has this foot in its own cycle, [0,1) from its footfall. The
@@ -114,7 +123,7 @@ export interface Pose {
 }
 const mix = M.lerp;
 const smooth = (x: number) => x * x * (3 - 2 * x);
-const UP = new V(0, 1, 0), FORWARD = new V(0, 0, -1), RIGHT = new V(1, 0, 0);
+const UP = new V(0, 1, 0), FORWARD = new V(0, 0, -1), RIGHT = new V(1, 0, 0), ZERO_V = new V();
 /** Skull radius plus the ball's, with a little air. Anything closer is a collision. */
 const HEAD_CLEARANCE = .275;
 /** Skull radius plus half a hand. A blocker's far arm follows a ball across the athlete
@@ -532,9 +541,15 @@ export function solvePose(input: PoseInput): Pose {
 	// and braking is decelerating across their own chest, and reading that as a pitch
 	// would sit them down instead of banking them away from the stop.
 	const accel = input.accel?.clone().setY(0) ?? new V();
-	const leanPitch = M.clamp(Math.atan2(accel.dot(FORWARD), GRAVITY), -.30, .34) * moving;
+	// A yield is a lean the trunk is asked for in metres of chest, not in acceleration:
+	// .12 m over a .58 m torso is .2 rad, so the rate is 2.2 rad/m, and the bound is
+	// the same bound the acceleration lean has, because it is the same lean.
+	const give = input.crowd?.yield ?? ZERO_V;
+	const leanPitch = M.clamp(Math.atan2(accel.dot(FORWARD), GRAVITY), -.30, .34) * moving
+		+ M.clamp(give.dot(FORWARD) * 2.2, -.25, .25);
 	/** Positive is an acceleration to the athlete's right, which drops the right side. */
-	const bank = M.clamp(Math.atan2(accel.dot(RIGHT), GRAVITY), -.34, .34) * moving;
+	const bank = M.clamp(Math.atan2(accel.dot(RIGHT), GRAVITY), -.34, .34) * moving
+		+ M.clamp(give.dot(RIGHT) * 2.2, -.25, .25);
 
 	// How far into a gather the athlete is, as the trunk and the arms see it. The engine
 	// ramps where the BALL is over the gather, and the rig used to take the reach at full
@@ -1509,9 +1524,14 @@ export function solvePose(input: PoseInput): Pose {
 		// reaching for a door handle, and it is eight degrees above the horizontal that
 		// the whole leap was built on.
 		const leading = sign === carrySide(input.id);
+		// Something in the arc of this arm's swing -- a neighbour's ribs, the coping, a
+		// hand. The swing shortens and the arm comes in against the trunk by however
+		// crowded the side is, and nothing else about the arm changes: a leap's arms
+		// still go up, a guard's hands still come forward. Zero is the swing it was.
+		const crowded = M.clamp(sign > 0 ? input.crowd?.right ?? 0 : input.crowd?.left ?? 0, 0, 1);
 		const swing = armSwing(sign, chestQuat, shoulder,
-			mix(flex + mix(.12, 0, moving), .60, guard) + mix(0, leading ? 2.58 : 2.26, reachUp) + breath * .014,
-			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .56, guard) - cross + mix(0, .15, reachUp) + breath * .010,
+			mix(flex + mix(.12, 0, moving), .60, guard) * mix(1, .55, crowded) + mix(0, leading ? 2.58 : 2.26, reachUp) + breath * .014,
+			mix(mix(.205 * mix(.84, 1.18, carriage), mix(.165, .150, run), moving), .56, guard) * mix(1, .35, crowded) - cross - crowded * .08 + mix(0, .15, reachUp) + breath * .010,
 			mix(.05, .24, run), mix(mix(bend, 1.30, guard), leading ? .30 : .46, reachUp));
 		let target = swing.hand, pole2 = swing.elbow.clone().sub(shoulder);
 		// Which way is out, for the pole solver to lean on. See `poleToward`.
@@ -1715,6 +1735,13 @@ export function solvePose(input: PoseInput): Pose {
 		// hand that was moving perfectly smoothly. An arm at full reach keeps a few
 		// degrees of elbow anyway; a locked one is hyperextension. Nine millimetres of
 		// hand buys five centimetres of elbow offset, which is enough to decide a plane.
+		// Crowded, the arm comes in against the trunk: the hand target and the elbow's
+		// pole both move inboard, so the whole arm folds in rather than the hand alone
+		// turning on an elbow still out where the neighbour is. Untouched at zero.
+		if (crowded > 0) {
+			target = target.clone().addScaledVector(outboard, -crowded * .12);
+			pole2 = pole2.clone().addScaledVector(outboard, -crowded * .45);
+		}
 		const span = target.distanceTo(shoulder);
 		if (span > ARM_REACH - ARM_BAND) target = shoulder.clone().addScaledVector(
 			target.clone().sub(shoulder).divideScalar(Math.max(span, 1e-9)), softCap(span, ARM_REACH, ARM_BAND));
