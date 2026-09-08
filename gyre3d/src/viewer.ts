@@ -6,6 +6,8 @@ import { Athlete } from "./athlete";
 import { kitFor } from "./kit";
 import { toWorld } from "./playback";
 import { BALL_DIAMETER_M, KEEP_RADIUS_M, KEEP_ROOF_HEIGHT_M } from "../../src/geometry/constants";
+import { BallSurface } from "./soft/deform";
+import { SoftWorld } from "./soft/world";
 import { CAMERA_LABELS, Director, chaseHeadingOf, frameShot, sceneOf, subjectOf } from "./camera";
 import type { CameraMode, DirectorStyle, ReplayRequest, Shot } from "./camera";
 import type { MatchEvent, MatchSnapshot, MatchSpec } from "./match";
@@ -87,6 +89,11 @@ export class Viewer {
 	numbers = false;
 	guide = false;
 	showTrail = true;
+	/** The soft pass: the ball as a spring, flesh with inertia, bodies that yield to and
+	 * dent each other. Off, every vertex is where the rig put it. See `soft/world.ts`. */
+	softBody = true;
+	private world = new SoftWorld();
+	private ballSurface: BallSurface;
 	onSelect: (id: string) => void = () => {};
 	onContextLost: () => void = () => {};
 	constructor(private element: HTMLElement, tier?: RenderTier) {
@@ -112,6 +119,7 @@ export class Viewer {
 		// chase a frame budget would cost more than it saved and would pop on screen.
 		this.arena = createArena(this.scene, startingTier === "plain" ? "lean" : "full");
 		this.ball = mesh(new T.SphereGeometry(BALL_DIAMETER_M / 2, 24, 16), material(0xfffce6, { roughness: 0.3, metalness: 0.05, emissive: 0x8c8452, emissiveIntensity: 0.45, envMapIntensity: 1.1 }), this.scene);
+		this.ballSurface = new BallSurface(this.ball.geometry);
 		this.ballMarker = mesh(new T.RingGeometry(0.14, 0.21, 32), new T.MeshBasicMaterial({ color: 0xffed9c, transparent: true, opacity: 0.7, side: T.DoubleSide }), this.scene); this.ballMarker.rotation.x = -Math.PI / 2;
 		this.trail = new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial({ color: 0xffe5a5, transparent: true, opacity: 0.55 })); this.scene.add(this.trail);
 		this.camera.position.set(36, 29, 40);
@@ -175,6 +183,7 @@ export class Viewer {
 		this.setArena(normalizeArena(spec.arena));
 		for (const athlete of this.athletes.values()) { this.scene.remove(athlete.root); disposeObject(athlete.root); }
 		this.athletes.clear(); this.trails.live = { points: [], last: -1 }; this.trails.inset = { points: [], last: -1 }; this.trailPass = null; this.selected = null;
+		this.world.reset("live"); this.world.reset("inset");
 		this.director = new Director(this.director.style); this.pendingCut = true;
 		this.arena.setOccasion(spec.occasion ?? "regular");
 		// A league request carries no shirt numbers -- only the exhibition builder stamps
@@ -251,7 +260,10 @@ export class Viewer {
 	private bind(snapshot: MatchSnapshot, pass: BindPass) {
 		this.arena.keep.rotation.y = -snapshot.heading * Math.PI / 180;
 		this.arena.guide.visible = this.guide; this.arena.cone.rotation.z = -snapshot.heading * Math.PI / 180;
-		for (const p of snapshot.players) this.athletes.get(p.id)?.update(p, snapshot, p.id === this.selected, this.numbers);
+		// Crowding is read off the published positions before any pose is solved, so
+		// the solve and the soft pass after it are one frame with no lag between them.
+		const crowd = this.softBody ? this.world.crowd(snapshot) : null;
+		for (const p of snapshot.players) this.athletes.get(p.id)?.update(p, snapshot, p.id === this.selected, this.numbers, crowd?.get(p.id));
 		this.ball.visible = snapshot.ball.visible && !!snapshot.ball.pos; this.ballMarker.visible = this.ball.visible;
 		if (snapshot.ball.pos) {
 			// The engine's held-ball point is a possession record on the carrier's own axis,
@@ -264,6 +276,14 @@ export class Viewer {
 			this.ball.position.set(...toWorld(snapshot.ball.pos, snapshot.ball.height)).add(shift);
 			this.ballMarker.position.set(...toWorld(snapshot.ball.pos, 0.065)).setX(this.ball.position.x).setZ(this.ball.position.z);
 		}
+		// The soft pass: every body has posed and the ball is placed, so the capsules,
+		// the contacts and the dents can all be read off this frame and nothing else.
+		if (this.softBody) {
+			const holder = snapshot.ball.carrier;
+			const soft = this.world.frame(snapshot, pass, this.athletes.values(), this.ball.visible ? this.ball.position : null, this.ball.visible ? holder : null);
+			for (const athlete of this.athletes.values()) { const frame = soft.frames.get(athlete.id); if (frame && athlete.visible) athlete.deform(frame); }
+			this.ballSurface.apply(soft.squash, soft.ballColliders, this.ball.position);
+		} else this.ballSurface.restore();
 		const trail = this.trails[pass];
 		if (snapshot.elapsedSec < trail.last || snapshot.elapsedSec - trail.last > 1) trail.points = [];
 		let moved = this.trailPass !== pass;

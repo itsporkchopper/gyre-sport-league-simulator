@@ -122,6 +122,8 @@ try {
 	await page.getByLabel("Slow-motion replay packages after scores").check();
 	await page.getByLabel("Athlete numbers").check();
 	await page.getByLabel("Arena markings and shooting guide").check();
+	await page.getByLabel("Soft bodies").uncheck();
+	await page.getByLabel("Soft bodies").check();
 	await page.getByRole("button", { name: "Enable arena sound" }).click();
 	await page.getByRole("button", { name: "Mute arena sound" }).waitFor();
 	await page.getByRole("button", { name: "Mute arena sound" }).click();
@@ -231,6 +233,13 @@ try {
 	assert.match(await noGraphics.locator("#error-message").innerText(), /WebGL 2/);
 	record("Unavailable WebGL shows an actionable error instead of an empty screen");
 	await noGraphics.close();
+	const rigid = await browser.newPage();
+	rigid.on("pageerror", error => errors.push(error.message));
+	await rigid.goto(`${BROADCAST}&soft=0`);
+	await rigid.getByRole("button", { name: "Watch the match" }).waitFor();
+	assert.equal(await rigid.locator("#soft").isChecked(), false, "?soft=0 must pin the soft pass off and say so in the settings");
+	await rigid.close();
+	record("The soft pass is a setting, and ?soft=0 pins it off for a harness");
 	assert.deepEqual(errors, []);
 	record("No browser exceptions or console errors");
 	await writeFile(new URL("verification.json", output), JSON.stringify({ checks, score, phases: [...phases], errors }, null, 2));

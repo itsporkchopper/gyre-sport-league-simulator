@@ -6,14 +6,23 @@ import type { MatchSnapshot } from "./match";
 import type { MotionSample } from "./rig/motion";
 import { PlayerModel } from "./rig/model";
 import type { Kit } from "./kit";
+import type { CrowdInput } from "./soft/crowd";
+import type { SoftBody, SoftFrame } from "./soft/world";
 
-export class Athlete {
+export class Athlete implements SoftBody {
  root = new T.Group();
  readonly model: PlayerModel;
  private number: T.Sprite;
  private marker: T.Mesh;
  /** World-space offset from the engine's ball point to where this athlete holds it. */
  ballShift: T.Vector3 | null = null;
+ /** The body as `soft/world.ts` sees it: where the root is, which way it turns, the
+  * pose it solved, and the soft pass it takes after every athlete has posed. */
+ get position(): T.Vector3 { return this.root.position; }
+ get yaw(): number { return this.root.rotation.y; }
+ get visible(): boolean { return this.root.visible; }
+ get pose() { return this.model.pose; }
+ deform(soft: SoftFrame) { this.model.deform(soft); }
  constructor(readonly id: string, kit: Kit, number: number) {
   this.model = new PlayerModel(kit, number); this.root.add(this.model.root);
   // The floating number is the club's, not the side's: two salmon-and-blue sprites
@@ -22,7 +31,7 @@ export class Athlete {
   this.marker = mesh(new T.RingGeometry(.38, .44, 40), new T.MeshBasicMaterial({ color: 0xffe49d, side: T.DoubleSide }), this.root, [0, .04, 0]); this.marker.rotation.x = -Math.PI / 2;
   this.root.userData.playerId = id;
  }
- update(p: MatchSnapshot["players"][number], snapshot: MatchSnapshot & { motion?: MotionSample }, selected: boolean, numbers: boolean) {
+ update(p: MatchSnapshot["players"][number], snapshot: MatchSnapshot & { motion?: MotionSample }, selected: boolean, numbers: boolean, crowd?: CrowdInput) {
   this.root.visible = p.visible;
   const motion = snapshot.motion?.[p.id];
   const facing = motion?.facing ?? p.facing;
@@ -83,6 +92,9 @@ export class Athlete {
    // How tired, as the body shows it: the fatigue speed cap already reaches the picture
    // through the gait, and this is what a tired athlete does that a slow one does not.
    fatigue: p.fatigue,
+   // What is pressing on the body -- a neighbour, the coping, a ball on its line --
+   // from `soft/crowd.ts`. Absent when the soft pass is off, which is the pose it was.
+   crowd,
    footTargets: motion?.feet.map(foot=>({point:new T.Vector3(...foot.point).sub(this.root.position).applyQuaternion(inverse),contact:foot.contact,pitch:foot.pitch,roll:foot.roll,yaw:(facing-foot.yaw)*Math.PI/180,phase:foot.phase})),
   }, p.isWarden);
   // Where the drawn ball has to go to stay in the hands that hold it. The engine's own
