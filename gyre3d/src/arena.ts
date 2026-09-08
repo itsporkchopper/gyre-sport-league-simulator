@@ -121,7 +121,8 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full", arenaI
 		sign.rotation.set(-Math.PI / 2, 0, -angle);
 	}
 	let updateVenue = (_elapsedSec: number) => {};
-	const scenery = cosmic ? loadCosmicIsland(arena) : city ? loadTimesSquare(arena) : null;
+	const cosmicScenery = cosmic ? loadCosmicIsland(arena) : null;
+	const scenery = cosmicScenery ?? (city ? loadTimesSquare(arena) : null);
 	if (outdoor) {
 		// Close the narrow gap between the live coping and the Blender promenade.
 		floorRing(arena, 18.32, 18.86, material(0x293e57), 0);
@@ -345,6 +346,7 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full", arenaI
 			// The Halo's lit sector is not decoration -- it reads against the Window --
 			// so nothing here touches it. Only the boards move.
 			updateVenue(elapsedSec);
+			cosmicScenery?.update(elapsedSec);
 			// The fascia runs the other way: two boards scrolling in step would read
 			// as one long strip wrapped twice rather than as two separate rings.
 			// The crowd's own breath, driven off the same clock and posed on the GPU.

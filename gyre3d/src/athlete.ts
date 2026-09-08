@@ -83,7 +83,7 @@ export class Athlete {
    // How tired, as the body shows it: the fatigue speed cap already reaches the picture
    // through the gait, and this is what a tired athlete does that a slow one does not.
    fatigue: p.fatigue,
-   footTargets: motion?.feet.map(foot=>({point:new T.Vector3(...foot.point).sub(this.root.position).applyQuaternion(inverse),contact:foot.contact,pitch:foot.pitch,roll:foot.roll,yaw:(facing-foot.yaw)*Math.PI/180})),
+   footTargets: motion?.feet.map(foot=>({point:new T.Vector3(...foot.point).sub(this.root.position).applyQuaternion(inverse),contact:foot.contact,pitch:foot.pitch,roll:foot.roll,yaw:(facing-foot.yaw)*Math.PI/180,phase:foot.phase})),
   }, p.isWarden);
   // Where the drawn ball has to go to stay in the hands that hold it. The engine's own
   // point is a possession record; see `rig/carry.ts`. A release keeps the shift for the

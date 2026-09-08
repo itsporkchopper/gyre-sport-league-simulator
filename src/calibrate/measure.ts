@@ -28,6 +28,10 @@ export interface Descriptives {
 	stillShotConversion: number | null;
 	dismissalsPerMatch: number;
 	ticksPerMatch: number;
+	looseBallsPerMatch: number;
+	releasesPerMatch: number;
+	shotsPerPossession: number | null;
+	passesPerShot: number | null;
 	methods: Record<string, number>;
 }
 
@@ -53,6 +57,10 @@ export const describe = (samples: readonly MatchSample[]): Descriptives => {
 		stillShotConversion: ratio(sum((s) => s.stillShotMade), sum((s) => s.stillShotAttempts)),
 		dismissalsPerMatch: sum((s) => s.dismissals) / m,
 		ticksPerMatch: sum((s) => s.ticks) / m,
+		looseBallsPerMatch: sum((s) => s.looseBalls) / m,
+		releasesPerMatch: sum((s) => s.releases) / m,
+		shotsPerPossession: ratio(sum((s) => s.shots1 + s.shots2), sum((s) => s.possessions)),
+		passesPerShot: ratio(sum((s) => s.passes), sum((s) => s.shots1 + s.shots2)),
 		methods,
 	};
 };
@@ -68,6 +76,8 @@ const LIVENESS_OF: Readonly<Record<LivenessKey, (s: MatchSample) => number>> = {
 	intercepts: (s) => s.intercepts,
 	strips: (s) => s.strips,
 	"Warden blocks": (s) => s.wardenBlocks,
+	"loose balls": (s) => s.looseBalls,
+	releases: (s) => s.releases,
 	"one-point makes": (s) => s.scores1,
 	"two-point makes": (s) => s.scores2,
 	"Still Shot attempts": (s) => s.stillShotAttempts,
@@ -107,6 +117,8 @@ export const measure = (samples: readonly MatchSample[], targets: MatchTargets =
 		evaluateBand("home win share", n ? samples.filter((s) => s.homePts > s.awayPts).length / m : null, targets.homeWinShare, "%", "1 no home end"),
 		evaluateBand("margin sd", n > 1 ? sd(margins) : null, targets.marginSd, "", "measured"),
 		evaluateBand("stronger roster win share", ratio(strongerWins, gapped.length), targets.strongerRosterWinShare, "%", "talent respect"),
+		evaluateBand("shots per possession", ratio(sum((s) => s.shots1 + s.shots2), sum((s) => s.possessions)), targets.shotsPerPossession, "", "sanity: attempt volume"),
+		evaluateBand("passes per shot", ratio(sum((s) => s.passes), sum((s) => s.shots1 + s.shots2)), targets.passesPerShot, "", "sanity: attempt volume"),
 		evaluateBand("sudden turn rate", n ? samples.filter((s) => s.method !== "regulation").length / m : null, targets.suddenTurnRate, "%", "sanity"),
 		evaluateBand("turns per match (max)", n ? samples.reduce((acc, s) => (s.turns > acc ? s.turns : acc), 0) : null, targets.terminationTurns, "", "termination"),
 	];

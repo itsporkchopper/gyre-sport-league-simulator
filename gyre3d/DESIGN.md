@@ -99,7 +99,8 @@ The user requested a premium real-life television broadcast presentation. The ar
   story under one of four styles, cuts with television grammar (holds,
   hysteresis, no jump cuts, freshness), queues urgent event plays in priority
   order and requests slow-motion replay packages after scores that the host
-  plays from the buffer while the live clock holds. Deterministic in its inputs.
+  runs from the buffer in a picture-in-picture window, over a live feed that
+  keeps covering the match. Deterministic in its inputs.
 - Pause/play, speed, restart, progress, bounded two-minute instant replay,
   return to latest play, jump forward, and final result/export.
 - Scores, Turn and match clock, direction, possession, event feed, team stats,

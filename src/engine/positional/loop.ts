@@ -691,6 +691,7 @@ export class MatchLoop {
 				return;
 			case "releaseRecover":
 				this.sink.emit({ kind: "release", side: c.side, player: c.id });
+				if (this.tel) this.tel.releases += 1;
 				s.ball = {
 					kind: "flight", purpose: "recover", by: c.id, side: c.side,
 					from: { ...c.pos }, to: { ...c.pos }, releaseT: s.t, arriveT: s.t + 0.85,
@@ -1109,6 +1110,7 @@ export class MatchLoop {
 		} else {
 			const pp = polarOf(picker.pos);
 			this.sink.emit({ kind: "catch", side: picker.side, player: picker.id, radiusM: pp.r, bearing: pp.bearing, loose: true });
+			if (this.tel) this.tel.looseBalls += 1;
 			if (b.origin === "drop" && b.lastTouch !== "" && b.lastTouchSide !== picker.side) {
 				const loser = player(s, b.lastTouch);
 				this.sink.emit({ kind: "turnover", side: loser.side, player: loser.id, cause: "intercept", by: picker.id });

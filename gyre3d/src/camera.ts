@@ -10,8 +10,9 @@
  * streaks, tension, tempo), scores every angle each frame under a chosen style,
  * and cuts only when broadcast grammar allows (minimum holds, hysteresis, no
  * jump cuts between close-ups). Events queue urgent plays and, after a score, a
- * slow-motion replay package the host plays from the buffer. It contains no
- * renderer code, so it runs and is tested on plain Node.
+ * slow-motion replay package the host runs in the picture-in-picture window while
+ * the live feed keeps covering. It contains no renderer code, so it runs and is
+ * tested on plain Node.
  */
 import type { MatchEvent, MatchSnapshot } from "./match";
 import type { ArenaId } from "./arenas/catalog";
@@ -242,8 +243,14 @@ export const DIRECTOR_STYLE_LABELS: Record<DirectorStyle, string> = {
 	action: "Action · tight, fast, on the ball",
 };
 
-/** A replay package the director asks the host to play: buffered frames, slowed, from a fresh angle. */
-export interface ReplayRequest { from: number; to: number; speed: number; shot: Shot; label: string }
+/**
+ * A replay package the director asks the host to play: buffered frames, slowed, from
+ * a fresh angle, in the picture-in-picture window. It is not a cut -- the live feed
+ * carries on covering the match underneath it -- which is why the package names its
+ * own subject: the inset frames the athlete the moment was about, whoever the live
+ * lens has moved on to.
+ */
+export interface ReplayRequest { from: number; to: number; speed: number; shot: Shot; focusId: string | null; label: string }
 export interface DirectorInput {
 	snapshot: MatchSnapshot;
 	events: readonly MatchEvent[];
@@ -394,7 +401,8 @@ export function analyse(snapshot: MatchSnapshot, scene: SceneInfo): Situation {
  * scores each angle for how well it would serve the moment (its standing weight under the chosen
  * style, situational bonuses, freshness, continuity) and cuts only when a challenger beats the
  * current shot by the style's margin after the shot's minimum hold. Events queue urgent plays
- * (a score runs Window cam, the scorer, then a slow-motion replay package) that override the
+ * (a score runs Window cam, the scorer, then the reaction, with a slow-motion replay package
+ * riding that reaction in the inset) that override the
  * scoring while they run. Every decision is a pure function of the input sequence, so the same
  * replay produces the same cuts.
  */
@@ -508,19 +516,22 @@ export class Director {
 		const visible = (id: string) => snapshot.players.some(p => p.id === id && p.visible);
 		switch (event.kind) {
 			case "score": {
-				// The ball is inside the Keep: the Window sees it pass, then the scorer, then the moment again slowed from a new angle.
+				// The ball is inside the Keep: the Window sees it pass, then the scorer, then the
+				// reaction -- and over that reaction the moment runs again, slowed, from a fresh
+				// angle, in the inset. The package rides a live play rather than replacing one:
+				// a broadcast does not stop showing the match in order to show a replay.
 				const points = event.points === 2 ? "two points" : "one point";
-				const plays: Play[] = [
-					{ shot: "window", focusId: event.player, duration: 1.8, label: "Window cam · score", priority: 4 },
-					{ shot: "player", focusId: event.player, duration: this.style === "tactical" ? 1.4 : 2.4, label: `Scorer · ${points}${this.story.streak >= 3 ? " · on a run" : ""}`, priority: 4 },
-				];
+				const reaction: Play = { shot: this.style === "tactical" ? "tactical" : "telephoto", focusId: null, duration: 1.6, label: this.style === "tactical" ? "Tactical camera" : "Long lens · reaction", priority: 4 };
 				const scoreT = event.elapsedSec ?? t;
 				if (input.allowReplay && style.replays && snapshot.phase !== "finished") {
 					const angle = style.replayAngles[this.replayTurn++ % style.replayAngles.length]!;
-					const request: ReplayRequest = { from: Math.max(0, scoreT - 3.2), to: scoreT + 0.6, speed: 0.5, shot: angle, label: `Replay · ${CAMERA_LABELS[angle]}` };
-					plays.push({ shot: angle, focusId: event.player, duration: (request.to - request.from) / request.speed, label: request.label, priority: 4, replay: request });
-				} else plays.push({ shot: this.style === "tactical" ? "tactical" : "telephoto", focusId: null, duration: 1.6, label: this.style === "tactical" ? "Tactical camera" : "Long lens · reaction", priority: 4 });
-				this.enqueue(plays, t);
+					reaction.replay = { from: Math.max(0, scoreT - 3.2), to: scoreT + 0.6, speed: 0.5, shot: angle, focusId: event.player, label: `Replay · ${CAMERA_LABELS[angle]}` };
+				}
+				this.enqueue([
+					{ shot: "window", focusId: event.player, duration: 1.8, label: "Window cam · score", priority: 4 },
+					{ shot: "player", focusId: event.player, duration: this.style === "tactical" ? 1.4 : 2.4, label: `Scorer · ${points}${this.story.streak >= 3 ? " · on a run" : ""}`, priority: 4 },
+					reaction,
+				], t);
 				return;
 			}
 			case "shot":

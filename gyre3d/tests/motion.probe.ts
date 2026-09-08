@@ -19,6 +19,11 @@
  *               full extension has a knee whose bend plane is decided by rounding, and
  *               the correction that puts it there arrives in one frame.
  *  - PLANT      how far the solver moves a foot the planner put on the floor.
+ *  - MATCH      the stride on a real match floor, through the broadcast's own path:
+ *               how far apart the two feet's cycle phases sit while running, and how
+ *               even consecutive steps are. The lab's clips are one athlete on a
+ *               planned path; the floor is fourteen starting, stopping and turning,
+ *               and a gallop that no clip shows is plain here.
  *
  * `node --run probe:motion` for the sheet; the numbers are written to
  * `artifacts/motion-probe.txt` as well, so two runs can be diffed.
@@ -31,6 +36,8 @@ import { sampleScenario, SCENARIOS } from "../src/playerlab/scenarios";
 import { CLIPS, clipDuration, sampleClip } from "../src/playerlab/clips";
 import { gaitProfile } from "../src/rig/gait";
 import { RIG } from "../src/rig/dimensions";
+import { makeMatch, openMatch } from "../src/match";
+import { ReplayBuffer } from "../src/playback";
 
 const LEG = RIG.thigh + RIG.shin - .002, SWING_REACH = LEG * .99;
 const HZ = 120, START = 90, END = 8 * HZ;
@@ -183,6 +190,43 @@ it("motion probe", () => {
 		for (let i = 0; i < 2; i++) for (const a of arc) for (const b of arc) hand = Math.max(hand, a.hands[i]!.distanceTo(b.hands[i]!));
 		const rise = Math.max(...arc.map(p => p.shoulders[1]!.y - p.chest.y));
 		say(`${pad(fatigue.toFixed(2), 7)} | ${lean[0].toFixed(1)}..${lean[1].toFixed(1)} | ${hip[0].toFixed(3)}..${hip[1].toFixed(3)} | ${hand.toFixed(3)} | ${head.toFixed(3)} | ${(rise * 1000).toFixed(1)}`);
+	}
+
+	say("");
+	say("== MATCH  the stride on a real floor: feet's phase separation while running, and step evenness ==");
+	{
+		// Ninety seconds of a real match through the broadcast's path: 20 Hz snapshots into
+		// the replay buffer, the track interpolated at 60 Hz. "Running" is above 2.2 m/s and
+		// not in a leap. Half a cycle apart is a stride; anything else is a gallop, and
+		// nought is a two-footed hop.
+		const match = openMatch(makeMatch("motion-probe", 300)), buffer = new ReplayBuffer(100000);
+		const snapshots = [];
+		for (let t = 0; t < 90;) { t = Math.round((t + .05) * 1000) / 1000; const f = match.advanceTo(t); snapshots.push(f.snapshot); if (f.result) break; }
+		buffer.append(snapshots);
+		const bins = new Array(10).fill(0), before = new Map<string, boolean[]>(), falls = new Map<string, number[]>();
+		let running = 0;
+		for (let i = 0; i < 90 * 60; i++) {
+			const s = buffer.sample(i / 60);
+			if (!s?.motion) continue;
+			for (const p of s.players) {
+				const m = s.motion[p.id];
+				if (!m || !p.visible) continue;
+				const contacts = m.feet.map(f => f.contact), was = before.get(p.id);
+				before.set(p.id, contacts);
+				if (m.speed <= 2.2 || m.airborne) continue;
+				running++;
+				bins[Math.min(9, Math.floor((((m.feet[1]!.phase - m.feet[0]!.phase) % 1 + 1) % 1) * 10))]++;
+				if (was) for (let k = 0; k < 2; k++) if (contacts[k] && !was[k]) { if (!falls.has(p.id)) falls.set(p.id, []); falls.get(p.id)!.push(i / 60); }
+			}
+		}
+		const ratios: number[] = [];
+		for (const steps of falls.values()) for (let j = 2; j < steps.length; j++) {
+			const a = steps[j - 1]! - steps[j - 2]!, b = steps[j]! - steps[j - 1]!;
+			if (a > .1 && b > .1 && a < .6 && b < .6) ratios.push(Math.max(a, b) / Math.min(a, b));
+		}
+		ratios.sort((x, y) => x - y);
+		say(`running samples ${running}; feet apart by tenths of a cycle: ` + bins.map((n, i) => `${(i / 10).toFixed(1)}:${(100 * n / Math.max(1, running)).toFixed(0)}%`).join(" "));
+		say(`consecutive steps ${ratios.length}; duration ratio median ${ratios[ratios.length >> 1]?.toFixed(2)}  p90 ${ratios[Math.floor(ratios.length * .9)]?.toFixed(2)}  share over 1.3x ${(100 * ratios.filter(r => r > 1.3).length / Math.max(1, ratios.length)).toFixed(0)}%`);
 	}
 
 	const text = lines.join("\n") + "\n";

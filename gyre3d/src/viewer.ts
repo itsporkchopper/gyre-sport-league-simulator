@@ -15,22 +15,21 @@ import { RenderPipeline, defaultRenderTier } from "./render/pipeline";
 import { disposeObject } from "./render/dispose";
 import { arenaName, normalizeArena } from "./arenas/catalog";
 import type { ArenaId } from "./arenas/catalog";
-import type { RenderTier } from "./render/pipeline";
+import type { InsetRect, RenderTier } from "./render/pipeline";
 
 export type { CameraMode, DirectorStyle, ReplayRequest, Shot };
-export type { RenderTier };
+export type { InsetRect, RenderTier };
 export { RENDER_TIERS, RENDER_TIER_LABELS } from "./render/pipeline";
 const ZERO = new T.Vector3();
+/** Which pass of the frame the scene is being bound for: the live feed, or the replay inset. */
+type BindPass = "live" | "inset";
 /** What the director needs beyond the snapshot: the event history, the replay state and what the host can do. */
 export interface RenderContext {
 	events?: readonly MatchEvent[];
 	/** The viewer has rewound; the director covers from replay angles. */
 	replay?: boolean;
-	/** The host can play a slow-motion replay package right now. */
+	/** The host can open a slow-motion replay package in the picture-in-picture window right now. */
 	allowReplay?: boolean;
-	/** The host is playing a replay package: frame this shot and leave the director's timeline alone. */
-	forcedShot?: Shot;
-	forcedLabel?: string;
 }
 export class Viewer {
 	private scene = new T.Scene();
@@ -44,8 +43,16 @@ export class Viewer {
 	private ball: T.Mesh;
 	private ballMarker: T.Mesh;
 	private trail: T.Line;
-	private trailPoints: T.Vector3[] = [];
-	private lastTrailTime = -1;
+	/**
+	 * The ball trail is a history rather than a reading of one frame, so it cannot be
+	 * rebuilt from the snapshot the way everything else in `bind` is. Each pass keeps
+	 * its own: the live feed and the replay running in the inset are at different
+	 * points in the match, and one list shared between them would be wiped on every
+	 * cut across that gap and neither would ever draw.
+	 */
+	private trails: Record<BindPass, { points: T.Vector3[]; last: number }> = { live: { points: [], last: -1 }, inset: { points: [], last: -1 } };
+	/** Which pass the trail geometry currently holds; a swap has to rebuild it. */
+	private trailPass: BindPass | null = null;
 	private resize: ResizeObserver;
 	private target = new T.Vector3();
 	private ray = new T.Raycaster();
@@ -59,13 +66,21 @@ export class Viewer {
 	private lastShot: Shot | null = null;
 	private lastFocus: string | null = null;
 	/** The chase camera's look bearing, eased across frames so a turning subject does not swing the lens. */
-	private chaseHeading = Number.NaN;
+	private chase = { heading: Number.NaN };
+	/** The inset carries its own bearing, so opening a chase replay does not drag the live lens with it. */
+	private insetChase = { heading: Number.NaN };
+	/** Wall-clock seconds since the last live frame, so the inset eases on the same beat. */
+	private frameDt = 0;
+	/** The replay package on air in the picture-in-picture window; null whenever it is closed. */
+	private inset: (ReplayRequest & { cut: boolean }) | null = null;
+	private insetCamera = new T.PerspectiveCamera(40, 16 / 9, 0.1, 160);
+	private insetTarget = new T.Vector3();
 	mode: CameraMode = "auto";
 	/** The shot currently on air and its label, for the on-air note. */
 	shot: Shot = "broadcast";
 	shotLabel: string = CAMERA_LABELS.auto;
 	selected: string | null = null;
-	/** The director asked for a slow-motion replay package; the host decides whether to play it. */
+	/** The director asked for a slow-motion replay package; the host decides whether to open the inset on it. */
 	onReplay: (request: ReplayRequest) => void = () => {};
 	get directorStyle(): DirectorStyle { return this.director.style; }
 	set directorStyle(style: DirectorStyle) { this.director.style = style; }
@@ -159,7 +174,7 @@ export class Viewer {
 	setMatch(spec: MatchSpec) {
 		this.setArena(normalizeArena(spec.arena));
 		for (const athlete of this.athletes.values()) { this.scene.remove(athlete.root); disposeObject(athlete.root); }
-		this.athletes.clear(); this.trailPoints = []; this.selected = null;
+		this.athletes.clear(); this.trails.live = { points: [], last: -1 }; this.trails.inset = { points: [], last: -1 }; this.trailPass = null; this.selected = null;
 		this.director = new Director(this.director.style); this.pendingCut = true;
 		this.arena.setOccasion(spec.occasion ?? "regular");
 		// A league request carries no shirt numbers -- only the exhibition builder stamps
@@ -183,10 +198,7 @@ export class Viewer {
 	/** Resolve the shot on air, then either cut to its framing or ease toward it. */
 	private direct(snapshot: MatchSnapshot, dt: number, context: RenderContext) {
 		let shot: Shot, focus: string | null, cut = this.pendingCut;
-		if (context.forcedShot) {
-			shot = context.forcedShot; focus = this.selected;
-			this.shotLabel = context.forcedLabel ?? CAMERA_LABELS[shot];
-		} else if (this.mode === "auto") {
+		if (this.mode === "auto") {
 			const decision = this.director.update({ snapshot, events: context.events ?? [], replay: !!context.replay, selected: this.selected, allowReplay: !!context.allowReplay });
 			shot = decision.shot; focus = decision.focusId ?? this.selected; cut ||= decision.cut;
 			this.shotLabel = `${CAMERA_LABELS.auto} · ${decision.label}`;
@@ -197,38 +209,46 @@ export class Viewer {
 		}
 		if (shot !== this.lastShot) cut = true;
 		this.lastShot = shot; this.lastFocus = focus; this.pendingCut = false; this.shot = shot;
-		const scene = sceneOf(snapshot, this.camera.aspect < 1, focus);
+		this.place(this.camera, this.target, this.chase, shot, focus, snapshot, dt, cut);
+	}
+	/**
+	 * Put one camera on one shot. Framing is a pure function of the shot, the scene and
+	 * the arena, so the live lens and the inset's lens run the same code over their own
+	 * position, target and chase bearing; the two share the geometry and nothing else.
+	 */
+	private place(camera: T.PerspectiveCamera, target: T.Vector3, chase: { heading: number }, shot: Shot, focus: string | null, snapshot: MatchSnapshot, dt: number, cut: boolean) {
+		const scene = sceneOf(snapshot, camera.aspect < 1, focus);
 		if (shot === "chase") {
 			const subject = subjectOf(scene);
 			if (subject) {
 				const desired = chaseHeadingOf(subject);
-				if (cut || !Number.isFinite(this.chaseHeading)) this.chaseHeading = desired;
-				else { const delta = ((desired - this.chaseHeading + 540) % 360) - 180; this.chaseHeading += delta * (1 - Math.exp(-dt * 1.6)); }
-				scene.chaseHeading = this.chaseHeading;
+				if (cut || !Number.isFinite(chase.heading)) chase.heading = desired;
+				else { const delta = ((desired - chase.heading + 540) % 360) - 180; chase.heading += delta * (1 - Math.exp(-dt * 1.6)); }
+				scene.chaseHeading = chase.heading;
 			}
-		} else this.chaseHeading = Number.NaN;
+		} else chase.heading = Number.NaN;
 		const framing = frameShot(shot, scene, this.arenaId);
-		const position = new T.Vector3(...framing.position), target = new T.Vector3(...framing.target);
+		const position = new T.Vector3(...framing.position), look = new T.Vector3(...framing.target);
 		// No shot places the lens inside the Keep or under the court; this guards the eased path between two shots.
 		if (position.y < 0.3) position.y = 0.3;
 		const axial = Math.hypot(position.x, position.z), clearance = KEEP_RADIUS_M + 0.12;
 		if (axial < clearance && position.y < KEEP_ROOF_HEIGHT_M + 0.05) { const k = clearance / Math.max(axial, 0.001); position.x *= k; position.z *= k; }
-		if (cut) { this.camera.position.copy(position); this.target.copy(target); this.camera.fov = framing.fov; }
+		if (cut) { camera.position.copy(position); target.copy(look); camera.fov = framing.fov; }
 		else {
 			const smoothing = 1 - Math.exp(-dt * framing.stiffness);
-			this.target.lerp(target, smoothing); this.camera.position.lerp(position, smoothing);
-			this.camera.fov += (framing.fov - this.camera.fov) * smoothing;
+			target.lerp(look, smoothing); camera.position.lerp(position, smoothing);
+			camera.fov += (framing.fov - camera.fov) * smoothing;
 		}
-		this.camera.up.set(0, 1, 0); this.camera.lookAt(this.target); this.camera.updateProjectionMatrix();
+		camera.up.set(0, 1, 0); camera.lookAt(target); camera.updateProjectionMatrix();
 	}
-	render(snapshot: MatchSnapshot, now: number, context: RenderContext = {}) {
-		if (this.disposed) return;
-		const dt = Math.min(0.1, (now - this.lastTime) / 1000); this.lastTime = now;
-		// Presentation time, not match time: it must keep running while the match is
-		// paused or scrubbed, and it must never be read back into engine state.
-		this.clock += dt;
-		this.environment.update(this.clock);
-		this.arena.update(this.clock);
+	/**
+	 * Bind the whole scene to one observed frame: the Keep's heading, the bodies, the
+	 * ball and its trail. Everything but the trail is a pure function of the frame
+	 * handed in, which is what lets the scene be bound twice in a frame -- once live,
+	 * once for the replay running in the picture-in-picture window -- without either
+	 * pass carrying state into the other. Presentation only; nothing is written back.
+	 */
+	private bind(snapshot: MatchSnapshot, pass: BindPass) {
 		this.arena.keep.rotation.y = -snapshot.heading * Math.PI / 180;
 		this.arena.guide.visible = this.guide; this.arena.cone.rotation.z = -snapshot.heading * Math.PI / 180;
 		for (const p of snapshot.players) this.athletes.get(p.id)?.update(p, snapshot, p.id === this.selected, this.numbers);
@@ -244,18 +264,62 @@ export class Viewer {
 			this.ball.position.set(...toWorld(snapshot.ball.pos, snapshot.ball.height)).add(shift);
 			this.ballMarker.position.set(...toWorld(snapshot.ball.pos, 0.065)).setX(this.ball.position.x).setZ(this.ball.position.z);
 		}
-		if (snapshot.elapsedSec < this.lastTrailTime || snapshot.elapsedSec - this.lastTrailTime > 1) this.trailPoints = [];
-		if (snapshot.elapsedSec !== this.lastTrailTime) {
+		const trail = this.trails[pass];
+		if (snapshot.elapsedSec < trail.last || snapshot.elapsedSec - trail.last > 1) trail.points = [];
+		let moved = this.trailPass !== pass;
+		if (snapshot.elapsedSec !== trail.last) {
 			if (snapshot.ball.kind === "flight" && this.ball.visible) {
-				this.trailPoints.push(this.ball.position.clone()); if (this.trailPoints.length > 16) this.trailPoints.shift();
-			} else this.trailPoints = [];
-			this.trail.geometry.dispose(); this.trail.geometry = new T.BufferGeometry().setFromPoints(this.trailPoints);
-			this.lastTrailTime = snapshot.elapsedSec;
+				trail.points.push(this.ball.position.clone()); if (trail.points.length > 16) trail.points.shift();
+			} else trail.points = [];
+			trail.last = snapshot.elapsedSec; moved = true;
 		}
-		this.trail.visible = this.showTrail && this.trailPoints.length > 1;
+		if (moved) {
+			this.trail.geometry.dispose(); this.trail.geometry = new T.BufferGeometry().setFromPoints(trail.points);
+			this.trailPass = pass;
+		}
+		this.trail.visible = this.showTrail && trail.points.length > 1;
+	}
+	render(snapshot: MatchSnapshot, now: number, context: RenderContext = {}) {
+		if (this.disposed) return;
+		const dt = Math.min(0.1, (now - this.lastTime) / 1000); this.lastTime = now;
+		this.frameDt = dt;
+		// Presentation time, not match time: it must keep running while the match is
+		// paused or scrubbed, and it must never be read back into engine state.
+		this.clock += dt;
+		this.environment.update(this.clock);
+		this.arena.update(this.clock);
+		this.bind(snapshot, "live");
 		if (this.mode === "orbit") this.controls.update();
 		else this.direct(snapshot, dt, context);
 		this.pipeline.render(this.clock);
+	}
+	/**
+	 * Open the picture-in-picture window on a replay package. The live feed is not
+	 * touched: it stays on the match, at the live edge, at its own rate, while the
+	 * package runs slowed in the corner of the frame. The angle is the one the
+	 * director asked for and it is held for the length of the package, which is what
+	 * a replay is -- a second look from one camera, not a second show.
+	 */
+	openInset(request: ReplayRequest) {
+		this.inset = { ...request, cut: true };
+		this.insetChase.heading = Number.NaN;
+	}
+	closeInset() { this.inset = null; }
+	/**
+	 * The replay pass. The same scene is rebound to the frame the package is showing
+	 * and drawn again into a region of the canvas from the package's own camera. It
+	 * runs after the live frame so it lands on top of it; the scene is left standing
+	 * on the replay and is rebound to live at the top of the next frame.
+	 */
+	renderInset(snapshot: MatchSnapshot, rect: InsetRect) {
+		const inset = this.inset;
+		if (this.disposed || !inset || rect.width < 1 || rect.height < 1) return;
+		this.bind(snapshot, "inset");
+		this.insetCamera.aspect = rect.width / rect.height;
+		this.insetCamera.near = this.camera.near; this.insetCamera.far = this.camera.far;
+		this.place(this.insetCamera, this.insetTarget, this.insetChase, inset.shot, inset.focusId, snapshot, this.frameDt, inset.cut);
+		inset.cut = false;
+		this.pipeline.renderInset(this.insetCamera, rect);
 	}
 	dispose() {
 		this.disposed = true; this.resize.disconnect(); this.controls.dispose();

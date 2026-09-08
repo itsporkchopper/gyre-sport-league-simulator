@@ -345,3 +345,58 @@ ninety millimetres of elbow on its worst frame, and it is a folded arm's bend pl
 rather than any of the blends above. Anchoring a folded arm's pole to the athlete's own
 outboard fixes it and costs the throw and the sprint their elbow arcs, so it is not the
 answer either.
+
+## Sixth correction pass: the gallop and the hop (2026-09-08)
+
+Two things every runner on the floor did, both measured on the broadcast's own path
+(20 Hz snapshots through `ReplayBuffer`, `MotionTrack.interpolate` and `solvePose`)
+over ninety seconds of a real match, and both invisible to the pose sheet.
+
+**The gallop was the planner.** Each foot was timed off nothing but its own last
+footfall, so the two feet had no reason to be half a cycle apart, and whatever offset a
+standing start or an acceleration left between them was kept for good: a standing
+start lifts the second foot the instant the first one lands, and an acceleration
+shortens every stance against the pace the athlete has now while the swing already in
+the air keeps the length it was planned with. Measured over the match, 72% of
+consecutive running steps differed by more than a third in duration (median ratio
+1.67), the two feet's stride phases sat anywhere round the circle, and 3% of running
+samples had them in lock-step -- a two-footed hop. The lab's `accelerate` clip settled
+at 13-frame and 25-frame steps alternating, forever. The landing is now timed against
+the other foot: half a cycle from its last footfall, or its next, pulled no further than
+a third of the swing (`SYNC` in `rig/motion.ts`). One step puts a stride back in phase.
+
+| match floor, running | before | after |
+| --- | --- | --- |
+| feet within .05 of half a cycle apart | 17% | 54% |
+| feet in lock-step | 3.3% | 0.5% |
+| consecutive steps differing by > 1.3x | 72% | 11% |
+| median consecutive-step ratio | 1.67 | 1.08 |
+
+**The hop was a constant with two holes in it.** `HIP_EXTEND` -- the 28 mm the hips
+sit lower to reach a trailing foot at toe-off -- was keyed on how far behind the body
+the rearmost foot was, and gated off in flight. Decomposed on the phase, the rearmost
+foot is more than .7 of a stance behind for all but a sixth of the cycle (a swing
+overshoots its toe-off point by ten centimetres before it comes forward), so the term
+was on at the footfall, on at the toe-off and on at the landing, off only under
+mid-stance and in mid-flight. The pelvis therefore went up 40 mm over three frames in
+the middle of every flight and came back down over three more: 72 m/s^2 at 60 Hz,
+seven times gravity, for a body under gravity alone. Made the constant it measured as,
+the excursion is unchanged (74 mm at a run, 91 at a sprint), the top of the curve sits
+28 mm lower, the pelvis's worst acceleration at a run is 26 m/s^2, and the swing foot
+is hauled 66 mm off its planned arc instead of 90 -- because the hips are no longer at
+their highest at the exact moment the trailing foot is furthest behind.
+
+Removing the term outright was tried first and is not the answer: with the hips at the
+curve height the trailing leg runs out of length on the last planted frame, the reach
+relief takes over and hands 14 mm of hip back on the toe-off frame, and the feet get
+worse everywhere (352 -> 678 m/s^2 at a run, planted feet dragged 13 mm through turns).
+A one-centimetre sink on the foot's own phase, centred on the toe-off (`TOE_SINK`),
+halves the seam that remains -- 3.5 mm asked on the last planted frame and 4.3 handed
+back on the first swing frame, at 120 Hz -- and closing it wants twice that, which is a
+pelvis that visibly sits down at every push-off. The rest is the fourth pass's trade.
+
+**Contracts.** `tests/locomotion.test.ts` now asserts one rise of the pelvis per step
+at a jog, a run and a sprint (a rise being a climb after a fall of more than a
+centimetre), and that the feet are within .06 of half a cycle apart with even steps
+after an acceleration and a start-stop. The running leap clip's "ends on the floor"
+assertion, and the rig test's, used to pass only because the stances overlapped.

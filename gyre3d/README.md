@@ -42,9 +42,11 @@ The Three.js dependency belongs to this package; the engine remains independent.
   is enforced: minimum holds by shot class, maximum holds before an angle goes
   stale, no jump cuts between two close-ups, fresh angles preferred, and a shot
   leaving the hand is the one moment allowed to break a hold. Events queue
-  urgent plays in priority order: a score runs Window cam, the scorer, then a
-  slow-motion **replay package** of the goal from a fresh angle while the live
-  clock holds; fouls go courtside (major fouls add the offender), Still Shots
+  urgent plays in priority order: a score runs Window cam, the scorer, then the
+  long-lens reaction - and over that reaction a slow-motion **replay package**
+  of the goal from a fresh angle opens in a **picture-in-picture window** in the
+  corner of the frame, so the live feed never leaves the match to show one;
+  fouls go courtside (major fouls add the offender), Still Shots
   to the Window cam, interceptions and Spout collections to the chase camera,
   injuries and sanctions to the player, the Turn's leading scorer into the
   interval. Rewinding switches coverage to replay angles. The on-air note names
@@ -52,7 +54,8 @@ The Three.js dependency belongs to this package; the engine remains independent.
   Broadcast (balanced), Cinematic (slow cuts, mounts and long lenses),
   Tactical (wide analytical angles, few close-ups) and Action (tight, fast, on
   the ball). Replay packages can be switched off; they never run while you are
-  rewinding, skipping ahead or playing faster than 2x.
+  rewinding, skipping ahead or playing faster than 8x, and the window steps
+  aside when the match centre is open.
 - Every angle is also selectable by hand, grouped in the camera picker.
   Broadcast angles: main, reverse, tactical, overhead, skycam. Follow: ball,
   player, chase (outside the subject looking in past them toward the Keep, its
@@ -66,6 +69,10 @@ The Three.js dependency belongs to this package; the engine remains independent.
   change speed, or return to the latest simulated play. The replay control shows
   elapsed presentation time, including intervals; the scorebug shows the running
   match clock.
+- The five-minute interval between Turns is held on screen for a beat and then
+  the broadcast rejoins at the restart, the way a television broadcast does.
+  Nothing is discarded: the interval is simulated and buffered in full, so
+  scrubbing back plays it, and taking any control abandons the jump.
 - Match center provides selectable lineups, team statistics and commentary.
   These follow the current replay position, including when rewinding.
 - Settings toggles athlete numbers, the shooting guide, ball trails and optional
@@ -239,7 +246,8 @@ The default `/` entry point now opens the complete league management app.
 The original exhibition remains at `/broadcast.html`. Both are included in
 `npm run build`. Watching a league fixture opens the *same* broadcast as
 `/broadcast.html` - scorebug, venue line, auto director, match centre, lower
-third and instant-replay packages - mounted from `src/broadcast/shell.ts` over
+third and the picture-in-picture instant replay - mounted from
+`src/broadcast/shell.ts` over
 frames the league worker produces instead of a simulation worker of its own.
 The league chrome swaps the studio's seed-and-format form and match export for
 a jump to the final whistle and a way back to the league; the transactional

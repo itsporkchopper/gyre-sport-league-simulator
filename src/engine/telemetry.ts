@@ -49,6 +49,16 @@ export interface MatchTelemetry {
 	shotDistancesM: number[];
 	passDistancesM: number[];
 	ballOverCoping: number;
+	/**
+	 * Loose balls collected, and of those the ones the carrier put down himself
+	 * (3.4 release and recover). The event fold cannot supply these: a loose
+	 * `catch` opens a possession rather than counting as a turnover, so the
+	 * largest single way the ball changes hands has never been measured. It is
+	 * how a 36x rise in deliberate releases -- 1.4 a match before the marking
+	 * layer, 50.7 after -- went unseen while every band passed.
+	 */
+	looseBalls: number;
+	releases: number;
 	wallPassAttempts: number;
 	wallPassComplete: number;
 	stillShots: { attempts: number; made: number };
@@ -78,6 +88,8 @@ export const newTelemetry = (): MatchTelemetry => ({
 	shotDistancesM: [],
 	passDistancesM: [],
 	ballOverCoping: 0,
+	looseBalls: 0,
+	releases: 0,
 	wallPassAttempts: 0,
 	wallPassComplete: 0,
 	stillShots: { attempts: 0, made: 0 },

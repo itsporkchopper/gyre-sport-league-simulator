@@ -40,6 +40,7 @@ import {
 	PASS_MAX_M,
 	P_EST_NOISE,
 	PPR_ANCHOR,
+	RELEASE_KEEP_P,
 	READ_EDGE_EV,
 	RISK_UNIT,
 	SHOT_CONE_MARGIN_DEG,
@@ -232,7 +233,7 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		cands.push({ decision: { kind: "hold", untilT: state.t + Math.min(HOLD_STEP, Math.max(0.1, secondsLeft - FORCED_RELEASE_SEC)), action: "hold" }, ev: holdEv, risk: 0.05 });
 		// Release and recover: beat a shadowing defender (3.4).
 		if (!releaseUsed && nearestDef < 1.2 && secondsLeft > 1.5) {
-			const ev = locationValue(state, c, c.pos) - 0.05 + bias("releaseRecover");
+			const ev = RELEASE_KEEP_P * locationValue(state, c, c.pos) - (1 - RELEASE_KEEP_P) * PPR_ANCHOR + bias("releaseRecover");
 			cands.push({ decision: { kind: "releaseRecover", action: "releaseRecover" }, ev, risk: 0.35 });
 		}
 	}

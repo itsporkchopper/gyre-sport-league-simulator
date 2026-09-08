@@ -1,6 +1,7 @@
 /** Simulation batches leave the main thread free to render and accept controls. */
 import { makeMatch, openMatch } from "./match";
 import type { WorkerCommand, WorkerReply, MatchSnapshot, MatchEvent } from "./match";
+import { inInterval, runOutInterval } from "./interval";
 
 let match: ReturnType<typeof openMatch> | null = null;
 let time = 0;
@@ -24,6 +25,7 @@ self.onmessage = (event: MessageEvent<WorkerCommand>) => {
 				const frame = match.advanceTo(time);
 				frames.push(frame.snapshot); events.push(...frame.events); result = frame.result;
 			}
+			if (inInterval(frames, result)) ({ time, result } = runOutInterval(match, time, 0.05, frames, events));
 			finished = !!result;
 			send({ kind: "frames", frames, events, result });
 		}

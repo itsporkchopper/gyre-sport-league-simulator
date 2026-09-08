@@ -50,6 +50,8 @@ export interface MatchSample {
 	wardenBlocks: number;
 	stillShotAttempts: number;
 	stillShotMade: number;
+	looseBalls: number;
+	releases: number;
 	fingerprint?: string;
 }
 
@@ -100,5 +102,7 @@ export const sampleOf = (r: MatchResult, tel: MatchTelemetry, strengths: [number
 		wardenBlocks: h.blocksAsWarden + a.blocksAsWarden,
 		stillShotAttempts: h.stillShotAttempts + a.stillShotAttempts,
 		stillShotMade: h.stillShotMade + a.stillShotMade,
+		looseBalls: tel.looseBalls,
+		releases: tel.releases,
 	};
 };

@@ -73,6 +73,24 @@
 .broadcast .venue-line { position: absolute; left: 43px; top: 119px; display: flex; gap: 15px; font-size: 10px; color: #bacdd3; text-shadow: 0 1px 6px #001; }
 .broadcast .venue-line span + span { border-left: 1px solid #ffffff50; padding-left: 15px; }
 .broadcast .on-air-note { position: absolute; right: 43px; bottom: 152px; color: #ccdce3; font-size: 10px; text-shadow: 0 2px 4px #000; }
+/*
+ * The instant replay is a window, not a cut. The screen is a transparent hole in the
+ * graphics: the arena canvas beneath it is where the replay is actually drawn, into a
+ * scissored region the shell measures off this element, so the layout owns the
+ * position and the renderer is only told where it landed. Square corners on purpose --
+ * a rounded frame over a rectangular scissor leaves nubs of picture outside its own
+ * border - and no pointer events, so a viewer can still drag the arena behind it.
+ */
+.broadcast .pip { position: absolute; right: 42px; bottom: 176px; width: clamp(208px, 23vw, 352px); z-index: 3; pointer-events: none; filter: drop-shadow(0 16px 34px #000a); animation: broadcast-pip-in .34s var(--ease) both; }
+.broadcast .pip-screen { position: relative; width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--hairline-strong); border-bottom: 0; }
+.broadcast .pip-screen::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 40px #04121b99; }
+.broadcast .replay-bug { display: flex; align-items: center; gap: 9px; padding: 7px 11px; background: linear-gradient(180deg, #f1e8d5, #ddcaa4); color: #14313d; font-size: 9px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.broadcast .replay-dot { width: 7px; height: 7px; border: 2px solid #ac5340; border-radius: 50%; }
+.broadcast .replay-bug span { margin-left: auto; font-size: 10px; font-weight: 600; letter-spacing: .02em; text-transform: none; color: #274450; }
+.broadcast .replay-bug b { padding-left: 9px; border-left: 1px solid #14313d33; font-size: 10px; letter-spacing: 0; color: #4f6875; }
+@keyframes broadcast-pip-in { from { opacity: 0; transform: translateY(10px) scale(.97); } }
+/* The match centre owns the right of the frame while it is open; the window steps aside for it. */
+.broadcast.centre-open .pip { right: 404px; }
 .broadcast .broadcast-footer { position: absolute; bottom: 22px; left: 42px; right: 42px; border-radius: 6px; overflow: hidden; box-shadow: var(--lift); animation: broadcast-footer-in .5s var(--ease) both; }
 @keyframes broadcast-footer-in { from { opacity: 0; transform: translateY(16px); } }
 .broadcast .ticker { height: 38px; display: flex; align-items: center; background: linear-gradient(180deg, #f3f6f2, #e5eae5); color: #1c343f; overflow: hidden; }
@@ -195,6 +213,8 @@
   .broadcast .lower-third { left: 24px; bottom: 145px; }
   .broadcast .on-air-note { right: 24px; bottom: 142px; }
   .broadcast .match-center { right: 24px; bottom: 145px; }
+  .broadcast .pip { right: 24px; bottom: 168px; }
+  .broadcast.centre-open .pip { right: 386px; }
 }
 @media (max-width: 800px) {
   .broadcast .transport { flex-wrap: wrap; }
@@ -205,6 +225,7 @@
   .broadcast .on-air-note { bottom: 185px; }
   .broadcast .match-center { bottom: 195px; }
   .broadcast .score-flash { top: 145px; }
+  .broadcast .pip { bottom: 212px; }
 }
 @media (max-width: 560px) {
   .broadcast { min-height: 600px; }
@@ -245,6 +266,10 @@
   .broadcast .match-billing { font-size: 10px; gap: 9px; }
   .broadcast .intro button { font-size: 11px; padding: 11px 15px; }
   .broadcast .match-center { top: 122px; right: 12px; left: 12px; bottom: 175px; width: auto; }
+  /* The panel spans the whole frame at this size, so there is nowhere for the window to
+     step aside to; it comes off screen, and the zero-sized rect takes the pass with it. */
+  .broadcast .pip { right: 16px; bottom: 288px; width: min(46vw, 240px); }
+  .broadcast.centre-open .pip { display: none; }
   .broadcast .score-flash { top: 135px; padding: 8px 18px; min-width: 200px; }
   .broadcast .score-flash strong { font-size: 17px; }
 }

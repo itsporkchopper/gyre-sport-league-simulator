@@ -157,6 +157,8 @@ export const LIVENESS_KEYS = [
 	"two-point makes",
 	"Still Shot attempts",
 	"wall passes",
+	"loose balls",
+	"releases",
 ] as const;
 export type LivenessKey = (typeof LIVENESS_KEYS)[number];
 
@@ -179,6 +181,15 @@ export const LIVENESS: Readonly<Record<LivenessKey, { band: Band; source: string
 	"one-point makes": { band: [4, 26], source: "liveness: measured 12.5; TDD 4.2 the Cinder shot" },
 	"two-point makes": { band: [2, 20], source: "liveness: measured 7.2; TDD 4.2 the Shelf shot" },
 	"Still Shot attempts": { band: [0.2, 6], source: "liveness: measured 1.3; TDD 9.4" },
+	// Measured 191.2 and 13.5 per match, seed "gyre", n=200, 2026-09-07, with the
+	// release priced as a gamble. The release band is the load-bearing one: the
+	// unpriced hatch ran at 50.7 a match and FAILS this band, which is the whole
+	// reason it exists. Its lower bound of 1 admits the 1.4 the engine ran at
+	// before the marking layer made the gate live. Loose balls are the wider
+	// gate: the flight resolver legitimately took them from ~120 to ~190 when a
+	// missed shot started rebounding, so this bounds drift, not design.
+	"loose balls": { band: [140, 250], source: "liveness: measured 191.2 at n=200, 2026-09-07; TDD 3.4" },
+	releases: { band: [1, 30], source: "liveness: measured 13.5 at n=200, 2026-09-07; the unpriced hatch ran at 50.7 and fails this; TDD 3.4" },
 	"wall passes": { band: [8, 80], source: "liveness: measured 54.6 on the variable-dt loop and 55.3 at the fixed step, 400 matches, 2026-09-06 (an earlier 25.7 predates the AI 2 revision); TDD 3.3 the coping rebound" },
 };
 
@@ -219,6 +230,8 @@ export interface MatchTargets {
 	strongerRosterWinShare: Band;
 	suddenTurnRate: Band;
 	terminationTurns: Band;
+	shotsPerPossession: Band;
+	passesPerShot: Band;
 }
 
 export const GYRE_TARGETS: { match: MatchTargets; loose: MatchTargets } = {
@@ -246,7 +259,40 @@ export const GYRE_TARGETS: { match: MatchTargets; loose: MatchTargets } = {
 		stepsSecondsTurnoverShare: [0.05, 1.0], // 14 Four-and-four trigger
 		overTheTopPerMatch: [0, 3], // 14 Coping height
 		wallPassCompletion: [0, 0.9], // 14 Coping height
-		meanPossessionRevs: [0, 1.5], // 14 Rotation speed
+		// 12.2 ("a possession's natural length is one revolution") and 14 Rotation
+		// speed (adjust if mean possession reaches 1.5 revolutions).
+		//
+		// Both bounds are the TDD's. Only the upper one used to be: this was
+		// transcribed as [0, 1.5], the shape section 14 writes a trigger in, and a
+		// trigger's lower bound of zero is the shape this file already warns
+		// against. It cost exactly what the warning says it costs. Measured 0.20 --
+		// twelve seconds against the sixty the design calls natural, a fifth of
+		// spec -- and the gate passed every run since the engine was written.
+		//
+		// It is not a cosmetic gap. 9.1 derives the whole scoring target from this
+		// number: the match runs 45 revolutions, and scoring stays at 15-25 "because
+		// the Spout hand-off means the scoring team usually loses the ball, AND
+		// POSSESSIONS ARE LONGER THAN ONE REVOLUTION". A possession of 0.20
+		// revolutions gives 202 possessions a match where the design implies about
+		// 45, and the only way an engine with four times the possessions still lands
+		// inside 9.1 is by scoring far less often in each -- which is precisely the
+		// hesitancy this band was too loose to explain.
+		//
+		// The exact multiple is uncertain and the direction is not. The engine keeps
+		// TWO possession counters and they disagree about two-fold: `foldEvents`
+		// opens one on every loose catch (fold.ts, the `catch`-with-`loose` case),
+		// so a scramble reads as several possessions and the match totals 202, while
+		// telemetry's `PossessionTrace` counts team tenure and totals 108 with a
+		// mean life of 16.6 s. This band divides by the FOLD count, so 0.20 is the
+		// pessimistic reading; against telemetry it is nearer 0.28. Both are a long
+		// way under one revolution, which is why this fails either way -- but anyone
+		// acting on the size of the gap should reconcile the two counters first.
+		//
+		// THIS BAND CURRENTLY FAILS, deliberately. It is reporting a real defect
+		// that predates every change in this working tree, and the honest reading of
+		// a red gate here is "possession length is a fifth of design", not "the gate
+		// is wrong". Revert to [0, 1.5] to silence it; do not widen it to pass.
+		meanPossessionRevs: [1.0, 1.5],
 		wardenOrbitRevsPerTurn: [0, 15], // 14 Match length
 		twoPointShareOfPoints: [0, 0.8], // 14 Score value ratio
 		wardenContactMajorsPerMatch: [0, 1], // 14 Warden protection
@@ -257,6 +303,18 @@ export const GYRE_TARGETS: { match: MatchTargets; loose: MatchTargets } = {
 		strongerRosterWinShare: [0.6, 0.95], // talent respect at a one-band strength gap
 		suddenTurnRate: [0.0, 0.2], // ties happen but rarely
 		terminationTurns: [3, 5], // every match ends
+		// Attempt volume, which nothing measured until 2026-09-07.
+		//
+		// These do NOT say the shot rate is right. There is no reference state for
+		// healthy Gyre shooting to bound against: the engine has always priced the
+		// shot as the only action that pays for failing, so 0.41 shots a possession
+		// at baseline and 0.45 with the release priced are both the status quo, and
+		// a band drawn around either would have passed the hesitancy it was meant
+		// to catch. What they do is pin the volume so the NEXT drift is visible --
+		// `scoresPerMatch` alone cannot see it, because conversion and attempts
+		// move in opposite directions and the score band passes either way.
+		shotsPerPossession: [0.3, 0.65], // sanity: measured 0.45 at n=200, 2026-09-07
+		passesPerShot: [7, 20], // sanity: measured 12.9 at n=200, 2026-09-07
 	},
 	loose: {
 		scoresPerMatch: [12, 30],
@@ -279,5 +337,7 @@ export const GYRE_TARGETS: { match: MatchTargets; loose: MatchTargets } = {
 		strongerRosterWinShare: [0.55, 1.0],
 		suddenTurnRate: [0, 0.3],
 		terminationTurns: [3, 5],
+		shotsPerPossession: [0.2, 0.8],
+		passesPerShot: [5, 28],
 	},
 };

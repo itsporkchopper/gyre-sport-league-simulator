@@ -5,6 +5,7 @@ import { createLiveMatch, gyreEngine } from "../../../src/engine/engine";
 import { Rng } from "../../../src/rng/Rng";
 import { simulatePrepared } from "../../../src/league/matchday";
 import { leagueView } from "./model";
+import { inInterval, runOutInterval } from "../interval";
 import { validateLeagueImport } from "./validate-save";
 import type { AdvanceMode, FaOfferOutcome } from "../../../src/league/control/types";
 import type { LiveMatch } from "../../../src/engine/live";
@@ -24,6 +25,7 @@ self.onmessage = async ({ data }) => {
 				w.time = Math.min(until, Math.round((w.time + 0.1) * 1000) / 1000);
 				const frame = w.match.advanceTo(w.time); frames.push(frame.snapshot); events.push(...frame.events); result = frame.result;
 			}
+			if (inInterval(frames, result)) ({ time: w.time, result } = runOutInterval(w.match, w.time, 0.1, frames, events));
 			send("frames", { frames, events, finished: !!result });
 			if (result) { watched = null; w.resolve(result); }
 		} catch (e) { const failed=watched; watched=null; failed?.reject(e); }

@@ -90,6 +90,6 @@ export function sampleScenario(clip:string,time:number,speed:number,id:string):{
   lift:motion.lift,liftRate:motion.liftRate,
   moveDirection:movement(clip,t,speed).velocity.applyQuaternion(inverse),
   accel:new V(...motion.accel).applyQuaternion(inverse),posture:motion.posture,fatigue:labFatigue(),
-  footTargets:motion.feet.map(f=>({point:new V(...f.point).sub(position).applyQuaternion(inverse),pitch:f.pitch,roll:f.roll,yaw:(motion.facing-f.yaw)*Math.PI/180,contact:f.contact})),
+  footTargets:motion.feet.map(f=>({point:new V(...f.point).sub(position).applyQuaternion(inverse),pitch:f.pitch,roll:f.roll,yaw:(motion.facing-f.yaw)*Math.PI/180,contact:f.contact,phase:f.phase})),
  }};
 }

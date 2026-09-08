@@ -1,6 +1,6 @@
 import { RIG, soleLift } from "./dimensions";
 import { Euler, MathUtils as M, Quaternion as Q, Vector3 as V } from "three";
-import { footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, TAKEOFF_LIFT, traitOf, type Posture } from "./gait";
+import { gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, separationOf, stanceHalfOf, TAKEOFF_LIFT, traitOf, type Posture } from "./gait";
 import { carryFrame, carrySide } from "./carry";
 export { phaseOffset } from "./gait";
 import type { PlayerAction } from "../../../src/engine/live";
@@ -76,7 +76,13 @@ export interface PoseInput {
 	 * middle of the one movement a slide exists to make. */
 	posture?: Posture;
 	/** Recorded foot targets, in athlete space. */
-	footTargets?: { point: V; pitch: number; yaw: number; roll?: number; contact: boolean }[];
+	footTargets?: { point: V; pitch: number; yaw: number; roll?: number; contact: boolean;
+		/** Where the planner has this foot in its own cycle, [0,1) from its footfall. The
+		 * gait curves below are all written against a phase, and `cycle` is not this one:
+		 * it is a counter seeded off the athlete's id, while the planner starts on a lead
+		 * foot it chose for itself and re-times every step around turns, stops and
+		 * overextension. Absent is the canonical cycle, exactly as it always was. */
+		phase?: number }[];
 }
 export interface Pose {
 	pelvis: V; chest: V; head: V; hips: V[]; knees: V[]; ankles: V[]; feet: V[];
@@ -181,28 +187,40 @@ const SWING_RISE = .26;
  * asks for about half of that, and still leaves the fold four and a half centimetres of
  * leg to arrive over. */
 const SWING_BAND = .045;
-/** What share of the lower foot's clearance the hips ride, and the most they may ever
- * take from it. A body in flight is ballistic and its hips are the only part of it not
- * doing anything else, so the arc is theirs; a gain rather than a clock is what keeps
- * the arc the shape the feet already are. */
-const FLIGHT_GAIN = .88, FLIGHT_RISE = .110;
-/** How much clearance hands the sitting back. The lower foot's own clearance never gets
- * far: at the top of a flight one foot is barely off the floor and the other is barely
- * back down to it, so the smaller of the two peaks around four centimetres. Faded over
- * a window written for a foot's whole arc, the sit was still costing the flight two
- * centimetres of its arc at the very top of it. */
-const SIT_CLEAR = .038;
-/** Over how much daylight the lesser of the two feet' heights is rounded where they
- * cross. See `softMin`; in mid-flight the two feet cross by construction. */
-const FLIGHT_BAND = .032;
 /** Over how much of a lift a foot stops bearing the athlete's weight. Wider than the
  * band a footfall's claim on the hips fades over, because what this scales is a whole
  * stance's worth of knee, and it only ever fires where a stance was cut short. */
 const FOOT_BEAR = .10;
-/** How far the hips sit into the end of their own push. A leg half a metre behind the
- * body and up on its toe is the least reachable a planted foot ever is, and it is also
- * the one phase both hip curves call zero. */
+/** Where in a foot's own cycle the pelvis lists furthest over it, in cycles from that
+ * foot's contact. It is the middle of the stance, which is what carrying the weight
+ * means: a fifth of a cycle past the footfall for a run and a little more for a walk.
+ * Correlated against the swing arch this used to be read off, the best lag measures .25
+ * at a walk, .22 at a run and .20 at a sprint -- one number, not a curve. */
+const LIST_LAG = .22;
+/** How far below its standing height a running pelvis is carried at the top of its own
+ * curve. A leg half a metre behind the body and up on its toe is the least reachable a
+ * planted foot ever is, and the other curves put the hips at their full height there.
+ *
+ * This used to be a term of its own, keyed on how far behind the body the REARMOST foot
+ * was and gated off in flight. Measured at a run, the rearmost foot is more than seven
+ * tenths of a stance behind for all but a sixth of the cycle -- a swing overshoots its
+ * own toe-off point by ten centimetres before it comes forward -- so the term was on at
+ * the footfall, on at the toe-off and on at the landing, and off only under the middle
+ * of a stance, where the compression is deepest anyway, and in mid-flight, where the
+ * gate cut it. Which made it a constant with two holes in it, and the holes were a hop:
+ * the pelvis went up by this and the flight arc together over three frames and came
+ * back down over three more, twice a stride, at seven times gravity. As a constant it
+ * is the same pelvis everywhere the leg was reaching for a foot, and the flight arc is
+ * left to be what a body in the air can have. The excursion is unchanged -- it comes
+ * from the compression and the arc -- and the top of it sits this much lower. */
 const HIP_EXTEND = .028;
+/** How much further the hips sit at the toe-off itself, and over how much of the cycle
+ * either side of it. See `pushOf`. It halves the seam rather than closing it -- at a run
+ * the last planted frame still asks the relief for three and a half millimetres and the
+ * first swing frame hands them back -- and closing it wants twice this, which is a
+ * pelvis that visibly sits down at every push-off. The rest of that seam is the trade
+ * `docs/animation-research.md` records under the fourth correction pass. */
+const TOE_SINK = .010, TOE_WINDOW = .10;
 /** How far the hips will sink to reach a planted foot the stride has left behind. It
  * used to be .02, and .03 failed the "hips at a speed a body could" contract -- because
  * a foot's claim on the hips ended the frame its contact flag cleared, so the bound was
@@ -219,18 +237,22 @@ const HIP_GIVE = .03;
  * limit engages costs no acceleration at all -- which an `exp` or a `smoothstep` blend
  * would, and a `Math.min` costs the whole of. A body does not have a hard stop in it
  * anywhere; every joint runs out of room gradually, and this is what that is. */
-/** The lesser of two quantities, without the corner where they cross. Exactly the
- * smaller of the two once they are `band` apart, and a rounded blend inside that. */
-const softMin = (a: number, b: number, band: number) => {
-	const h = M.clamp(.5 + .5 * (b - a) / band, 0, 1);
-	return mix(b, a, h) - band * h * (1 - h);
-};
 const softCap = (x: number, cap: number, band: number) => {
 	const knee = cap - band;
 	if (x <= knee) return x;
 	const u = (x - knee) / band;
 	return knee + band * u / Math.sqrt(1 + u * u);
 };
+/** The same, both ways off zero and onto a unit: the identity through the middle of the
+ * range and easing onto plus or minus one at the ends. Every normalised gait signal in
+ * this file used to be squared off with a `clamp` instead, and a clamp on a quantity
+ * that overshoots its own normaliser is not a limit, it is a square wave: the foot
+ * separation of a run reaches 1.27 of a stance and of a sprint 1.45, so the trunk sat
+ * pinned at its full rotation for a fifth of every cycle and crossed between the two
+ * extremes in three frames. That is the shape of a metronome, not of a body, and the
+ * corner where a clamp engages costs the whole of the joint's acceleration in one
+ * frame. This has no corner anywhere. */
+const softUnit = (x: number, band = .35) => Math.sign(x) * softCap(Math.abs(x), 1, band);
 /** Where the ankle sits, given where the shoe stands and how it is pitched. The ankle
  * is a point on the shoe, so it is placed by the shoe's own transform: the origin
  * rises over the sole's half-length as the foot pitches, and the ankle swings on its
@@ -719,34 +741,45 @@ export function solvePose(input: PoseInput): Pose {
 	// mid-flight -- the exact inverse of a footfall, and the reason a running athlete
 	// read as floating over the court rather than driving off it.
 	//
-	// Every term below is measured off the feet: stance from how far the planted foot
-	// has travelled through its own stance, flight from how far the foot about to land
-	// has run past its landing point. Both are zero at contact and at toe-off, so the
-	// two add rather than switch and meet without a seam whatever the planner does with
-	// the timing.
-	const ahead = stride * duty * footLead(run), span = stride * duty, airtime = Math.max(0, 1 - 2 * duty);
-	const planted = feet.filter((_, i) => contacts[i]).map(f => f.dot(direction));
-	// Running compresses onto the support leg: progress through that foot's own stance,
-	// which is zero at contact and zero again at toe-off.
-	const stance = planted.length ? M.clamp((ahead - Math.max(...planted)) / Math.max(.05, span), 0, 1) : 0;
-	// And the compression that goes with it, which needs no contact flag at all.
+	// Every term below is a curve on the foot's OWN cycle, and the planner publishes that
+	// cycle: `rig/motion.ts` times every step on it, and `input.cycle` is a different clock
+	// -- a counter seeded off the athlete's id, half a cycle out from the recorded feet as
+	// often as not. Absent, the counter IS the gait, because the feet were placed from it.
 	//
-	// `stance` is zero when nothing is planted, and in an ordinary stride that costs
-	// nothing, because it is also one at toe-off, where the curve below is zero from the
-	// other side. A stance CUT SHORT is the case that matters: an athlete who leaps out of
-	// the middle of one had four and a half centimetres of compression on the frame before
-	// and none on the frame after, and the pelvis went up six centimetres in a single
-	// frame -- seven metres a second, most of it nothing to do with the leap.
+	// They used to be read back off where the feet ARE -- a clamped ratio of how far a foot
+	// had travelled along the line of travel -- and that is what made a run gallop. The
+	// planner's feet do not reach the canonical travel exactly, and they miss it by a
+	// different amount on each side, so the ratio saturated its clamp on one step and not
+	// on the other: measured, the trunk pitched fifteen degrees on the left step and
+	// thirteen and a half on the right, alternately, which is not a stride, it is a canter.
+	// On the phase both feet run the same curve half a cycle apart, exactly.
+	const airtime = Math.max(0, 1 - 2 * duty);
+	const footPhase = (i: number) => input.footTargets?.[i]?.phase ?? wrap(phase + i * .5);
+	const travelAt = (i: number) => sampleFoot(footPhase(i), input.speed, posture).travel;
+	// Running compresses onto the support leg: nothing at the footfall, deepest a little
+	// before the middle of the stance, and nothing again at the toe-off.
 	//
-	// Each foot carries its own stance clock and its own share of the athlete's weight,
-	// which is how much floor it still has rather than what its flag says, and the
-	// compression is whichever of the two is deeper. A foot on the floor weighs exactly
-	// one and a foot at the top of its arc exactly nothing, so an ordinary stride is
-	// posed to the millimetre as it was; a stance that ends early now fades over the first
-	// ten centimetres of the lift that ended it.
-	const compress = Math.max(...feet.map(f =>
-		(1 - M.smoothstep(f.y, 0, FOOT_BEAR))
-		* Math.sin(Math.PI * M.clamp((ahead - f.dot(direction)) / Math.max(.05, span), 0, 1) ** .86)));
+	// A raised cosine rather than the half sine it was. A sine is zero at both ends but its
+	// SLOPE is not -- it arrives at the toe-off still descending at three quarters of its
+	// own depth per stance -- so the pelvis met the flight arc with a corner in it, and the
+	// knee below reads a millimetre of hip as three of its own. This is zero in value and
+	// in slope at both ends. The .86 is what keeps the low point before the middle, because
+	// a running stance absorbs faster than it gives back.
+	//
+	// The height gate stays: an athlete who leaps out of the middle of a stance had four
+	// and a half centimetres of compression on the frame before and none on the frame
+	// after, and the pelvis went up six centimetres in a single frame. A foot on the floor
+	// weighs exactly one and a foot at the top of its arc exactly nothing, so an ordinary
+	// stride is posed as it was and only a stance that ends early fades.
+	const compressOf = (i: number) => {
+		const u = footPhase(i) / Math.max(.05, duty);
+		return u >= 1 ? 0 : (1 - Math.cos(Math.PI * 2 * u ** .86)) * .5
+			* (1 - M.smoothstep(feet[i]!.y, 0, FOOT_BEAR));
+	};
+	// Whichever leg is deeper into its own stance. The two curves are zero wherever they
+	// meet -- a run's stances do not overlap at all, and a walk's double support is the end
+	// of one and the start of the other -- so the greater of them has no corner in it.
+	const compress = Math.max(compressOf(0), compressOf(1));
 	// Walking vaults instead, and cannot use the same measure: the front-most planted
 	// foot changes identity at every heel strike, and a stance progress read off that
 	// identity drops four centimetres of hip in a single frame at every step. What a
@@ -759,46 +792,44 @@ export function solvePose(input: PoseInput): Pose {
 	// vault on the leg that happened to be under them, and the trailing leg was then
 	// asked to span a step from a hip at full height -- which no leg does, and which the
 	// solver used to answer by pulling that stranded foot forwards across the floor.
-	const spread = M.clamp(Math.abs(feet[0]!.dot(direction) - feet[1]!.dot(direction)) / Math.max(.05, stride / 2), 0, 1);
-	// Flight is read off the LOWER of the two feet, which is the one quantity in the pose
-	// that is the athlete being off the floor: it is exactly zero whenever either foot is
-	// down, so the arc starts and ends at the footfalls by construction and the two terms
-	// simply add with no seam at either transition.
+	const spread = M.clamp(Math.abs(travelAt(0) - travelAt(1)) / Math.max(.05, stride / 2), 0, 1);
+	// The hips' own arc between footfalls. A body with nothing on the floor is ballistic
+	// and its hips are the only part of it not doing anything else, so the arc is theirs.
 	//
-	// It used to be read off how far the LEADING foot had run past its own landing point,
-	// which is a different thing and starts far too early: a swing foot passes its landing
-	// point well before the other one has finished pushing, so the hips took the whole
-	// five centimetres of flight rise while a foot was still on the floor. That foot then
-	// could not be reached -- the leg is a fixed length and the hips had just added the
-	// height it needed -- and the solver answered by hauling the planted foot up off the
-	// ground: a fifth of a metre of it by the end of a canonical stance at four metres a
-	// second, which is not a gait, it is a hop.
-	// A gait with no flight phase gets no arc; without that gate a walk, whose swing foot
-	// is off the floor for most of the cycle, would buy the rise on its way through.
-	// Softly. `Math.min` of two curves has a corner where they cross, and in mid-flight
-	// the two feet cross by construction -- one rising, one reaching down for the floor.
-	// Taken sharply, the hips rose thirty-three millimetres and came back seventeen over
-	// three frames at the top of every stride, which is a bump, and the knee below reads
-	// a millimetre of hip as three of its own. Rounded over a band, the same clock has the
-	// same value everywhere the feet are not level and no corner where they are.
-	// Measured against the hips rather than against the floor. A leaping athlete's feet
-	// come up because the HIPS did -- they fold under the body and ride the arc -- so read
-	// off the floor they say the athlete is in the flight phase of a stride, and the hips
-	// were paid the stride's arc a second time on top of the leap's own: eighty-six
-	// millimetres of pelvis in one frame at a take-off, ten metres a second. A leap has
-	// its own height and does not need a gait's. Exactly the height off the floor for
-	// anyone who is not leaping, because `lift` is zero for them.
-	const clearance = Math.max(0, softMin(feet[0]!.y, feet[1]!.y, FLIGHT_BAND) - Math.max(0, lift));
-	// ...and the arc is proportional to it rather than a ramp between two plateaus. Put
-	// through a clamp, the clock spent most of every flight pinned at one end or the
-	// other and covered the whole of the distance between them in four frames: thirty-
-	// seven millimetres of pelvis in a single frame, four and a half metres a second, at
-	// every stride. The clearance is already the right SHAPE -- zero at both footfalls,
-	// largest between them, and leaving the floor with zero slope and zero curvature
-	// because the swing arch does -- so the hips can simply ride a share of it, and the
-	// only thing left to write down is how much and how high it may ever get.
-	const flight = softCap(FLIGHT_GAIN * clearance, FLIGHT_RISE, FLIGHT_RISE * .45)
-		* M.smoothstep(airtime, 0, .05);
+	// It used to be read off the LOWER of the two feet -- the idea being that the lesser
+	// height is exactly zero whenever either foot is down, so the arc starts and ends at
+	// the footfalls by construction. It is, and it does; what it is not is the right SHAPE.
+	// The two feet cross in mid-flight, one rising and one reaching down, so their lesser
+	// is a tent with its peak one frame wide, and how high that peak gets is a fact about
+	// the swing arch rather than about the flight: it reaches four centimetres at a run and
+	// twelve at a sprint. Every constant here was set at four. Measured at a sprint, the
+	// pelvis went up thirteen centimetres over three frames -- three and a half metres a
+	// second -- the leg then could not reach down to a foot the hips had just climbed away
+	// from, and the reach correction hauled that foot NINETEEN centimetres up off the path
+	// the planner drew for it. That is the pogo.
+	//
+	// On the phase it is the window between one foot's toe-off and the next footfall, taken
+	// off both feet so both flights of a stride are covered, and zero in value and in slope
+	// at both ends of each. A gait with no flight phase gets no arc at all; without that
+	// gate a walk, whose swing foot is off the floor for most of the cycle, would buy the
+	// rise on its way through.
+	const flightOf = (i: number) => {
+		const u = (footPhase(i) - duty) / Math.max(.02, .5 - duty);
+		return u <= 0 || u >= 1 ? 0 : (1 - Math.cos(Math.PI * 2 * u)) * .5;
+	};
+	const airborne = Math.max(flightOf(0), flightOf(1)) * M.smoothstep(airtime, 0, .05);
+	// How high: exactly as high as the flight lasts. A body with nothing on the floor is
+	// under gravity and nothing else, so the rise is not a number to pick -- it is
+	// g t^2 / 8 for the time the stride is actually in the air, which is a centimetre at a
+	// jog and a centimetre and a half at a sprint. It used to be a share of how high the
+	// feet got, which is a fact about the swing arch and not about the flight, and it
+	// bought the hips four centimetres at a run and nine at a sprint: five times the arc a
+	// body in the air can have, and enough that the leg could no longer reach back down to
+	// a foot the hips had climbed away from. The rest of a runner's vertical excursion is
+	// the leg, and it is spent above, in the compression and the extension either side of
+	// this.
+	const airFor = Math.max(0, .5 - duty) * stride / Math.max(.15, input.speed);
+	const flight = GRAVITY * airFor * airFor / 8 * airborne;
 	// A walk vaults over a straight support leg and is tallest at mid-stance; a run
 	// compresses onto a bent one and is shortest there, and its absorption is faster
 	// than the extension that follows, so the low point sits before the middle.
@@ -809,6 +840,13 @@ export function solvePose(input: PoseInput): Pose {
 	// with the hips now sitting into the end of their own push as well, three centimetres
 	// left the pelvis with half the vertical excursion a running pelvis is measured to
 	// have.
+	//
+	// Deeper again, because the flight arc below no longer pays for the excursion and must
+	// not: a body in the air is under gravity and nothing else, and the four centimetres
+	// the arc used to buy at a run were four centimetres of hip nothing was pushing. What
+	// a runner's six to ten centimetres actually are is the LEG -- the absorption and the
+	// drive, on the one part of the cycle where there is a floor to push off. Measured, the
+	// excursion is now 74 mm at a run against 75 before it, and 92 at a sprint against 168.
 	// Both sit lower than they did, and the drop is not a taste. The solver used to place
 	// the ankle a flat `soleDrop` above the floor whatever the foot was doing, while the
 	// mesh levered the shoe over the sole it is standing on; at a toe-off of fifty degrees
@@ -818,29 +856,36 @@ export function solvePose(input: PoseInput): Pose {
 	// planner's foot is dragged off the floor at the end of every stance. A run is two
 	// centimetres lower and a walk one; the leg pays for the truth about the shoe.
 	const walkingHeight = RIG.standHip + .008 - .046 * spread * spread;
-	// And a third term, for the one part of a stance the two above cannot describe: the
-	// end of it. Both are zero at toe-off by construction, so the curve puts the hips at
-	// their full standing height there -- and a foot half a metre behind, up on its toe,
-	// is exactly where a leg is least able to reach one. The hips were paying for that out
-	// of `drop` below, three centimetres of it, and handing all three back on the single
-	// frame the contact flag cleared: six centimetres of shoulder in one frame, sixteen
-	// metres a second of hand on a running leap, none of it about the leap.
+	// And the whole of it carried `HIP_EXTEND` lower, for the one part of a stance the two
+	// curves above cannot describe: the end of it. Both are zero at toe-off by
+	// construction, so between them they put the hips at their full standing height there
+	// -- and a foot half a metre behind, up on its toe, is exactly where a leg is least
+	// able to reach one. The hips were paying for that out of `drop` below, three
+	// centimetres of it, and handing all three back on the single frame the contact flag
+	// cleared: six centimetres of shoulder in one frame, sixteen metres a second of hand
+	// on a running leap, none of it about the leap. It was a term keyed on the rearmost
+	// foot for a while, and measured, that foot is behind the body for nearly the whole
+	// cycle; see the constant for what that cost.
 	//
-	// `sunk` is how far behind the athlete the REARMOST foot is, whether it is down or
-	// not, so it keeps rising through the last of the stance and falls away as the swing
-	// brings that foot home -- one continuous quantity across the toe-off, where the
-	// contact flag is a step. The hips sit into the end of their own push and come back up
-	// with the flight, and `drop` goes back to being the safety net it is written as.
-	const sunk = M.clamp((ahead - Math.min(feet[0]!.dot(direction), feet[1]!.dot(direction))) / Math.max(.05, span), 0, 1);
-	// The compression is a RUNNING stance's, and `stance` is a running clock: it is read
-	// off how far a planted foot has travelled along the line of travel, and for a slide
-	// that line is the line between the feet, so the number it returns is not a phase of
-	// anything. Ungated, a defender's hips bobbed five centimetres to a clock that meant
-	// nothing, and a single frame with both feet up read as a whole stance ending. A slide
-	// and a backpedal are played out of `sink` instead, which is a crouch and not a cycle.
-	const runningHeight = RIG.standHip - .040 - mix(.046, .060, sprint) * compress
-		* (1 - Math.max(posture.sideways, posture.backward))
-		- HIP_EXTEND * smooth(M.smoothstep(sunk, .70, 1)) * (1 - M.smoothstep(clearance, 0, SIT_CLEAR)) + flight;
+	// The compression is a RUNNING stance's, and its clock is a running clock. For a slide
+	// the line of travel is the line between the feet, so a stance read along it is not a
+	// phase of anything: ungated, a defender's hips bobbed five centimetres to a clock that
+	// meant nothing, and a single frame with both feet up read as a whole stance ending. A
+	// slide and a backpedal are played out of `sink` instead, which is a crouch and not a
+	// cycle.
+	// And a centimetre lower again through the toe-off itself, on the foot's own phase so
+	// it is the same on both sides of the contact flag. The reach relief below is only
+	// given to a PLANTED foot, and with the hips at their curve height the trailing leg
+	// runs out of length on the last frame of every stance: the relief engaged there, six
+	// millimetres of it, and was handed back on the frame the flag cleared. A tick at
+	// every toe-off, the one place a stride has a seam for it to show in.
+	const pushOf = (i: number) => {
+		const u = (footPhase(i) - duty) / TOE_WINDOW;
+		return Math.abs(u) >= 1 ? 0 : (1 + Math.cos(Math.PI * u)) * .5;
+	};
+	const push = Math.max(pushOf(0), pushOf(1));
+	const runningHeight = RIG.standHip - .040 - HIP_EXTEND - (mix(.062, .078, sprint) * compress + TOE_SINK * push)
+		* (1 - Math.max(posture.sideways, posture.backward)) + flight;
 	// A slide and a backpedal are both played out of a sunk stance, and the ability to
 	// go back the other way on the next step is what the sinking buys. An athlete stood
 	// up in either of them is not defending, they are walking sideways. The base of a
@@ -868,14 +913,54 @@ export function solvePose(input: PoseInput): Pose {
 	// of not turning to run, and a trunk that counter-rotates through it is a run being
 	// played sideways. A backpedal keeps some of the rotation, but not a runner's.
 	const twist = mix(1, .12, posture.sideways) * mix(1, .55, posture.backward);
-	const lead = M.clamp((feet[0]!.dot(direction) - feet[1]!.dot(direction)) / Math.max(.14, stride * duty), -1, 1) * moving * twist;
-	// Against the arc this gait actually swings its feet through, not against a run's.
-	// A fixed thirty centimetres is a run's own peak, so a run and a sprint both pinned
-	// this at its clamp -- one obliquity for every pace above a jog -- while a walk, whose
-	// foot never leaves the floor by more than eleven centimetres, could only ever reach a
-	// third of it. A walking pelvis drops about as far as a running one; what changes with
-	// pace is how sharply, and that is the arch's own shape rather than its height.
-	const list = M.clamp((feet[1]!.y - feet[0]!.y) / mix(.115, mix(.30, .42, sprint), run), -1, 1) * moving;
+	// How far apart the feet are along the line of travel, as a share of the widest they
+	// ever get. That normaliser is not one stance -- both feet are moving, and their
+	// separation overshoots a stance by a quarter at a run and by nearly half at a sprint
+	// -- and taken against the stance and clamped to a unit, as it was, the shoulders were
+	// square-topped: full counter-rotation held for a fifth of the cycle and then thrown
+	// across it in three frames. On its own peak the signal is a sine that reaches one, and
+	// the soft unit is the safety net it reads as rather than the shape of the curve.
+	const stanceSpan = Math.max(.14, separationOf(input.speed, posture));
+	const lead = softUnit((feet[0]!.dot(direction) - feet[1]!.dot(direction)) / stanceSpan) * moving * twist;
+	// The pelvis lists towards the leg that is swinging, and how far through its own cycle
+	// each foot is comes from the planner, which is the only thing that knows.
+	//
+	// `cycle` is emphatically not that: it is a counter seeded off the athlete's id, while
+	// `rig/motion.ts` starts a runner on a lead foot it picks for itself and re-times every
+	// step around turns, stops and overextension. Measured against the planner's own feet
+	// the two run half a cycle apart as often as not, so anything read off the clock and
+	// applied to a recorded footfall is a coin toss. Nor can it be recovered downstream: a
+	// swing is a Hermite that runs backwards over its first sixth and overshoots its
+	// landing over its last eighth, so a phase read back off where the foot IS stalls
+	// either side of every footfall -- which is exactly where the list crosses and is
+	// moving fastest, and it cost the head five times the lateral acceleration the
+	// published phase does. Absent -- the canonical path, with no recorded footfalls -- the
+	// counter IS the gait, because the feet above were placed from it.
+	// And the list is a cosine of it, which is the one shape a frontal-plane trace has. It
+	// used to be the height difference of the two feet, and that is not an obliquity curve,
+	// it is a square wave: a foot on the floor contributes exactly zero, so through a
+	// walk's double support the hips sat dead level for a fifth of the cycle; and the swing
+	// arch it was normalised against has a flat top, so the trunk then sat pinned at its
+	// full seven degrees for most of the swing and crossed the whole fourteen in two
+	// frames. Measured, ninety-seven metres per second squared of lateral head acceleration
+	// at a sprint, twice a stride -- which is exactly the rocking that reads as a body
+	// being thrown from side to side rather than one running. It is a fifth of that now.
+	//
+	// Both feet are read and averaged. Either one carries the whole cycle on its own and on
+	// a steady stride they agree to a hundredth; where they do not is where one of them is
+	// doing something that is not a stride -- a stance cut short, a leap -- and there the
+	// average is the half of the body that still has a gait. It is also how a leap levels
+	// the trunk without a gate of its own: the planner brings the two phases together as it
+	// gathers the feet, and two feet on the same phase have no obliquity between them.
+	const listOf = (i: number) => Math.cos(Math.PI * 2 * (footPhase(i) - LIST_LAG));
+	// A slide and a backpedal keep their hips much flatter, and that is not a taste either:
+	// an obliquity is what a body does when it hands its weight from one leg to the other
+	// over a stride, and neither of those gaits does that. It used to come out of the
+	// arithmetic for free -- the list was read off how high the swing foot got, and a slid
+	// foot skims -- and read off a phase it has to be said. The two factors the gait clears
+	// its feet by.
+	const list = (listOf(0) - listOf(1)) * .5 * moving
+		* mix(1, .34, posture.sideways) * mix(1, .58, posture.backward);
 	// The shoulder girdle does not turn with the pelvis, it turns after it. A thorax that
 	// counter-rotates on the same frame as the hips reads as one rigid scissor; the
 	// tenth of a cycle it really trails by is most of what makes a stride look jointed.
@@ -883,7 +968,8 @@ export function solvePose(input: PoseInput): Pose {
 	// so recorded footfalls -- a turn, a stumble, a stop -- keep their own measured lead
 	// and gain only the delay.
 	const driveAt = (at: number) => -M.clamp(sampleFoot(wrap(at), input.speed, posture).travel / Math.max(.10, stride * duty / 2), -1, 1);
-	const leadAt = (at: number) => M.clamp((sampleFoot(wrap(at), input.speed, posture).travel - sampleFoot(wrap(at + .5), input.speed, posture).travel) / Math.max(.14, stride * duty), -1, 1);
+	const leadAt = (at: number) => softUnit((sampleFoot(wrap(at), input.speed, posture).travel
+		- sampleFoot(wrap(at + .5), input.speed, posture).travel) / stanceSpan);
 	const leadLag = lead + (leadAt(phase - mix(.05, mix(.09, .12, sprint), run)) - leadAt(phase)) * moving * twist;
 	// A body on one leg cannot hold its pelvis level: the swing side drops, and the
 	// trunk answers by side-bending over the leg that is carrying. Four degrees was a

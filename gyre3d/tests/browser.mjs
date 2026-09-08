@@ -19,11 +19,13 @@ let browser;
 const checks = [];
 const errors = [];
 const record = message => { checks.push(message); console.log(`PASS ${message}`); };
-const until = async (predicate, timeout = 15000) => {
+const until = async (predicate, timeout = 15000, what = "browser state") => {
 	const deadline = Date.now() + timeout;
 	while (Date.now() < deadline) { if (await predicate()) return; await new Promise(resolve => setTimeout(resolve, 100)); }
-	throw new Error("Timed out waiting for browser state");
+	throw new Error(`Timed out waiting for ${typeof what === "function" ? await what() : what}`);
 };
+/** What the scorebug reads right now, so a timeout names the state it gave up in. */
+const hudState = page => page.evaluate(() => ["turn", "clock", "phase", "status", "home-score", "away-score"].map(id => `${id}=${document.querySelector(`#${id}`)?.textContent}`).join(" ") + ` scrub=${document.querySelector("#scrubber")?.value}/${document.querySelector("#scrubber")?.max}`);
 try {
 	await until(async () => { if (server.exitCode !== null) throw new Error(serverLog); try { return (await fetch("http://127.0.0.1:4173/")).ok; } catch { return false; } });
 	browser = await chromium.launch({ headless: true });
@@ -88,6 +90,32 @@ try {
 	await until(async () => (await page.getByLabel("Camera view").inputValue()) === "auto");
 	await page.screenshot({ path: new URL("camera-auto.png", output).pathname });
 	record(`Arena-mounted cameras frame the play and the auto director cuts between angles (${[...directed].join(" / ")})`);
+	// The instant replay is a window over a live feed, not a cut away from it: the
+	// package runs in the corner while the match carries on underneath at the live edge.
+	//
+	// At 2x, not at the 8x the packages themselves allow. Headless Chromium rasterises
+	// in software and holds about three frames a second, so at 8x a frame advances two
+	// and a half seconds of match time -- past the director's resync gap, which makes it
+	// rebuild from the visible events and drop its queue, so no event play ever runs and
+	// there is nothing to replay. That is the software rasteriser, not the speed: on a
+	// machine drawing sixty frames a second 8x is a seventh of that gap.
+	await page.getByLabel("Playback speed", { exact: true }).selectOption("2");
+	await page.getByRole("button", { name: "Play", exact: true }).click();
+	await until(() => page.locator("#pip").isVisible(), 240000);
+	const arenaBox = await page.locator("#arena").boundingBox();
+	const pipBox = await page.locator("#pip-screen").boundingBox();
+	assert(pipBox.width > 60 && pipBox.height > 30, "The replay window must have a picture to draw into");
+	assert(pipBox.x >= arenaBox.x && pipBox.y >= arenaBox.y && pipBox.x + pipBox.width <= arenaBox.x + arenaBox.width && pipBox.y + pipBox.height <= arenaBox.y + arenaBox.height, "The replay window must sit inside the arena canvas");
+	assert.match(await page.locator("#pip-label").innerText(), /\S/);
+	const duringReplay = await page.locator("#status").innerText();
+	const replayClock = await page.locator("#scrubber").inputValue();
+	await until(async () => Number(await page.locator("#scrubber").inputValue()) > Number(replayClock) + 1);
+	assert.equal(duringReplay, "Live");
+	await page.screenshot({ path: new URL("instant-replay.png", output).pathname });
+	// And it hands back on its own; nothing but the package's own clock closes it.
+	await until(async () => !await page.locator("#pip").isVisible(), 30000);
+	await page.getByRole("button", { name: "Pause", exact: true }).click();
+	record("The instant replay plays as a picture-in-picture window while the live feed stays live");
 	await page.getByRole("button", { name: "Broadcast settings", exact: true }).click();
 	await page.getByLabel("Directing style").selectOption("action");
 	await page.getByLabel("Slow-motion replay packages after scores").uncheck();
@@ -138,6 +166,33 @@ try {
 	for await (const chunk of await (await repeatEvent).createReadStream()) repeated += chunk;
 	assert.deepEqual(JSON.parse(repeated), exported);
 	record("Restarting the same seed and format reproduces the complete browser result");
+	// The interval between Turns is five minutes of match time the engine simulates in
+	// full (law 1.3). Played straight it is five minutes of an empty court -- at 8x,
+	// thirty-seven seconds of one -- and the broadcast reads as hung. The show holds the
+	// interval for a beat and rejoins at the restart, so the next Turn has to arrive in
+	// far less than the interval's own length.
+	await page.getByRole("button", { name: "New match", exact: true }).click();
+	await page.getByRole("button", { name: "Start new match" }).click();
+	await until(async () => !await page.locator("#final-card").isVisible() && !(await page.locator("#loading").isVisible()));
+	await page.getByLabel("Playback speed", { exact: true }).selectOption("8");
+	// The Turn the interval interrupted is read in the same sample as the phase: the
+	// broadcast holds an interval for a beat of match time, which at 8x is well under a
+	// second of wall clock, so a poll that read the two separately could straddle the
+	// rejoin and then sit waiting for a Turn that had already been and gone.
+	let heldTurn = null;
+	await until(async () => {
+		const state = await page.evaluate(() => ({ phase: document.querySelector("#phase").textContent, turn: document.querySelector("#turn").textContent }));
+		if (state.phase !== "Interval") return false;
+		heldTurn = state.turn; return true;
+	}, 60000, "a Turn to end");
+	const enteredInterval = Date.now();
+	await until(async () => (await page.locator("#turn").innerText()) !== heldTurn, 60000, async () => `play to resume after the interval (${await hudState(page)})`);
+	const rejoinSeconds = (Date.now() - enteredInterval) / 1000;
+	assert(rejoinSeconds < 20, `Play resumed ${rejoinSeconds.toFixed(1)}s after the interval began; the broadcast should rejoin at the restart`);
+	await until(async () => (await page.locator("#phase").innerText()) !== "Interval", 20000, "the interval to leave the scorebug");
+	// Live or buffering, but not still advancing: the playhead is the viewer's again.
+	assert(["Live", "Buffering"].includes(await page.locator("#status").innerText()), `The feed should be playing after the rejoin (${await hudState(page)})`);
+	record(`Broadcast rejoins at the restart rather than playing out the five-minute interval (${heldTurn} + ${rejoinSeconds.toFixed(1)}s)`);
 	const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 1 });
 	mobile.on("pageerror", error => errors.push(error.message));
 	await mobile.goto(BROADCAST);

@@ -153,6 +153,55 @@ describe("the body against its own momentum",()=>{
   expect(mean(airborne)-mean(planted)).toBeGreaterThan(.006);
   expect(Math.max(...airborne)-Math.min(...planted)).toBeGreaterThan(.07);
  });
+ it.each([['steadyJog',2.8],['steadyRun',4],['steadySprint',7]] as const)("lifts the hips of a %s once per step, not twice",(clip,speed)=>{
+  // A running pelvis is lowest under the middle of a stance and highest in the middle
+  // of the flight, and between one footfall and the next it goes up once and comes
+  // down once. Measured, it used to go up twice: a hump at the end of the stance, a dip
+  // at the toe-off, and then a forty-millimetre spike in the middle of the flight, over
+  // six frames and back -- seven times gravity, for a body that is in the air and under
+  // gravity alone. Two rises a step is a hop on every stride.
+  const all=frames(clip,speed);
+  const falls:number[]=[];
+  for(let i=1;i<all.length;i++)for(let k=0;k<2;k++)if(all[i]!.pose.contacts[k]&&!all[i-1]!.pose.contacts[k])falls.push(i);
+  expect(falls.length).toBeGreaterThan(8);
+  for(let j=1;j<falls.length;j++){
+   const y=all.slice(falls[j-1]!,falls[j]!+1).map(f=>f.pose.pelvis.y);
+   // A rise is a climb that follows a fall of more than a centimetre from the last
+   // peak. The hop this exists to catch fell four between its two humps; the tick the
+   // reach relief leaves at a toe-off, which is the seam `docs/animation-research.md`
+   // records as a trade, falls under half of one.
+   let rises=0,high=y[0]!,fallen=true;
+   for(let i=1;i<y.length;i++){
+    if(y[i]!>y[i-1]!){ if(fallen){rises++;fallen=false;} high=Math.max(high,y[i]!); }
+    else if(high-y[i]!>.010){ fallen=true; high=y[i]!; }
+   }
+   expect(rises,`${clip} step ${j} at ${(1+falls[j-1]!/120).toFixed(2)}s`).toBe(1);
+  }
+ });
+ it.each([['accelerate',4,4.5],['startStop',4,3.2],['accelerate',7,4.5]] as const)("brings the feet back to half a cycle apart after %s at %s m/s",(clip,speed,from)=>{
+  // Each foot used to be timed off its own last landing and nothing else, so whatever
+  // offset a standing start or an acceleration left between the two was kept for good:
+  // measured over a match, 72% of consecutive running steps differed by more than a
+  // third in duration, with the feet anywhere from lock-step to antiphase. That is a
+  // gallop, and on a floor where every athlete starts from standing it was every athlete.
+  const all=frames(clip,speed);
+  // From a second and a half after the pace settles, which is a few strides.
+  const settled=all.filter(f=>f.sampled.input.speed>2.5 && 1+all.indexOf(f)/120>from);
+  expect(settled.length).toBeGreaterThan(90);
+  for(const f of settled){
+   const [a,b]=f.sampled.input.footTargets!.map(t=>t.phase!);
+   const apart=((b!-a!)%1+1)%1;
+   expect(Math.abs(apart-.5),`${clip} at ${(1+all.indexOf(f)/120).toFixed(2)}s`).toBeLessThan(.06);
+  }
+  // And the steps are even: one footfall to the next takes the same time whichever
+  // foot it is.
+  const falls:number[]=[];
+  for(let i=1;i<all.length;i++)if(1+i/120>from && all[i]!.sampled.input.speed>2.5)for(let k=0;k<2;k++)if(all[i]!.pose.contacts[k]&&!all[i-1]!.pose.contacts[k])falls.push(i);
+  for(let j=2;j<falls.length;j++){
+   const p=falls[j-1]!-falls[j-2]!,q=falls[j]!-falls[j-1]!;
+   expect(Math.max(p,q)/Math.min(p,q),`${clip} steps at ${(1+falls[j-2]!/120).toFixed(2)}s`).toBeLessThan(1.2);
+  }
+ });
  it.each(['steadyWalk','steadyRun','steadySprint','accelerate','brake','turnLeft','startStop'])("moves the hips of %s at a speed a body could",(clip)=>{
   // A hip that covers five centimetres in a sixtieth of a second is a pop, whatever
   // curve produced it. Everything here is a real take-off or a real landing.
@@ -320,7 +369,17 @@ describe("leaving the floor",()=>{
    }
    previous=pose;oldPosition=sampled.position;oldHeading=sampled.heading;
   }
-  expect(all.at(-1)!.pose.contacts,"and it ends on the floor").toEqual([true,true]);
+  // And it ends back on the floor: standing, with both feet down; out of a run, with
+  // the stride resumed -- each foot has landed again inside the last second, which a
+  // run at four metres a second does twice, and the hips are off the arc. The running
+  // clip used to be asked for both feet down as well, and got them, because the two
+  // stances overlapped: that was the gallop, not a landing.
+  expect(all.at(-1)!.sampled.input.lift??0,"the hips are off the arc").toBeLessThan(.001);
+  if(speed<.5)expect(all.at(-1)!.pose.contacts,"and it ends on the floor").toEqual([true,true]);
+  else{
+   const last=all.slice(-120);
+   for(let k=0;k<2;k++)expect(last.some((f,i)=>i>0&&f.pose.contacts[k]&&!last[i-1]!.pose.contacts[k]),`foot ${k} lands again`).toBe(true);
+  }
  });
  it("carries the hips on the arc rather than on a stride clock",()=>{
   // Every hip curve in the gait is written against a stance the athlete no longer has,

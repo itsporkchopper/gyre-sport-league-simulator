@@ -74,7 +74,13 @@ describe("presentation motion history",()=>{
   const top=frames.reduce((best,f)=>f.lift>best.lift?f:best);
   expect(top.pose.pelvis.y,"the hips take the arc").toBeGreaterThan(frames[0]!.pose.pelvis.y+.35);
   for(let i=0;i<2;i++) expect(top.pose.feet[i]!.y,"and the feet come with them").toBeGreaterThan(.35);
-  expect(frames.at(-1)!.pose.contacts.some(Boolean),"and it lands").toBe(true);
+  // The landing puts both feet down together, and from there the stride resumes: at
+  // three metres a second a stance comes round inside every half second, so the last
+  // half second has a foot on the floor in it. Not the last FRAME -- a run has a flight
+  // phase, and the last frame is entitled to be in it.
+  const down=frames.filter(f=>f.t>1+duration);
+  expect(down.some(f=>f.pose.contacts.every(Boolean)),"and it lands").toBe(true);
+  expect(down.slice(-Math.round(hz/2)).some(f=>f.pose.contacts.some(Boolean)),"and runs on from there").toBe(true);
   for(const f of frames) for(let i=0;i<2;i++) expect(f.pose.feet[i]!.y).toBeGreaterThanOrEqual(-1e-9);
  });
 });

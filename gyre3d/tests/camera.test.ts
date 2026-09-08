@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PerspectiveCamera, Vector3 } from "three";
 import { CAMERA_LABELS, CAMERA_MODES, DIRECTOR_STYLES, Director, SHOTS, analyse, azimuthOf, chaseHeadingOf, countEventsAt, dirOf, frameShot, sceneOf } from "../src/camera";
-import type { DirectorStyle, Framing, Shot } from "../src/camera";
+import type { DirectorStyle, Framing, ReplayRequest, Shot } from "../src/camera";
 import { makeMatch, openMatch } from "../src/match";
 import type { MatchEvent, MatchSnapshot } from "../src/match";
 import { KEEP_RADIUS_M, KEEP_ROOF_HEIGHT_M, PITCH_RADIUS_M, WINDOW_HEIGHT_M, WINDOW_SILL_M } from "../../src/geometry/constants";
@@ -160,19 +160,23 @@ describe("auto director", () => {
 		expect(cutsOf(seen)).toEqual([10, 12, 13.8, 16.2, 17.8]);
 		expect(seen.some(s => s.replay)).toBe(false);
 	});
-	it("asks for a slow-motion replay package after a score when the host allows it", () => {
+	it("asks for a slow-motion replay package after a score, and keeps the live feed on the match", () => {
 		const events = [score(12, "h1"), score(40, "a2", "away")];
 		const seen = run(new Director(), 10, 50, events, t => snapshot({ elapsedSec: t }), false, true);
-		const requests = seen.filter(s => s.replay).map(s => s.replay as { from: number; to: number; speed: number; shot: Shot; label: string });
+		const requests = seen.filter(s => s.replay).map(s => s.replay as ReplayRequest);
 		expect(requests.length).toBe(2);
 		expect(requests[0]!.from).toBeCloseTo(8.8); expect(requests[0]!.to).toBeCloseTo(12.6); expect(requests[0]!.speed).toBe(0.5);
 		expect(SHOTS).toContain(requests[0]!.shot); expect(requests[0]!.shot).not.toBe(requests[1]!.shot);
 		expect(requests[0]!.label.startsWith("Replay")).toBe(true);
+		// The package names its own subject, because the live lens has moved off the scorer by then.
+		expect(requests[0]!.focusId).toBe("h1"); expect(requests[1]!.focusId).toBe("a2");
+		// The package rides the reaction shot: it is asked for as the long lens goes on air,
+		// and the live feed never cuts to the replay's angle -- the inset carries that.
 		const started = seen.find(s => s.replay)!;
-		expect(started.shot).toBe(requests[0]!.shot);
-		expect(at(seen, started.t + 7.5).shot).toBe(requests[0]!.shot);
-		expect(at(seen, started.t + 7.8).shot).not.toBe(requests[0]!.shot);
-		expect(seen.some(s => s.shot === "telephoto" && s.t < 30)).toBe(false);
+		expect(started.shot).toBe("telephoto");
+		expect(seen.some(s => s.shot === requests[0]!.shot && s.t >= started.t && s.t < started.t + 1.5)).toBe(false);
+		// And the reaction is a normal play: the director is back on coverage right after it.
+		expect(at(seen, started.t + 1.8).shot).toBe("broadcast");
 	});
 	it("takes event cutaways in priority order and never strobes", () => {
 		const events: MatchEvent[] = [

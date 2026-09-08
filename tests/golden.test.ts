@@ -50,7 +50,18 @@ import { goldenRequests } from "./fixtures/teams";
 // happen, so the whole stream moved. Shots fall 87.9 -> 84.8 and points 30.9
 // -> 29.0 as the defence gains a dimension. Every strict and liveness band
 // passes at 400 matches.
-export const GOLDEN = "8893db25";
+// 2026-09-07, the Still Shot stops parking the floor (TDD 9.4): a major foul
+// used to hold the broadcast for twenty-one seconds, thirteen to seventeen of
+// them with every athlete standing perfectly still on a mark, because the
+// procedure's floor (twenty seconds) outlasted its setup and the Keepwright
+// turned the drum onto wherever the whistle caught the shooter -- at playing
+// rotation, six degrees a second, so a quarter-turn alone was sixteen seconds.
+// The floor is now the shooter's own five seconds and the shooter walks to the
+// point on the Cinder line the halted Window already faces, which 9.4 leaves to
+// their choosing. The shot geometry is unchanged -- on the Cinder line, Window
+// square to the shooter -- but its bearing, and so every position after a major
+// foul, moved, and with it the stream. Every band still passes at 400 matches.
+export const GOLDEN = "ce4a9a5f";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

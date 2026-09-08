@@ -175,7 +175,13 @@ export const stillShot = (
 	const shooter = shooterOverride ?? stillShooter(state, side);
 	if (!shooter) return;
 	const before = sampleBall(state);
-	const bearing = polarOf(shooter.pos).bearing;
+	// The shooter stands at any point on the Cinder line of their choosing (9.4), and the
+	// point they choose is the one the halted Window already faces. Taking their bearing
+	// where the whistle caught them instead left the Keepwright turning the drum onto them
+	// at playing rotation -- six degrees a second, so a quarter-turn was sixteen seconds of
+	// a stopped clock with every athlete standing on a mark, which is how a major foul came
+	// to stop the broadcast. The shooter walks the arc; the Keep no longer grinds round.
+	const bearing = state.heading;
 	state.keepStopped = true;
 	state.omega = 0;
 	const targets: Record<string, Vec2> = { [shooter.id]: vecOf({ r: state.rs.cinderRadiusM, bearing }) };

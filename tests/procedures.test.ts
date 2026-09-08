@@ -3,8 +3,10 @@ import { createEventSink } from "../src/engine/events";
 import { createMatchState } from "../src/engine/positional/setup";
 import { advanceProcedure, freePass, spin, startInterval, stillShot } from "../src/engine/positional/restarts";
 import { resolveRuleset } from "../src/engine/ruleset";
+import { STILL_SHOT_WALL_SEC } from "../src/engine/positional/constants";
 import { Rng } from "../src/rng/Rng";
 import { fixtureRequest } from "./fixtures/teams";
+import { createLiveMatch } from "../src/index";
 import { dist, radiusOf, vecOf } from "../src/engine/positional/state";
 
 const fixture = () => {
@@ -31,11 +33,44 @@ describe("physical procedures", () => {
 			expect(state.clock).toBe(900);
 		}
 		expect(state.stoppage).toBeNull();
-		expect(state.elapsedSec).toBeGreaterThan(10);
+		// The walk out and the ready beat sit on top of the shooter's five seconds (9.4);
+		// the procedure is physical, never a teleport into the throw.
+		expect(state.elapsedSec).toBeGreaterThan(STILL_SHOT_WALL_SEC);
 		expect(state.ball.kind).toBe("flight");
 		expect(sink.events.some((e) => e.kind === "score")).toBe(false);
 		expect(sink.events.at(-1)!.kind).toBe("clockStart");
 		for (const p of state.players.values()) expect(p.line.secondsPlayed).toBe(0);
+	});
+
+	it("does not park the floor on a major foul: the broadcast keeps moving into the Still Shot", () => {
+		// A major foul stopped the picture dead. Every athlete is put in procedure mode and
+		// held on a mark until the procedure's floor expires, so a floor longer than the
+		// setup is dead air -- fourteen bodies standing perfectly still while the
+		// presentation clock runs on. This is read at the live seam because that is where
+		// it was seen: the same snapshots the broadcast renders.
+		const request = fixtureRequest("live", { ruleset: { turnSeconds: 300 } });
+		const match = createLiveMatch(request, new Rng("m7"));
+		let time = 0, foul = 0, still = 0, longest = 0;
+		let previous = match.advanceTo(0).snapshot;
+		for (let i = 0; i < 2000; i++) {
+			const frame = match.advanceTo((time = Math.round((time + 0.05) * 1000) / 1000));
+			const snapshot = frame.snapshot;
+			if (foul) {
+				const moved = snapshot.players.some((p, index) => dist(p.pos, previous.players[index]!.pos) > 1e-9);
+				still = moved ? 0 : still + 0.05;
+				longest = Math.max(longest, still);
+			}
+			for (const event of frame.events) {
+				if (event.kind === "foul" && event.class === "major") foul = time;
+				if (event.kind === "stillShot" && foul) {
+					expect(time - foul).toBeLessThanOrEqual(10);
+					expect(longest).toBeLessThanOrEqual(2);
+					return;
+				}
+			}
+			previous = snapshot;
+		}
+		throw new Error("no major foul in the sampled window");
 	});
 
 	it("clears free passes to reachable legal positions with the running clock active", () => {

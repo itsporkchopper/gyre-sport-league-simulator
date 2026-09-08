@@ -41,6 +41,9 @@ export const RENDER_TIER_LABELS: Record<RenderTier, string> = {
 	plain: "Plain - no post-processing",
 };
 
+/** Where the picture-in-picture window sits on the canvas, in CSS pixels from the top left. */
+export interface InsetRect { x: number; y: number; width: number; height: number }
+
 interface TierSpec {
 	bloom: boolean;
 	/** Grade strength; the lower tiers keep a trace of the look for continuity. */
@@ -189,6 +192,37 @@ export class RenderPipeline {
 		if (this.current === "plain" || !this.composer) this.renderer.render(this.scene, this.camera);
 		else this.composer.render();
 		this.adapt(performance.now() - started);
+	}
+
+	/**
+	 * The picture-in-picture pass: the same scene drawn a second time into a region
+	 * of the same canvas, after the composited frame and over the top of it.
+	 *
+	 * It is deliberately not composited. The chain owns the whole canvas, so a second
+	 * composited pass would mean a second chain at a second size, and an inset a few
+	 * hundred pixels wide gains nothing from bloom and a grade that are both graded
+	 * for a full frame. Drawing straight to the default framebuffer still tone-maps,
+	 * because Three only suspends tone mapping when rendering into a target, so the
+	 * inset carries the same exposure as the picture behind it.
+	 *
+	 * The scissor is what makes this safe: the automatic clear at the top of a render
+	 * is confined to the box, so the live frame underneath survives everywhere else.
+	 * The frame time is not charged to the governor -- the inset is on air for a few
+	 * seconds at a time, and a tier demotion triggered by it would outlast it.
+	 */
+	renderInset(camera: T.PerspectiveCamera, rect: InsetRect) {
+		const width = Math.max(1, Math.round(rect.width)), height = Math.max(1, Math.round(rect.height));
+		const x = Math.round(rect.x), y = Math.round(rect.y);
+		if (x + width <= 0 || y + height <= 0 || x >= this.width || y >= this.height) return;
+		// WebGL counts from the bottom of the canvas; the layout counts from the top.
+		const bottom = this.height - y - height;
+		this.renderer.setViewport(x, bottom, width, height);
+		this.renderer.setScissor(x, bottom, width, height);
+		this.renderer.setScissorTest(true);
+		this.renderer.render(this.scene, camera);
+		this.renderer.setScissorTest(false);
+		this.renderer.setViewport(0, 0, this.width, this.height);
+		this.renderer.setScissor(0, 0, this.width, this.height);
 	}
 
 	private adapt(frameMs: number) {

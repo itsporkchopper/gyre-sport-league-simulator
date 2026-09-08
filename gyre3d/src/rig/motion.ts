@@ -10,7 +10,16 @@ export interface TrackedFoot { point: [number,number,number]; contact: boolean; 
  /** How far the foot is rolled about its own long axis, positive lifting the athlete's
   * right edge of it. The gait gives an inversion -- outside edge down -- which is the
   * same shape on both feet and opposite in world terms, so the side is applied here. */
- roll: number }
+ roll: number;
+ /** Where this foot is in its own cycle, [0,1): nought at the footfall, `duty` at the
+  * toe-off, and back round. The planner already knows this exactly -- it is the clock
+  * every step is timed on -- and nothing downstream could recover it: the pose's own
+  * cycle counter starts wherever the athlete's id hashes to while the planner starts on
+  * a binary lead-foot choice, so the two run half a cycle apart as often as not. Every
+  * curve keyed on where a foot is in its stride was reading the wrong foot's clock, and
+  * the trunk's frontal-plane list -- which was reverse-engineered out of the difference
+  * of the two feet's HEIGHTS, a square wave and not a phase -- was the worst of them. */
+ phase: number }
 export interface MotionFrame { time: number; distance: number; cycle: number; facing: number; speed: number; feet: TrackedFoot[];
  /** Hip height off the standing gait, m, and its rate. A leap is the one part of a
   * body's path the gait curves cannot describe: they are all written against a hip
@@ -64,8 +73,32 @@ const LIFT_LIMIT=6;
  * of a second, which is short enough that opening the hips out of a slide still lands
  * inside a couple of frames. */
 const POSTURE_TAU=.10;
+/** How many times its own cadence a foot's cycle phase may be wound on in a frame.
+ *
+ * The phase is a clock, and the things that make the planner re-time a step do not make
+ * time move: a stance is re-timed against the pace the athlete has NOW, so an athlete
+ * accelerating out of a walk finishes a stance planned at a stroll in seventy
+ * milliseconds and the phase covers a third of a cycle in four frames -- twelve times
+ * its own cadence, all of it landing in the trunk. A leap is worse: it suspends the gait
+ * outright and lands with the feet half a support apart, so the phase has half a cycle
+ * to make up whatever the take-off caught it at.
+ *
+ * The cap is measured against the cadence the athlete has now, which grows with the
+ * pace, so it is half again as fast as anything a stride does on its own: a steady gait
+ * publishes exactly one and is not touched at any speed. What it costs is a few frames
+ * of lag on the transients it does catch, which is what a body carrying its own mass
+ * through them looks like anyway. */
+const PHASE_RATE=1.6;
+/** How much of its own swing a foot may give up, or take on, to land half a cycle from
+ * the other foot's landing. A third covers the largest offset an acceleration was
+ * measured to leave (.19 of a cycle at a run) in a single step, and keeps every swing
+ * at least two thirds of the one the gait wrote. */
+const SYNC=.35;
 const up=new V(0,1,0);
 const delta=(a:number,b:number)=>((b-a+540)%360)-180;
+/** The same, in cycles: the short way round from one stride phase to another. */
+const cycleDelta=(a:number,b:number)=>((b-a+1.5)%1)-.5;
+const wrapCycle=(x:number)=>((x%1)+1)%1;
 const cloneFoot=(f:TrackedFoot):TrackedFoot=>({...f,point:[...f.point]});
 
 /** Footsteps have their own immutable liftoff/landing times. A speed change cannot
@@ -149,11 +182,17 @@ export class MotionTrack {
     if(!plans.length){
      const first=phaseOffset(p.id)>.5?1:0, running=profile.run>.5 && pace>.5;
      // Two feet on the floor at once is a real phase of a walk and of a slide, but not
-     // the same phase for both. A walker's feet straddle the line of travel, so starting
-     // them abreast costs nothing; a slider's lie ON it, so starting them abreast starts
-     // the leading foot at the far end of a stance it then has to walk all the way back
-     // through, closing the two of them to a hand's width on the way. Seed each of them
-     // where its own stance has it, which for a walker is where they already were.
+     // the same phase for both, so each is seeded where its own stance has it -- in time
+     // AND in place, which is the part that was missing. A walker used to be started
+     // abreast, on the grounds that a walker's feet straddle the line of travel and so
+     // starting them level costs nothing. It costs the gait: a foot the clock says is a
+     // step behind, standing where the clock says it is a step in front, spends its whole
+     // first stance walking backwards through two steps' worth of floor. It runs out of
+     // reach before the clock lets it go, the overextension rule drags it up early, and
+     // because each foot then keeps its own period from there that startup error never
+     // washes out -- measured, a walker's two feet sat .36 and .64 of a cycle apart for
+     // the rest of the clip instead of half and half. That is a limp, and it is what a
+     // walk read as. The same trap the antiphase runner start below exists to avoid.
      const stancePhase=(leading:boolean)=>leading ? Math.max(0,profile.duty-.06):.06;
      // Shared with the pose solver: a running foot is planted close to underneath.
      const reach=Math.min(reachCap,profile.stride*profile.duty*footLead(profile.run,posture));
@@ -161,11 +200,16 @@ export class MotionTrack {
       const lateral=rightAxis.clone().multiplyScalar(i ? half:-half);
       const leads=(i+first)%2===0;
       if(!running){
-       const point=lateral.clone().add(pos).addScaledVector(direction,sampleFoot(stancePhase(leads),pace,posture).travel*posture.sideways);
-       plans.push({foot:{point:point.toArray(),contact:true,pitch:0,yaw:facing,roll:0,step:0},from:point,start:t,land:t,next:t+(leads?0:period*.5),planted:t,due:leads?0:period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:0,rollFrom:0,plantPitch:0,plantRoll:0,target:point.clone(),air:null});
+       // How much of its own stance this foot has left, which is what makes the two lift
+       // half a period apart: the leading foot is .06 of a cycle from its toe-off and the
+       // trailing one a whole stance less that. A standing athlete's travel is nought at
+       // every phase, so they still start abreast, exactly as they did.
+       const at=stancePhase(leads),left=period*Math.max(0,profile.duty-at);
+       const point=lateral.clone().add(pos).addScaledVector(direction,sampleFoot(at,pace,posture).travel);
+       plans.push({foot:{point:point.toArray(),contact:true,pitch:0,yaw:facing,roll:0,step:0,phase:at},from:point,start:t,land:t,next:t+left,planted:t,due:left,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:0,rollFrom:0,plantPitch:0,plantRoll:0,target:point.clone(),air:null});
       }else if(leads){
        const point=pos.clone().add(lateral).addScaledVector(direction,-reach);
-       plans.push({foot:{point:point.toArray(),contact:true,pitch:sampleFoot(profile.duty,pace,posture).pitch,yaw:facing,roll:edge(i)*sampleFoot(profile.duty,pace,posture).roll,step:0},from:point.clone(),start:t,land:t,next:t,planted:t,due:0,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:0,rollFrom:0,plantPitch:0,plantRoll:0,target:point.clone(),air:null});
+       plans.push({foot:{point:point.toArray(),contact:true,pitch:sampleFoot(profile.duty,pace,posture).pitch,yaw:facing,roll:edge(i)*sampleFoot(profile.duty,pace,posture).roll,step:0,phase:profile.duty},from:point.clone(),start:t,land:t,next:t,planted:t,due:0,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:0,rollFrom:0,plantPitch:0,plantRoll:0,target:point.clone(),air:null});
       }else{
        // Half a period from its next lift, so it touches down in period*(.5-duty).
        const settle=period*(.5-profile.duty), u=M.clamp(.5/(1-profile.duty),0,1), phase=profile.duty+(1-profile.duty)*u;
@@ -174,13 +218,21 @@ export class MotionTrack {
        const target=pos.clone().add(lateral).addScaledVector(velocity,settle).addScaledVector(direction,reach);
        const point=from.clone().lerp(target,M.smoothstep(u,0,1));
        point.y=sampled.lift;
-       plans.push({foot:{point:point.toArray(),contact:false,pitch:sampled.pitch,yaw:facing,roll:edge(i)*sampled.roll,step:0},from,start:t-period*.5,land:t+settle,next:t+period*.5,planted:t,due:period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:sampled.pitch,rollFrom:edge(i)*sampled.roll,plantPitch:0,plantRoll:0,target,air:null});
+       plans.push({foot:{point:point.toArray(),contact:false,pitch:sampled.pitch,yaw:facing,roll:edge(i)*sampled.roll,step:0,phase},from,start:t-period*.5,land:t+settle,next:t+period*.5,planted:t,due:period*.5,stride:profile.stride,duty:profile.duty,pace,yawFrom:facing,pitchFrom:sampled.pitch,rollFrom:edge(i)*sampled.roll,plantPitch:0,plantRoll:0,target,air:null});
       }
      }
     }
     for(let i=0;i<2;i++){
      const plan=plans[i]!,foot=plan.foot,other=plans[1-i]!;
      const lateral=rightAxis.clone().multiplyScalar(i ? half:-half);
+     // Where this foot is in its own cycle, wound on the short way round and no faster
+     // than a stride ever turns. Every branch below reports where it thinks the foot is;
+     // this is what the frame actually publishes.
+     const advance=(wanted:number)=>{
+      if(!subDt){foot.phase=wrapCycle(wanted);return;}
+      const cap=subDt*PHASE_RATE*Math.max(.4,Math.max(.15,pace)/Math.max(.3,profile.stride));
+      foot.phase=wrapCycle(foot.phase+M.clamp(cycleDelta(foot.phase,wanted),-cap,cap));
+     };
      // A leap suspends the gait rather than bending it. There is no step to plan while
      // the hips are off their band: both feet hold the place under the body they left
      // the floor in, ride the arc, and land in that same relation to the hips -- which
@@ -199,6 +251,15 @@ export class MotionTrack {
       point.y=plan.air.foot.y*(1-gather)+airborneFoot.lift;
       foot.point=point.toArray();foot.contact=false;
       foot.pitch=M.lerp(foot.pitch,airborneFoot.pitch,gather);foot.yaw=facing;foot.roll=M.lerp(foot.roll,0,gather);
+      // And it gathers in its own cycle as well as under the body, onto the phase the
+      // landing will read -- which is not a footfall for both of them: the planner puts
+      // the feet down half a support apart so the first step out of a leap is a step and
+      // not a hop, so the stance that follows reads the trailing foot at half its duty.
+      // A leap can begin on any frame of a stride; left frozen wherever the take-off
+      // caught it, the phase then had up to half a cycle to make up on the single landing
+      // frame, and the trunk answered with four hundred metres per second squared of
+      // head. The rate cap holds what is left of it to a walk-in over a few frames.
+      advance(i ? 0:profile.duty*.5);
       continue;
      }
      if(plan.air){
@@ -244,7 +305,26 @@ export class MotionTrack {
      const airtime=1-2*profile.duty;
      if(foot.contact && ((pace>.12 && t>=plan.next) || overextended) && (airtime>.02 || other.foot.contact || overextended)){
       const recovering=pace<=.12,stepProfile=recovering ? gaitProfile(1,posture):profile,stepPeriod=recovering ? .7:period;
-      plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=t+stepPeriod*(1-stepProfile.duty);plan.yawFrom=foot.yaw;plan.pitchFrom=foot.pitch;plan.rollFrom=foot.roll;foot.contact=false;foot.step++;plan.target=clearOf(pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(reachCap,plan.stride*plan.duty*footLead(stepProfile.run,posture))*M.smoothstep(pace,0,.3)));
+      // When this foot lands: its own swing, pulled towards half a cycle from the OTHER
+      // foot's landing -- the one it has just made, or the one it is about to make.
+      // Each foot used to be timed off nothing but its own last footfall, and the two
+      // clocks had no reason to agree: a standing start lifts the second foot when the
+      // first one lands, an acceleration shortens every stance against the pace the
+      // athlete has NOW while the swing already in the air keeps the length it was
+      // planned with, and each of those leaves the feet somewhere other than half a
+      // cycle apart -- for good, because from there each foot keeps its own period.
+      // Measured over a match, 72% of consecutive running steps differed by more than
+      // a third in duration and the two feet sat anywhere from lock-step to antiphase.
+      // That is a gallop, and on a floor where everyone starts from standing it was
+      // everyone. A body cannot do this: the swing leg lands off the support leg's
+      // push, so the landing is timed against the other foot, and one step is enough
+      // to put a stride back in phase. The correction is bounded so a swing is never
+      // asked to be less than two thirds of itself, which a leg cannot do either.
+      const swing=stepPeriod*(1-stepProfile.duty);
+      const anchored=other.foot.contact ? t-other.planted<stepPeriod:true;
+      const wanted=(other.foot.contact ? other.planted:other.land)+stepPeriod*.5;
+      const landing=t+swing+(anchored ? M.clamp(wanted-t-swing,-SYNC*swing,SYNC*swing):0);
+      plan.from.set(...foot.point);plan.start=t;plan.stride=stepProfile.stride;plan.duty=stepProfile.duty;plan.pace=recovering ? 1:pace;plan.land=landing;plan.yawFrom=foot.yaw;plan.pitchFrom=foot.pitch;plan.rollFrom=foot.roll;foot.contact=false;foot.step++;plan.target=clearOf(pos.clone().add(lateral).addScaledVector(velocity,plan.land-t).addScaledVector(direction,Math.min(reachCap,plan.stride*plan.duty*footLead(stepProfile.run,posture))*M.smoothstep(pace,0,.3)));
      }
      if(!foot.contact){
       const u=M.clamp((t-plan.start)/(plan.land-plan.start),0,1);
@@ -285,6 +365,12 @@ export class MotionTrack {
       // by taking the whole fifty-four degrees in one frame: six thousand degrees a
       // second, on the stride out of every leap landing. The yaw has always been carried
       // across this seam; the pitch and the roll are the same fact about the same foot.
+      // The one number the pose cannot work out for itself. A swing is a Hermite that is
+      // fast through the middle and slow at both ends, and it runs BACKWARDS over its
+      // first sixth and overshoots its landing over its last eighth, so a phase read off
+      // where the foot is stalls either side of every footfall. Here it is simply the
+      // clock the step is being played on.
+      advance(cyclePhase);
       const held=sampleFoot(cyclePhase,pace,posture),leaving=M.smoothstep(u,0,.16);
       foot.pitch=M.lerp(plan.pitchFrom,held.pitch,leaving);
       foot.roll=M.lerp(plan.rollFrom,edge(i)*held.roll+slideRoll,leaving);
@@ -307,6 +393,7 @@ export class MotionTrack {
       // foot planted at a walk's .62 and still down at a run's .34 was sampling a sixth
       // of a metre PAST the toe-off, on the swing half of the curve, and came back up
       // twenty degrees while it was still on the floor.
+      advance(stance*profile.duty);
       const planted=sampleFoot(stance*profile.duty,pace,posture),settled=M.smoothstep(stance,0,.14);
       foot.pitch=M.lerp(plan.plantPitch,planted.pitch,settled);
       foot.roll=M.lerp(plan.plantRoll,edge(i)*planted.roll+slideRoll,settled);
@@ -327,7 +414,11 @@ export class MotionTrack {
    let hi=1;while(hi<samples.length-1 && samples[hi]!.time<time)hi++;
    const x=samples[Math.max(0,hi-1)]!,y=samples[Math.min(hi,samples.length-1)]!;
    const u=y.time>x.time ? M.clamp((time-x.time)/(y.time-x.time),0,1):0;
-   const feet=x.feet.map((foot,i)=>{const after=y.feet[i]!;return{point:new V(...foot.point).lerp(new V(...after.point),u).toArray(),contact:foot.contact && after.contact,pitch:M.lerp(foot.pitch,after.pitch,u),roll:M.lerp(foot.roll,after.roll,u),yaw:foot.yaw+delta(foot.yaw,after.yaw)*u,step:u===1?after.step:foot.step};});
+   const feet=x.feet.map((foot,i)=>{const after=y.feet[i]!;return{point:new V(...foot.point).lerp(new V(...after.point),u).toArray(),contact:foot.contact && after.contact,pitch:M.lerp(foot.pitch,after.pitch,u),roll:M.lerp(foot.roll,after.roll,u),yaw:foot.yaw+delta(foot.yaw,after.yaw)*u,step:u===1?after.step:foot.step,
+    // A cycle wraps at the footfall, so it is carried across the seam the way the yaw is
+    // rather than averaged through it: a plain lerp over a footfall runs the phase
+    // backwards through the whole stride in one frame.
+    phase:wrapCycle(foot.phase+cycleDelta(foot.phase,after.phase)*u)};});
    const pair=(a:[number,number,number],b:[number,number,number]):[number,number,number]=>[M.lerp(a[0],b[0],u),M.lerp(a[1],b[1],u),M.lerp(a[2],b[2],u)];
    return[id,{time,distance:M.lerp(p.distance,next.distance,alpha),cycle:M.lerp(x.cycle,y.cycle,u),facing:x.facing+delta(x.facing,y.facing)*u,speed:M.lerp(x.speed,y.speed,u),feet,
     lift:M.lerp(x.lift,y.lift,u),liftRate:M.lerp(x.liftRate,y.liftRate,u),

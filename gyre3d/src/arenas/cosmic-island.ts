@@ -1,9 +1,12 @@
 import * as T from "three";
 import { disposeObject } from "../render/dispose";
+import { createCosmicMotion } from "./cosmic-motion";
 
 /** The Blender shell is separate from all authoritative match geometry. */
 export function loadCosmicIsland(parent: T.Group) {
 	let disposed = false;
+	let motion: ReturnType<typeof createCosmicMotion> | undefined;
+	const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
 	const ready = (async () => {
 		const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
 			import("three/addons/loaders/GLTFLoader.js"), import("three/addons/libs/meshopt_decoder.module.js"),
@@ -19,8 +22,13 @@ export function loadCosmicIsland(parent: T.Group) {
 			}
 		});
 		parent.add(gltf.scene);
+		motion = createCosmicMotion(gltf.scene);
 	})();
-	return { ready, dispose() { disposed = true; } };
+	return {
+		ready,
+		update(elapsedSec: number) { if (!disposed) motion?.update(elapsedSec, preference.matches); },
+		dispose() { disposed = true; motion = undefined; },
+	};
 }
 
 /** A complete spherical sky, so every match camera can orbit the actual map. */

@@ -241,6 +241,30 @@ export const excursionOf = (speed: number, posture: Posture = ALIGNED) => {
  excursions.set(key, worst);
  return worst;
 };
+/** The widest the two feet ever get from each other along the line of travel over one
+ * cycle, swept once and remembered.
+ *
+ * It is not `stride * duty`. That is one stance, and both feet are moving: measured, the
+ * separation reaches 1.04 stances at a walk, 1.27 at a run and 1.45 at a sprint. The
+ * trunk's counter-rotation was normalised on the stance and then clamped to a unit,
+ * which on a quantity that overshoots by a quarter is not a limit -- it is a square
+ * wave, holding full rotation for a fifth of every cycle and crossing between the two
+ * extremes in three frames.
+ *
+ * Every athlete on the floor asks for this every frame and the answer only depends on
+ * three numbers, so it is memoised on them rather than swept ninety-six times a body. */
+const separations = new Map<string, number>();
+export const separationOf = (speed: number, posture: Posture = ALIGNED) => {
+ const key = `${Math.round(speed * 50)}:${Math.round(posture.sideways * 64)}:${Math.round(posture.backward * 64)}`;
+ const known = separations.get(key);
+ if (known !== undefined) return known;
+ let worst = 0;
+ for (let i = 0; i < 96; i++) worst = Math.max(worst,
+  Math.abs(sampleFoot(i / 96, speed, posture).travel - sampleFoot((i / 96 + .5) % 1, speed, posture).travel));
+ if (separations.size > 4096) separations.clear();
+ separations.set(key, Math.max(.05, worst));
+ return separations.get(key)!;
+};
 /** Half the distance between the feet, measured across the athlete.
  *
  * A run keeps them a hand's width either side of the line of travel and swings them

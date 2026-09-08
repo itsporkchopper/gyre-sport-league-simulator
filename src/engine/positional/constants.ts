@@ -123,6 +123,17 @@ export const PASS_EV_COST = 0.35;
 export const GROUND_FOUL_P = 0.01;
 /** EV penalty on a wall pass outside a Wall-and-go call. */
 export const WALL_PASS_EV_PENALTY = 0.15;
+/**
+ * Share of deliberate releases (3.4) the releasing side gets back.
+ *
+ * MEASURED: 53.8% over 10 matches, seed "gyre", 2026-09-07 -- a released ball is
+ * a loose ball and the floor does not care who put it there. The option was
+ * priced at a flat -0.05, which is what it costs to bend down, not what it costs
+ * to lose the ball half the time. Before AI 2 gave every carrier an assigned
+ * marker the gate (`nearestDef < 1.2`) almost never opened and the price never
+ * mattered: 1.4 releases a match at a326b33 against 50.7 now.
+ */
+export const RELEASE_KEEP_P = 0.54;
 
 // --- Shot model (design 12.5) ------------------------------------------------------
 /**
@@ -278,8 +289,17 @@ export const OCCUPANCY_SUSPENSION = 3.0;
 /** Still Shot make logit at stillShot centre (about 0.75). */
 export const STILL_BASE = 1.1;
 export const STILL_SKILL = 0.08;
-/** Still Shot procedure wall-clock cost, s (does not advance the match clock). */
-export const STILL_SHOT_WALL_SEC = 20;
+/**
+ * Still Shot procedure floor, s (9.4: the shooter has five seconds from the whistle
+ * to throw). It does not advance the match clock, and it is a floor rather than the
+ * cost of the whole procedure: everything in a Still Shot that takes real time --
+ * the walk out to the Cinder line, the Keep turning its Window onto the shooter, an
+ * excluded athlete leaving the pitch -- already gates the restart on its own. A floor
+ * longer than that setup is not procedure, it is dead air, and it is spent with every
+ * athlete parked on a mark: at twenty this stopped the broadcast for fifteen seconds
+ * of standing still on every major foul.
+ */
+export const STILL_SHOT_WALL_SEC = 5;
 /** Advantage window, s (8.2). */
 export const ADVANTAGE_SEC = 4;
 /** Clutch composure swing on shot logits in the last 3 minutes within 3 points. */

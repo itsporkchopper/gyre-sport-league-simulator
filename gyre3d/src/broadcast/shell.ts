@@ -11,7 +11,7 @@ import { arenaName } from "../arenas/catalog";
 import "./shell.css";
 import { RENDER_TIERS, RENDER_TIER_LABELS, Viewer } from "../viewer";
 import { kitFor } from "../kit";
-import type { CameraMode, RenderTier } from "../viewer";
+import type { CameraMode, InsetRect, RenderTier } from "../viewer";
 import { CAMERA_GROUPS, CAMERA_LABELS, CAMERA_MODES, DIRECTOR_STYLES, DIRECTOR_STYLE_LABELS } from "../camera";
 import type { DirectorStyle, ReplayRequest } from "../camera";
 import { PlaybackClock, ReplayBuffer } from "../playback";
@@ -93,6 +93,7 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
     <div class="match-billing"><span><i class="home-dot"></i><span id="billing-home">Harbour Gyre</span></span><span class="versus">vs</span><span><i class="away-dot"></i><span id="billing-away">Northgate Keep</span></span></div>
     <button id="watch">Watch the match <span aria-hidden="true">${playIcon}</span></button>
   </section>
+  <div id="pip" class="pip" hidden aria-label="Instant replay"><div id="pip-screen" class="pip-screen"></div><div class="replay-bug"><i class="replay-dot"></i>Replay<span id="pip-label">Reverse angle</span><b id="pip-rate">½×</b></div></div>
   <div class="on-air-note" id="camera-note">Auto director</div>
   <aside id="match-center" class="match-center" hidden aria-label="Match center">
     <div class="panel-heading"><h2>Match center</h2><button id="close-center" aria-label="Close match center">×</button></div>
@@ -112,7 +113,7 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
       <div class="secondary-controls"><label class="sr-only" for="camera">Camera view</label><select id="camera" title="Camera view (C cycles, A toggles the director)">${cameraOptions}</select><button id="center-toggle" aria-expanded="false" aria-controls="match-center">Match center</button><button id="settings-toggle" title="Broadcast settings" aria-label="Broadcast settings"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="#17313e"/><circle cx="15" cy="17" r="3" fill="#17313e"/></svg></button><button id="fullscreen" title="Fullscreen (F)" aria-label="Enter fullscreen">⛶</button>${league ? `<button id="watch-close">Leave broadcast</button>` : ""}</div>
     </div>
   </footer>
-  <dialog id="settings"><form id="setup-form"><div class="panel-heading"><h2>Broadcast settings</h2><button type="button" id="close-settings" aria-label="Close settings">×</button></div><fieldset><legend>Presentation</legend><label class="check"><input id="numbers" type="checkbox"> Athlete numbers</label><label class="check"><input id="guide" type="checkbox"> Arena markings and shooting guide</label><label class="check"><input id="trail" type="checkbox" checked> Ball trail</label><label for="quality">Picture quality</label><select id="quality">${qualityOptions}</select><p>Automatic reads the graphics driver and steps the look down on its own if frames start to drop.</p><button type="button" id="sound" aria-pressed="false">Enable arena sound</button></fieldset><fieldset><legend>Auto director</legend><label for="director-style">Directing style</label><select id="director-style">${styleOptions}</select><label class="check"><input id="director-replays" type="checkbox" checked> Slow-motion replay packages after scores</label><p>The director reads breaks, shot threats, pressure, spacing and the match story, and cuts between fifteen angles with television grammar: minimum holds, no jump cuts between close-ups, fresh angles first.</p></fieldset>${league ? "" : `<fieldset><legend>Start a new match</legend><label for="seed">Match seed</label><input id="seed" value="foundry-01" maxlength="100" required><p>Use the same seed and format to replay the same match.</p><label for="duration">Format</label><select id="duration"><option value="900">Regulation · 3 × 15 minutes</option><option value="300">Exhibition · 3 × 5 minutes</option><option value="60">Quick exhibition · 3 × 1 minute</option></select><p>Five-minute intervals and overtime follow Gyre rules. Use +30s or faster playback to move ahead.</p><button type="submit" class="accent-button">Start new match</button></fieldset>`}<p class="shortcuts">Space: play/pause · ←: replay 10s · F: fullscreen<br>C / Shift+C: next / previous camera · A: auto director on/off<br>The auto director cuts between fifteen angles from the match state and events. Free camera: drag to orbit, scroll to zoom.</p></form></dialog>
+  <dialog id="settings"><form id="setup-form"><div class="panel-heading"><h2>Broadcast settings</h2><button type="button" id="close-settings" aria-label="Close settings">×</button></div><fieldset><legend>Presentation</legend><label class="check"><input id="numbers" type="checkbox"> Athlete numbers</label><label class="check"><input id="guide" type="checkbox"> Arena markings and shooting guide</label><label class="check"><input id="trail" type="checkbox" checked> Ball trail</label><label for="quality">Picture quality</label><select id="quality">${qualityOptions}</select><p>Automatic reads the graphics driver and steps the look down on its own if frames start to drop.</p><button type="button" id="sound" aria-pressed="false">Enable arena sound</button></fieldset><fieldset><legend>Playback</legend><label class="check"><input id="pause-hidden" type="checkbox" checked> Pause when this tab is hidden</label><p>Off leaves the broadcast playing, so a hidden tab jumps back to live rather than holding where you left it.</p></fieldset><fieldset><legend>Auto director</legend><label for="director-style">Directing style</label><select id="director-style">${styleOptions}</select><label class="check"><input id="director-replays" type="checkbox" checked> Slow-motion replay packages after scores</label><p>The director reads breaks, shot threats, pressure, spacing and the match story, and cuts between fifteen angles with television grammar: minimum holds, no jump cuts between close-ups, fresh angles first.</p></fieldset>${league ? "" : `<fieldset><legend>Start a new match</legend><label for="seed">Match seed</label><input id="seed" value="foundry-01" maxlength="100" required><p>Use the same seed and format to replay the same match.</p><label for="duration">Format</label><select id="duration"><option value="900">Regulation · 3 × 15 minutes</option><option value="300">Exhibition · 3 × 5 minutes</option><option value="60">Quick exhibition · 3 × 1 minute</option></select><p>Five-minute intervals and overtime follow Gyre rules. The broadcast rejoins at the restart rather than playing an interval out; scrub back to watch one.</p><button type="submit" class="accent-button">Start new match</button></fieldset>`}<p class="shortcuts">Space: play/pause · ←: replay 10s · F: fullscreen<br>C / Shift+C: next / previous camera · A: auto director on/off<br>The auto director cuts between fifteen angles from the match state and events. Free camera: drag to orbit, scroll to zoom.</p></form></dialog>
 </main>`;
 
 	const stage = host.querySelector<HTMLElement>(".broadcast")!;
@@ -125,9 +126,53 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 	let viewer: Viewer | null = null, spec: MatchSpec | null = null;
 	let buffer = new ReplayBuffer(), playback = new PlaybackClock(), events: MatchEvent[] = [], result: MatchResult | null = null;
 	let finished = false, pending = false, replay = false, skipUntil = 0, failed = false, introDismissed = false, disposed = false, raf = 0;
-	/** A director replay package in progress: buffered frames play slowed from a fresh angle while the live clock holds. */
-	let packageReplay: (ReplayRequest & { at: number; lastNow: number }) | null = null, replayPackages = true;
-	const canPackageReplay = () => replayPackages && introDismissed && !replay && !skipUntil && !finished && playback.speed <= 2 && !packageReplay && document.visibilityState === "visible";
+	/**
+	 * The interval between Turns is five minutes of real match time (law 1.3), and the
+	 * engine simulates every tick of it: the bench walks on, the substitutions complete,
+	 * the sides line up and then nothing happens for the rest of the five minutes. Played
+	 * at 1x that is five minutes of an empty court before play resumes, which is what a
+	 * viewer reads as the broadcast having hung. So the broadcast does what a television
+	 * broadcast does with an interval: it stays with it for a beat, then rejoins at the
+	 * restart. Nothing is thrown away -- the frames are still simulated and still land in
+	 * the buffer, so the interval can be scrubbed back into like any other passage -- and
+	 * the jump is abandoned the moment the viewer takes the controls.
+	 */
+	let rejoining = false;
+	/** Match time at which the playhead entered the interval it is showing, or null outside one. */
+	let intervalFrom: number | null = null;
+	/** How much of the interval is shown before the broadcast skips ahead, s of match time. */
+	const INTERVAL_HOLD_SEC = 5;
+	/** Abandon a rejoin: the viewer has taken the controls, and the playhead is theirs again. */
+	function stopRejoin() { if (!rejoining) return; rejoining = false; skipUntil = 0; }
+	/** Where play resumes after the interval the playhead is in, or null if it is not simulated yet. */
+	function restartAfter(from: number): number | null { return buffer.frames.find(f => f.elapsedSec > from && f.phase !== "interval")?.elapsedSec ?? null; }
+	/**
+	 * A director replay package on air. It runs in the picture-in-picture window on its
+	 * own slowed clock while the live feed carries on underneath it at the live edge,
+	 * which is the whole point of the inset: the match is never taken off the screen to
+	 * show something that already happened.
+	 */
+	let packageReplay: (ReplayRequest & { at: number; lastNow: number }) | null = null, replayPackages = true, pauseWhenHidden = true;
+	/**
+	 * The speed ceiling used to be 2x, because a package took the feed over and every
+	 * second spent on it was a second of live match not shown. In the window it costs
+	 * the live feed nothing, so it only has to stay inside what the buffer still holds:
+	 * a package runs about eight seconds of wall clock, which is a minute of match time
+	 * at 8x against a two-minute buffer. Above that a replay would be stale before it
+	 * finished, so the ceiling stays.
+	 */
+	const canPackageReplay = () => replayPackages && introDismissed && !replay && !skipUntil && !finished && playback.speed <= 8 && !packageReplay && document.visibilityState === "visible";
+	/** Take the package off air and close the window. Every path out of a replay goes through here. */
+	function endPackage() { packageReplay = null; viewer?.closeInset(); show("pip", false); }
+	/**
+	 * Where the inset sits on the canvas, in CSS pixels from the top left of the arena.
+	 * The layout owns the position -- the window is a real element, so it moves with the
+	 * breakpoints and the match centre -- and the renderer is told where it landed.
+	 */
+	function insetRect(): InsetRect {
+		const screen = el("pip-screen").getBoundingClientRect(), arena = el("arena").getBoundingClientRect();
+		return { x: screen.left - arena.left, y: screen.top - arena.top, width: screen.width, height: screen.height };
+	}
 	let lastHud = 0, lastEventCount = -1, lastSnapshot: MatchSnapshot | null = null, previousScore = 0;
 
 	function fail(message: string) {
@@ -158,12 +203,15 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 		setCamera(CAMERA_MODES[(index + step + CAMERA_MODES.length) % CAMERA_MODES.length]!);
 	}
 	function selectPlayer(id: string) { if (viewer) viewer.selected = id; lastHud = 0; }
-	function setCenter(open: boolean) { show("match-center", open); el("center-toggle").setAttribute("aria-expanded", String(open)); }
+	// The match centre occupies the right of the frame, which is where the inset lives.
+	// The window steps aside for it rather than being drawn behind a panel it cannot be seen through.
+	function setCenter(open: boolean) { show("match-center", open); stage.classList.toggle("centre-open", open); el("center-toggle").setAttribute("aria-expanded", String(open)); }
 	/** Everything the broadcast holds about one match, so a restart is a clean sheet. */
 	function reset() {
 		buffer = new ReplayBuffer(); playback = new PlaybackClock(); playback.speed = openingSpeed;
 		events = []; result = null; finished = false; spec = null;
-		pending = false; replay = false; skipUntil = 0; failed = false; lastEventCount = -1; previousScore = 0; packageReplay = null;
+		pending = false; replay = false; skipUntil = 0; failed = false; lastEventCount = -1; previousScore = 0; endPackage();
+		rejoining = false; intervalFrom = null;
 		playback.paused = !introDismissed; lastSnapshot = null;
 		for (const id of ["error", "final-card", "score-flash", "player-card"]) show(id, false);
 		show("loading", true); text("status", "Connecting"); el<HTMLSelectElement>("speed").value = String(openingSpeed);
@@ -188,6 +236,15 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 		frames(payload) {
 			pending = false; buffer.append(payload.frames, playback.time); events.push(...payload.events);
 			result = payload.result ?? result; finished = finished || !!result || !!payload.finished;
+			// A rejoin that had to wait on the simulator: the target is open-ended until the
+			// restart is buffered, which also holds the playhead at the live edge -- still
+			// inside the interval, since a buffered restart is exactly what `restartAfter`
+			// looks for -- so the buffer trims behind it instead of growing without bound.
+			if (rejoining) {
+				const restart = restartAfter(intervalFrom ?? 0);
+				if (restart === null) skipUntil = Number.POSITIVE_INFINITY;
+				else { rejoining = false; skipUntil = restart; }
+			}
 			if (skipUntil) { playback.seek(Math.min(skipUntil, buffer.end), buffer.start, buffer.end); if (buffer.end >= skipUntil || finished) skipUntil = 0; }
 			show("loading", false); show("intro", !introDismissed);
 			requestMore();
@@ -226,12 +283,12 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 		const complete = s.phase === "finished";
 		text("home-score", s.score.home); text("away-score", s.score.away); text("clock", formatTime(s.clock));
 		text("turn", s.turn === 4 ? "Sudden Turn" : s.turn === 5 ? "Shootout" : `Turn ${s.turn}`);
-		text("status", failed ? "Offline" : complete ? "Final" : skipUntil ? "Advancing" : packageReplay ? "Replay" : playback.paused ? "Paused" : replay ? "Replay" : pending && playback.time >= buffer.end - 0.01 ? "Buffering" : "Live");
+		text("status", failed ? "Offline" : complete ? "Final" : skipUntil ? "Advancing" : playback.paused ? "Paused" : replay ? "Replay" : pending && playback.time >= buffer.end - 0.01 ? "Buffering" : "Live");
 		text("phase", { play: "In play", restart: "Restart", interval: "Interval", shootout: "Still Shots", finished: "Full time" }[s.phase]);
 		text("rotation", `${s.direction === "cw" ? "↻" : "↺"} ${Math.round(s.heading)}°`);
 		el("play").innerHTML = playback.paused ? playIcon : pauseIcon; el("play").setAttribute("aria-label", playback.paused ? "Play" : "Pause");
-		text("ticker-label", replay || packageReplay ? "Instant replay" : complete ? "Full time" : "Match commentary");
-		el("ticker-label").classList.toggle("replay", replay || !!packageReplay);
+		text("ticker-label", replay ? "Instant replay" : complete ? "Full time" : "Match commentary");
+		el("ticker-label").classList.toggle("replay", replay);
 		if (viewer) text("camera-note", viewer.shotLabel);
 		const scrubber = el<HTMLInputElement>("scrubber"); scrubber.min = String(buffer.start); scrubber.max = String(Math.max(buffer.end, 0.05)); scrubber.value = String(playback.time);
 		// The filled part of the scrub bar is painted from this, because WebKit
@@ -277,11 +334,11 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 	}
 
 	el("watch").onclick = () => { introDismissed = true; show("intro", false); playback.paused = false; requestMore(); };
-	el("play").onclick = () => { introDismissed = true; show("intro", false); playback.paused = !playback.paused; lastHud = 0; requestMore(); };
-	el("rewind").onclick = () => { packageReplay = null; playback.seek(playback.time - 10, buffer.start, buffer.end); replay = true; lastHud = 0; };
-	el("skip").onclick = () => { introDismissed = true; show("intro", false); packageReplay = null; skipUntil = playback.time + 30; replay = false; if (finished) { playback.seek(skipUntil, buffer.start, buffer.end); skipUntil = 0; } requestMore(); };
-	el("live").onclick = () => { packageReplay = null; playback.seek(buffer.end, buffer.start, buffer.end); replay = false; lastHud = 0; };
-	el<HTMLInputElement>("scrubber").oninput = e => { packageReplay = null; playback.seek(Number((e.target as HTMLInputElement).value), buffer.start, buffer.end); replay = true; lastHud = 0; };
+	el("play").onclick = () => { introDismissed = true; show("intro", false); playback.paused = !playback.paused; if (playback.paused) stopRejoin(); lastHud = 0; requestMore(); };
+	el("rewind").onclick = () => { stopRejoin(); endPackage(); playback.seek(playback.time - 10, buffer.start, buffer.end); replay = true; lastHud = 0; };
+	el("skip").onclick = () => { introDismissed = true; show("intro", false); stopRejoin(); endPackage(); skipUntil = playback.time + 30; replay = false; if (finished) { playback.seek(skipUntil, buffer.start, buffer.end); skipUntil = 0; } requestMore(); };
+	el("live").onclick = () => { stopRejoin(); endPackage(); playback.seek(buffer.end, buffer.start, buffer.end); replay = false; lastHud = 0; };
+	el<HTMLInputElement>("scrubber").oninput = e => { stopRejoin(); endPackage(); playback.seek(Number((e.target as HTMLInputElement).value), buffer.start, buffer.end); replay = true; lastHud = 0; };
 	el<HTMLSelectElement>("speed").onchange = e => { playback.speed = Number((e.target as HTMLSelectElement).value); requestMore(); };
 	el<HTMLSelectElement>("camera").onchange = e => setCamera((e.target as HTMLSelectElement).value as CameraMode);
 	el("follow-player").onclick = () => { selectPlayer(el("follow-player").dataset.athlete!); setCamera("player"); };
@@ -294,7 +351,8 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 	el("settings-toggle").onclick = () => settings.showModal(); el("close-settings").onclick = () => settings.close();
 	el<HTMLSelectElement>("director-style").onchange = e => { if (viewer) viewer.directorStyle = (e.target as HTMLSelectElement).value as DirectorStyle; };
 	el<HTMLSelectElement>("quality").onchange = e => viewer?.setRenderQuality((e.target as HTMLSelectElement).value as RenderTier | "auto");
-	el<HTMLInputElement>("director-replays").onchange = e => { replayPackages = (e.target as HTMLInputElement).checked; if (!replayPackages) packageReplay = null; };
+	el<HTMLInputElement>("pause-hidden").onchange = e => { pauseWhenHidden = (e.target as HTMLInputElement).checked; };
+	el<HTMLInputElement>("director-replays").onchange = e => { replayPackages = (e.target as HTMLInputElement).checked; if (!replayPackages) endPackage(); };
 	for (const id of ["numbers", "guide", "trail"]) el<HTMLInputElement>(id).onchange = () => {
 		if (!viewer) return; const checked = el<HTMLInputElement>(id).checked;
 		if (id === "numbers") viewer.numbers = checked; else if (id === "guide") viewer.guide = checked; else viewer.showTrail = checked;
@@ -302,7 +360,7 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 	el("sound").onclick = async () => { try { await sound.toggle(); text("sound", sound.enabled ? "Mute arena sound" : "Enable arena sound"); el("sound").setAttribute("aria-pressed", String(sound.enabled)); } catch { text("sound", "Sound unavailable in this browser"); } };
 	/** Run the fixture out: the clock stops mattering, the source delivers as fast as it can. */
 	function finish() {
-		introDismissed = true; show("intro", false); packageReplay = null; replay = false; playback.paused = false;
+		introDismissed = true; show("intro", false); stopRejoin(); endPackage(); replay = false; playback.paused = false;
 		if (finished) { playback.seek(buffer.end, buffer.start, buffer.end); skipUntil = 0; } else skipUntil = Number.POSITIVE_INFINITY;
 		requestMore();
 	}
@@ -338,7 +396,7 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 		if (e.code === "KeyC") { e.preventDefault(); cycleCamera(e.shiftKey ? -1 : 1); }
 		if (e.code === "KeyA") { e.preventDefault(); setCamera(el<HTMLSelectElement>("camera").value === "auto" ? "broadcast" : "auto"); }
 	}, { signal: listeners.signal });
-	document.addEventListener("visibilitychange", () => { if (document.hidden) { playback.paused = true; lastHud = 0; } }, { signal: listeners.signal });
+	document.addEventListener("visibilitychange", () => { if (document.hidden && pauseWhenHidden) { playback.paused = true; lastHud = 0; } }, { signal: listeners.signal });
 
 	/** A `?render=` override, so a headless run can pin the tier the harness needs. */
 	function requestedQuality(): RenderTier | undefined {
@@ -352,7 +410,14 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 	try {
 		viewer = new Viewer(el("arena"), requestedQuality());
 		viewer.onSelect = selectPlayer;
-		viewer.onReplay = request => { if (canPackageReplay() && buffer.start <= request.from + 0.05) packageReplay = { ...request, at: request.from, lastNow: 0 }; };
+		viewer.onReplay = request => {
+			if (!canPackageReplay() || buffer.start > request.from + 0.05) return;
+			packageReplay = { ...request, at: request.from, lastNow: 0 };
+			viewer?.openInset(request);
+			text("pip-label", request.label.replace(/^Replay · /, ""));
+			text("pip-rate", request.speed === 0.5 ? "½×" : `${request.speed}×`);
+			show("pip", true);
+		};
 		viewer.onContextLost = () => { viewer?.dispose(); viewer = null; fail("The graphics connection was lost. Retry to reload the arena."); };
 		source.start(handlers); requestMore();
 	} catch { fail("This broadcast needs WebGL 2. Enable hardware acceleration in your browser, then retry."); }
@@ -361,22 +426,35 @@ export function mountBroadcast(host: HTMLElement, source: BroadcastSource, chrom
 		if (disposed) return;
 		raf = requestAnimationFrame(animate);
 		if (failed || !viewer || !buffer.frames.length) return;
-		if (packageReplay) {
-			playback.tick(now, playback.time);
-			const dt = packageReplay.lastNow ? Math.min(0.1, (now - packageReplay.lastNow) / 1000) : 0;
-			packageReplay.lastNow = now; packageReplay.at += dt * packageReplay.speed;
-			if (packageReplay.at >= packageReplay.to || playback.paused) packageReplay = null;
-			else {
-				const frame = buffer.sample(packageReplay.at);
-				if (frame) { viewer.render(frame, now, { events, replay: true, forcedShot: packageReplay.shot, forcedLabel: packageReplay.label }); if (now - lastHud > 120) { hud(frame); lastHud = now; } }
-				requestMore(); return;
-			}
-		}
 		if (!skipUntil) playback.tick(now, buffer.end); else playback.tick(now, playback.time);
 		if (!replay && playback.time < buffer.start) playback.time = buffer.start;
 		if (replay && playback.time >= buffer.end - 0.1) replay = false;
 		const snapshot = buffer.sample(playback.time);
+		if (!snapshot || snapshot.phase !== "interval" || replay) intervalFrom = null;
+		else {
+			intervalFrom ??= snapshot.elapsedSec;
+			if (!rejoining && !skipUntil && !finished && introDismissed && !playback.paused && snapshot.elapsedSec - intervalFrom >= INTERVAL_HOLD_SEC) {
+				endPackage();
+				// The sources run an interval out in the batch that enters it, so the restart is
+				// usually already buffered and the rejoin is a seek. It is a chase only when the
+				// simulator has not reached the restart yet.
+				const restart = restartAfter(intervalFrom);
+				if (restart === null) { rejoining = true; skipUntil = Number.POSITIVE_INFINITY; requestMore(); }
+				else playback.seek(restart, buffer.start, buffer.end);
+			}
+		}
 		if (snapshot) { viewer.render(snapshot, now, { events, replay, allowReplay: canPackageReplay() }); lastSnapshot = snapshot; if (now - lastHud > 120) { hud(snapshot); lastHud = now; } }
+		// The package is drawn after the live frame, over the top of it, on its own clock:
+		// wall time scaled by the package's rate, so the slow motion is real slow motion
+		// and not a slower live feed. A paused broadcast holds the window where it is
+		// rather than losing the replay, and a package whose frames have aged out of the
+		// buffer comes off air instead of freezing on the oldest one it can still find.
+		if (packageReplay) {
+			const dt = packageReplay.lastNow && !playback.paused ? Math.min(0.1, (now - packageReplay.lastNow) / 1000) : 0;
+			packageReplay.lastNow = now; packageReplay.at += dt * packageReplay.speed;
+			const frame = packageReplay.at >= packageReplay.to ? null : buffer.sample(Math.max(packageReplay.at, buffer.start));
+			if (frame) viewer.renderInset(frame, insetRect()); else endPackage();
+		}
 		requestMore();
 	}
 	raf = requestAnimationFrame(animate);
