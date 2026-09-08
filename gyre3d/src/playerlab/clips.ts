@@ -38,8 +38,11 @@ const actions: Record<PlayerAction, Clip> = {
 const SCENARIO_SPEED: Record<string, number> = {
  steadyWalk: 1.4, steadyJog: 2.8, steadySprint: 7,
  strafeLeft: 1.3, strafeRight: 1.3, slideCut: 1.4, backpedal: 2.2, openUp: 2.6, standingLeap: 0,
+ defensiveFlow: 0, shieldSetFlow: 0,
 };
 const SCENARIO_NOTE: Record<string, string> = {
+ defensiveFlow: "Marking flows into a close-out, a brief press changes back into a mark, then the guard relaxes. Decisions switch instantly; the body carries its current movement into each new stance. Raise movement speed to watch the same transitions over a stride.",
+ shieldSetFlow: "Protect the ball at the hip, bring it up to the shoulder, then change your mind mid-transition. Each duty keeps its own target while the posture settles. The final hold releases the stance smoothly.",
  strafeLeft: "A defensive slide with the chest square to what it is guarding. The feet lie on the line of travel and never cross it, the base widens with the push and closes with the recovery, and the arms hold rather than pump.",
  strafeRight: "The same slide the other way. Sweep the speed: the base widens with the step and the cadence rises, and past a slide's own top speed the gait says so.",
  slideCut: "A slide that reverses. Being able to go back the other way on the next step is the whole reason not to turn and run, so this is the clip that says whether a slide was built or a run was rotated.",
@@ -181,6 +184,7 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
 export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","jab","lob","setShot","releaseRecover","block","strip","lowGather","wideGather","highGather"].includes(id);
 export const clipDuration = (id:string,speed:number) => loops(id) && speed>.01 ? 4*gaitProfile(speed).stride/speed : CLIPS[id]!.duration;
 export function keyframes(id:string,speed:number,player=""):{label:string;time:number}[] {
+ if(id==="defensiveFlow"||id==="shieldSetFlow")return [{label:"Ready",time:.8},{label:"First stance",time:1.8},{label:"Handover",time:2.35},{label:"Interrupted",time:3.6},{label:"Recover",time:6.2},{label:"Settled",time:7.5}];
  if(id in SCENARIOS)return [{label:"Start",time:0},{label:"Build / enter",time:2},{label:"Cruise / exit",time:4},{label:"Settle",time:6},{label:"Finish",time:8}];
  if(id.endsWith("Gather")) return [{label:"Contact",time:0},{label:"Absorb",time:BALL_GATHER_SECONDS*.4},{label:"Hold",time:BALL_GATHER_SECONDS}];
  if(id==="setShot") return [{label:"Arriving",time:.25},{label:"Set",time:.9},{label:"Release",time:1.2},{label:"Follow-through",time:1.32},{label:"Ready",time:1.55}];

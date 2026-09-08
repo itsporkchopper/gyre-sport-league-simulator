@@ -1,11 +1,12 @@
-import { MathUtils as M, Vector3 as V } from "three";
+import { MathUtils as M, Quaternion, Vector3 as V } from "three";
+import { advanceStances, interpolateStances, type RecordedStance } from "./stance";
 import { ALIGNED, footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, stepLimit, STEP_REACH, TAKEOFF_LIFT, type Posture } from "./gait";
 interface TrackedPlayer { id: string; pos: { x: number; y: number }; visible: boolean; facing?: number; action?: string; vel?: { x: number; y: number };
  /** How far the athlete's hips are off their standing height, m: positive through a
   * leap, negative through the crouch that loads it and the absorption that lands it.
   * Absent is an athlete on the floor, and every term keyed on it is an exact no-op
   * there. Upstream owns the curve; the track only keeps the feet honest under it. */
- lift?: number }
+ lift?: number; engage?: { at: { x: number; y: number }; weight: number } | null }
 export interface TrackedFoot { point: [number,number,number]; contact: boolean; pitch: number; yaw: number; step: number;
  /** How far the foot is rolled about its own long axis, positive lifting the athlete's
   * right edge of it. The gait gives an inversion -- outside edge down -- which is the
@@ -21,6 +22,11 @@ export interface TrackedFoot { point: [number,number,number]; contact: boolean; 
   * of the two feet's HEIGHTS, a square wave and not a phase -- was the worst of them. */
  phase: number }
 export interface MotionFrame { time: number; distance: number; cycle: number; facing: number; speed: number; feet: TrackedFoot[];
+ /** Tactical posture is recorded with the feet, so replay has no render history. */
+ stances?: RecordedStance[];
+ /** The posture at release, frozen in athlete-local space so turning during the
+  * throw cannot switch the carrying hand. Ordinary stances use world-space targets. */
+ releaseStances?: RecordedStance[];
  /** Hip height off the standing gait, m, and its rate. A leap is the one part of a
   * body's path the gait curves cannot describe: they are all written against a hip
   * that never leaves its own band, and a stride's flight phase is a consequence of
@@ -100,6 +106,7 @@ const delta=(a:number,b:number)=>((b-a+540)%360)-180;
 const cycleDelta=(a:number,b:number)=>((b-a+1.5)%1)-.5;
 const wrapCycle=(x:number)=>((x%1)+1)%1;
 const cloneFoot=(f:TrackedFoot):TrackedFoot=>({...f,point:[...f.point]});
+const isRelease=(action?:string)=>["pass","wallPass","shot","releaseRecover"].includes(action??"");
 
 /** Footsteps have their own immutable liftoff/landing times. A speed change cannot
  * turn an airborne foot into a planted foot. Dense film-time samples make scrubbing
@@ -131,8 +138,12 @@ export class MotionTrack {
    const liftInstant=M.clamp(continuous && dt>0 ? (newLift-oldLift)/dt:0,-LIFT_LIMIT,LIFT_LIMIT);
    let liftRate=continuous ? old.frame.liftRate:0;
    const plans:StepPlan[]=continuous ? old.plans:[];
+   let stances=continuous ? old.frame.stances??[]:advanceStances(undefined,p,0);
    for(let j=1;j<=count;j++){
     const a=j/count,t=continuous ? this.time+dt*a:time;
+    // A new action becomes known at this capture's endpoint. Carry the previous
+    // intent through the interval so future tactical choices cannot leak backward.
+    if(continuous)stances=advanceStances(stances,old.player,subDt);
     const pace=continuous ? M.lerp(old.frame.speed,speed,a):speed;
     const pos=new V(continuous ? M.lerp(old.player.pos.x,p.pos.x,a):p.pos.x,0,-(continuous ? M.lerp(old.player.pos.y,p.pos.y,a):p.pos.y));
     const velocity=continuous ? new V((p.pos.x-old.player.pos.x)/dt,0,-(p.pos.y-old.player.pos.y)/dt):new V(p.vel?.x??0,0,-(p.vel?.y??0));
@@ -400,10 +411,17 @@ export class MotionTrack {
      }
     }
     samples.push({time:t,distance:(old?.frame.distance??0)+(continuous?travel*a:0),cycle,facing,speed:pace,feet:plans.map(p=>cloneFoot(p.foot)),
-     lift,liftRate,airborne:aloft,posture,
+     lift,liftRate,airborne:aloft,posture,stances,releaseStances:continuous?old.frame.releaseStances:undefined,
      velocity:(continuous ? new V(...old!.frame.velocity).lerp(worldVel,a):worldVel).toArray(),accel:accel.toArray()});
    }
-   const end=samples.at(-1)!;result[p.id]={...end,samples};this.previous.set(p.id,{player:{...p,pos:{...p.pos}},frame:end,plans});
+   const end=samples.at(-1)!;
+   if(isRelease(p.action)) {
+    if(continuous && (!isRelease(old.player.action) || old.player.action!==p.action)) {
+     const inverse=new Quaternion().setFromAxisAngle(up,end.facing*Math.PI/180),position=new V(p.pos.x,0,-p.pos.y);
+     end.releaseStances=stances.map(s=>({...s,at:new V(...s.at).sub(position).applyQuaternion(inverse).toArray()}));
+    }
+   } else end.releaseStances=undefined;
+   result[p.id]={...end,samples};this.previous.set(p.id,{player:{...p,pos:{...p.pos},engage:p.engage?{weight:p.engage.weight,at:{...p.engage.at}}:undefined},frame:end,plans});
   }
   this.time=time;this.turn=turn;return this.last=result;
  }
@@ -426,6 +444,8 @@ export class MotionTrack {
     // the floor only while both of the frames either side of this one say so.
     airborne:x.airborne && y.airborne,
     posture:{sideways:M.lerp(x.posture.sideways,y.posture.sideways,u),backward:M.lerp(x.posture.backward,y.posture.backward,u)},
+    stances:interpolateStances(x.stances??[],y.stances??[],u),
+    releaseStances:u===1?y.releaseStances:x.releaseStances,
     velocity:pair(x.velocity,y.velocity),accel:pair(x.accel,y.accel)}];
   }));
  }

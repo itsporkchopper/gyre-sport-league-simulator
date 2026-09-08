@@ -193,6 +193,13 @@ a cycle. Standing is a pose too -- the weight parks on one hip and swaps, the
 unloaded foot rests on its ball, stance width and carriage are drawn per athlete,
 and anyone with nothing nearer to look at watches the play.
 
+Tactical stances also travel through that recorded history. Mark, close, press,
+guard, shield, set and show blend from the posture already reached, retaining each
+duty's target when another action interrupts it. Cross-body carries pass in front
+of the ribs, and a release starts from the visible carry at that instant. The
+Player Lab's **Mark / close / press / recover** and **Shield / set / change mind**
+clips exercise these handovers; change movement speed to inspect them over a stride.
+
 A stride is not the only way a body covers ground, and it used to be the only one
 the rig knew. `src/rig/gait.ts` now carries a posture -- how much of the travel
 goes across the athlete and how much behind -- so a defender holding an angle

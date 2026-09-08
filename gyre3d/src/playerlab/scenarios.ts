@@ -2,6 +2,7 @@ import { MathUtils as M, Quaternion, Vector3 as V } from "three";
 import { MotionTrack } from "../rig/motion";
 import type { MotionSample } from "../rig/motion";
 import type { PoseInput } from "../rig/pose";
+import { localStances } from "../rig/stance";
 
 export const SCENARIOS = {
  steadyWalk:"Match walk",steadyJog:"Match jog",steadyRun:"Match run",steadySprint:"Match sprint",
@@ -10,6 +11,7 @@ export const SCENARIOS = {
  strafeLeft: "Slide left", strafeRight: "Slide right", slideCut: "Slide and reverse",
  backpedal: "Backpedal", openUp: "Slide, then open up and run",
  leap: "Leap out of a run", standingLeap: "Standing leap",
+ defensiveFlow: "Mark / close / press / recover", shieldSetFlow: "Shield / set / change mind",
 } as const;
 /** How tired the lab poses its athlete, from `?fatigue=`. The engine supplies this in a
  * match; the lab has no match, and a carriage that only shows in the last minutes of a
@@ -25,6 +27,19 @@ interface Frame {time:number;pos:V;motion:MotionSample}
 const cache=new Map<string,{track:MotionTrack;frames:Frame[]}>();
 const duration=8, hz=60;
 const GRAVITY=9.81;
+/** Deliberately abrupt decisions, including an interruption before the body settles.
+ * The same recorded blend as a match must make these continuous. */
+function tacticalIntent(clip: string, t: number): { action: PoseInput["action"]; engage?: { at: { x: number; y: number }; weight: number } } | undefined {
+ if (clip === "defensiveFlow") {
+  const action = t < 1 ? "idle" : t < 2.2 ? "mark" : t < 3.4 ? "close" : t < 3.52 ? "press" : t < 4.5 ? "mark" : t < 6 ? "guard" : "idle";
+  return { action, ...(action !== "idle" ? { engage: { at: { x: action === "guard" ? -.6 : .5, y: action === "press" ? .95 : 2.2 }, weight: 1 } } : {}) };
+ }
+ if (clip === "shieldSetFlow") {
+  const action = t < 1 ? "hold" : t < 2.2 ? "shield" : t < 3.4 ? "set" : t < 3.52 ? "shield" : t < 4.5 ? "set" : t < 6 ? "shield" : "hold";
+  return { action, ...(action !== "hold" ? { engage: { at: action === "set" ? { x: -.6, y: 9 } : { x: .5, y: .95 }, weight: 1 } } : {}) };
+ }
+ return undefined;
+}
 /** A leap as a hip height: the crouch that loads it, the ballistic arc itself, and the
  * absorption that lands it. Zero everywhere else, and continuous at every boundary, so
  * the track differentiates it into a rate without a step in it. The arc is the real
@@ -76,7 +91,9 @@ export function sampleScenario(clip:string,time:number,speed:number,id:string):{
   for(let i=0;i<=duration*hz;i++){
    const t=i/hz,move=movement(clip,t,speed);
    if(i)pos.addScaledVector(previous.clone().add(move.velocity),.5/hz);
-   const motion=track.capture([{id,pos:{x:pos.x,y:-pos.z},vel:{x:move.velocity.x,y:-move.velocity.z},facing:move.angle*180/Math.PI,lift:move.lift,visible:true}],t,1);
+   const tactical=tacticalIntent(clip,t);
+   const engage=tactical?.engage ? {weight:tactical.engage.weight,at:{x:pos.x+tactical.engage.at.x,y:-pos.z+tactical.engage.at.y}}:undefined;
+   const motion=track.capture([{id,pos:{x:pos.x,y:-pos.z},vel:{x:move.velocity.x,y:-move.velocity.z},facing:move.angle*180/Math.PI,lift:move.lift,visible:true,action:tactical?.action,engage}],t,1);
    frames.push({time:t,pos:pos.clone(),motion});previous=move.velocity;
   }
   saved={track,frames};cache.set(key,saved);if(cache.size>6)cache.delete(cache.keys().next().value!);
@@ -85,8 +102,10 @@ export function sampleScenario(clip:string,time:number,speed:number,id:string):{
  const a=saved.frames[index]!,b=saved.frames[index+1]!,alpha=(t-a.time)/(b.time-a.time);
  const motion=saved.track.interpolate(a.motion,b.motion,alpha)[id]!,position=a.pos.clone().lerp(b.pos,alpha);
  const inverse=new Quaternion().setFromAxisAngle(new V(0,1,0),motion.facing*Math.PI/180);
- const held=clip==='carryTurn',ball=held ? new V(0,1.7,0):undefined;
- return{position,heading:motion.facing,ball,held,input:{id,time:t,speed:motion.speed,distance:motion.distance,cycle:motion.cycle,action:held?'carry':'run',ball,
+ const held=clip==='carryTurn'||clip==='shieldSetFlow',ball=held ? new V(0,1.7,0):undefined;
+ const tactical=tacticalIntent(clip,t);
+ return{position,heading:motion.facing,ball,held,input:{id,time:t,speed:motion.speed,distance:motion.distance,cycle:motion.cycle,action:tactical?.action??(held?'carry':'run'),ball,
+  ...(tactical ? {stances:localStances(motion.stances??[],position,inverse),lookAt:new V(0,1.6,-5)}:{}),
   lift:motion.lift,liftRate:motion.liftRate,
   moveDirection:movement(clip,t,speed).velocity.applyQuaternion(inverse),
   accel:new V(...motion.accel).applyQuaternion(inverse),posture:motion.posture,fatigue:labFatigue(),

@@ -85,6 +85,12 @@ export function carryFrame(id: string, ball: V, speed: number, gather = 1, play?
 		.lerp(new V(side * SHIELDED.lateral, SHIELDED.rise, SHIELDED.ahead), shield)
 		.lerp(new V(carrySide(id) * COCKED.lateral, COCKED.rise + (play?.pump ?? 0), COCKED.ahead), cock)
 		.multiplyScalar(settle);
+	// A change of carrying hand crosses in front of the ribs, with both hands on
+	// the ball. Interpolating two hip tucks along a straight line cuts through the
+	// torso, especially when the athlete is still running through the handover.
+	const carriedSide = M.lerp(side, carrySide(id), cock);
+	const transfer = M.smoothstep(1 - Math.abs(carriedSide), 0, 1);
+	offset.z = M.lerp(offset.z, Math.min(offset.z, -.34 * settle), transfer);
 	const off = ball.clone().add(offset).sub(SKULL), room = off.length();
 	if (room < SKULL_ROOM) {
 		// Out of the skull along the line it is already off it, biased hard forward: a ball
@@ -92,5 +98,5 @@ export function carryFrame(id: string, ball: V, speed: number, gather = 1, play?
 		const out = room > 1e-4 ? off.divideScalar(room) : new V(0, 0, -1);
 		offset.addScaledVector(out.setZ(out.z - .9).normalize(), SKULL_ROOM - room);
 	}
-	return { offset, settle, tuck: tuck * settle, side };
+	return { offset, settle, tuck: tuck * settle * (1 - .75 * transfer), side: carriedSide };
 }
