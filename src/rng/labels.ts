@@ -75,6 +75,8 @@ export const labels = {
 	resign: (season: number, playerId: string): string => `resign:${season}:${playerId}`,
 	fa: (season: number, round: number, playerId: string): string => `fa:${season}:r${round}:${playerId}`,
 	develop: (season: number, playerId: string): string => `dev:${season}:${playerId}`,
+	coachAge: (coachId: string): string => `coach:age:${coachId}`,
+	coachRetire: (season: number, coachId: string): string => `coach:retire:${season}:${coachId}`,
 	/** A coach's offseason lesson from the season's plays. */
 	learn: (season: number, coachId: string): string => `learn:${season}:${coachId}`,
 	initialContract: (playerId: string): string => `contract:init:${playerId}`,

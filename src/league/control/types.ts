@@ -136,6 +136,14 @@ export interface ObsCoach {
 	/** Seasons coached here and the win record against expectation. */
 	tenure?: number;
 	record?: { season: number; wins: number; expected: number }[];
+	/** How old he is, and how many seasons he has coached anywhere. */
+	age?: number;
+	seasons?: number;
+	/**
+	 * -1..1: career wins over expectation per match. A GM hiring from the pool
+	 * could see a candidate's dials but not whether he had ever won anything.
+	 */
+	reputation?: number;
 }
 
 export interface ObsFrontOffice {

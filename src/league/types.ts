@@ -197,6 +197,15 @@ export interface LeagueCoach extends CoachIdentity {
 	teamId?: string;
 	hired: number;
 	record: CoachSeasonLine[];
+	/**
+	 * Age in seasons. Optional: a coach restored from a save written before
+	 * coaches had careers never ages out, which is the old behaviour exactly.
+	 */
+	age?: number;
+	/** Season he was minted; with `age` it is how the pool ages out. */
+	born?: number;
+	/** Set when he has left the game; he is never hired again. */
+	retiredSeason?: number;
 }
 
 export interface DraftPick {

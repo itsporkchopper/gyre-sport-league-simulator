@@ -28,6 +28,7 @@ import { capSpace, contractSeasonOf, payroll } from "../contracts";
 import { legalActions as leagueLegalActions } from "../guards";
 import { boxScore as boxOf, draftBoard, freeAgentPool, rosterView, standings as standingsOf, teamOf, upcomingFor, recentFor } from "../queries";
 import { regularSeasonComplete } from "../effects/regularSeason";
+import { coachReputation } from "../coaches";
 import { COMPACT_LEADER_KEYS, leaderRound, leaderValue, OBSERVED_LEADER_KEYS } from "../leaders";
 import { LEADER_KEYS, type DraftPick, type FrontOffice, type LeaderKey, type LeagueCoach, type LeagueState, type PlayerTotals } from "../types";
 import { bestRole, contractAsk, playerValue, yearsLeft } from "../value";
@@ -163,12 +164,22 @@ const coachStyle = (c: LeagueCoach): string => {
 export const coachViewOf = (state: LeagueState, c: LeagueCoach, compact = false): ObsCoach => {
 	const out: ObsCoach = { id: c.id, name: c.name, style: coachStyle(c) };
 	if (!compact) Object.assign(out, { adaptability: c.adaptability, scouting: c.scouting, imprint: c.imprint, favoured: c.favoured });
+	// A GM hiring from the pool could read a candidate's dials but not his age
+	// and not whether he had ever won anything, which are the first two things
+	// anyone asks about a coach.
+	if (c.age !== undefined) out.age = c.age;
+	if (c.record.length > 0) {
+		out.seasons = c.record.length;
+		out.reputation = r2(coachReputation(c, state.active?.regularMatchdays ?? 0));
+	}
 	if (c.teamId) {
 		out.tenure = Math.max(0, state.season - c.hired + 1);
 		if (!compact) out.record = c.record.map((r) => ({ ...r }));
 	}
 	return out;
 };
+
+const r2 = (x: number): number => Math.round(x * 100) / 100;
 
 export const frontOfficeViewOf = (fo: FrontOffice, compact = false): ObsFrontOffice => ({
 	window: fo.window,

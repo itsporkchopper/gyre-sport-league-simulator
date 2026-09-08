@@ -177,7 +177,6 @@ describe("the call reads the situation", () => {
 		inCone: true,
 		kicked: false,
 		deflected: false,
-		tipped: false,
 		headingAtEntry: 0,
 		...over,
 	});

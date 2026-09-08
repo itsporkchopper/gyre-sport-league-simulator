@@ -535,6 +535,48 @@ export const COACH_UNDERPERFORM_SHARE = 0.1;
 /** Bad seasons before dismissal at neutral ambition; an ambitious owner allows one fewer, a patient one one more. */
 export const COACH_PATIENCE = 2;
 export const COACH_POOL_SIZE = 4;
+
+/**
+ * Coaches have careers now, not just records.
+ *
+ * The market was four freshly minted candidates a year who never aged, never
+ * retired, never left, and had no opinion about where they went: `bestCandidate`
+ * ran greedily in dismissal order and the first club to sack its coach took the
+ * best man in the room whether or not he would have preferred another job.
+ *
+ * The age range is the coaching span a club would actually consider, and the
+ * retirement hazard rises past `COACH_RETIRE_KNEE` so the pool turns over on its
+ * own instead of accumulating forever. `age` is optional on `LeagueCoach`: a
+ * coach restored from a save without one never ages out, which is exactly the
+ * old behaviour.
+ */
+export const COACH_AGE_RANGE: readonly [number, number] = [38, 62];
+export const COACH_RETIRE_KNEE = 60;
+/** Retirement chance per season at the knee, and the rise per year past it. */
+export const COACH_RETIRE_BASE = 0.08;
+export const COACH_RETIRE_GAIN = 0.09;
+/** Offseasons a candidate goes unhired before he stops waiting for a call. */
+export const COACH_POOL_PATIENCE = 3;
+
+/**
+ * A coach's reputation: wins over expectation per match across his career,
+ * where `COACH_REPUTATION_FULL` is as good as it gets. Weighted into `coachFit`
+ * so a club chasing a name is chasing something the record supports.
+ */
+export const COACH_REPUTATION_FULL = 0.15;
+export const COACH_FIT_REPUTATION = 0.8;
+
+/**
+ * What a coach wants from a job, against `coachFit`'s scale (roughly 1 to 3).
+ *
+ * A strong roster is the biggest draw -- a coach is judged on wins -- then a
+ * front office whose appetite for risk matches his own, then not being asked to
+ * rebuild when he would rather contend. Staying put is worth something too: a
+ * coach with a job does not walk for a marginally better one.
+ */
+export const COACH_WANT_STRENGTH = 1;
+export const COACH_WANT_RISK_MATCH = 0.5;
+export const COACH_WANT_WINDOW = 0.4;
 /** Expected win share by strength rank: worst club to best club. */
 export const EXPECTED_WIN_LO = 0.3;
 export const EXPECTED_WIN_HI = 0.7;
