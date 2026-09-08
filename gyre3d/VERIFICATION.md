@@ -70,5 +70,11 @@ driven only by what the engine publishes (`docs/superpowers/specs/2026-09-08-sof
 | The engine is untouched | Root `tests/golden.test.ts` reports the same fingerprint on this branch as on its base commit; the two added constants are read by nothing in `src/` |
 
 Pre-existing on the base commit and not changed here: the root golden fingerprint
-test and one procedures test fail on `league-gm` at `59e8105` before this branch.
+test and one procedures test fail on `league-gm` at `59e8105` before this branch,
+and `tests/playerlab-browser.mjs` stops at its "Audit all clips" step there too
+(the audit reports `lowGather` contact failures, so the notice it waits for never
+appears). The lab's soft-body page and toggles were exercised by hand on the
+built app instead: `playerlab.html?clip=carry&colliders=1&soft=1` loads with no
+console error and both boxes reflect the URL. `npm run test:browser` passes all
+fifteen checks on this branch once the harness is serving its own build.
 
