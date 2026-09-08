@@ -28,7 +28,7 @@ export const makeDraftPick = (state: LeagueState, playerId: string): DraftPickRe
 	const d = state.pendingDraft!;
 	const p = state.draftProgress!;
 	const slot = d.order[p.cursor]!;
-	const contract = rookieContract(slot.round, slot.pick, d.season);
+	const contract = rookieContract(slot.round, slot.pick, d.season, state.config.salaryCap);
 	addToRoster(state, slot.teamId, playerId);
 	const career = state.careers[playerId]!;
 	career.contract = contract;

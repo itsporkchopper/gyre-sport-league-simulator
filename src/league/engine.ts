@@ -31,7 +31,7 @@ import { clubNameAt } from "./names";
 import { isMatchPhase, nextPhase, type LeaguePhase } from "./phases";
 import { emptyRecordBook } from "./records";
 import { normalizeRoster } from "./roster";
-import { makeContract } from "./contracts";
+import { makeContract, guaranteedYears } from "./contracts";
 import { simulatePrepared } from "./matchday";
 import { seasonRng } from "./support";
 import type { FranchiseState, LeagueState, PendingDecision, PlayerCareer, SeasonRecord } from "./types";
@@ -107,7 +107,10 @@ export const createLeague = (opts: CreateLeagueOptions): LeagueState => {
 				playerId: p.id,
 				status: "active",
 				teamId: id,
-				contract: makeContract(contractAsk(playerValue(p), config.contractMin, config.contractMax), years, 1),
+				contract: (() => {
+				const amount = contractAsk(playerValue(p), config.contractMin, config.contractMax);
+				return makeContract(amount, years, 1, guaranteedYears(amount, years, config.salaryCap, config.contractMin));
+			})(),
 				growth: root.fork(labels.growth(p.id)).gaussClamped(0, 1, -GROWTH_CLAMP, GROWTH_CLAMP),
 				majorsThisSeason: 0,
 				seasons: [],

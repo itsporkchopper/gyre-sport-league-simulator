@@ -48,6 +48,13 @@ export interface Contract {
 	startSeason: number;
 	endSeason: number;
 	rookie?: true;
+	/**
+	 * Last season whose money the club owes whether or not the player is on the
+	 * roster. Absent means only the season being played is owed, which is what
+	 * every contract meant before guarantees existed and what a restored save
+	 * still means.
+	 */
+	guaranteedThrough?: number;
 }
 
 export type InjuryKind = "knock" | "minor" | "major";

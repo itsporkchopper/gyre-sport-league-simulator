@@ -106,12 +106,46 @@ export const CONTRACT_YEARS_MAX = 4;
 export const ASK_VALUE_LO = 45;
 export const ASK_VALUE_HI = 75;
 export const ASK_CURVE_EXPONENT = 2;
-export const ROOKIE_SCALE_TOP = 8;
+/**
+ * The rookie scale, as a SHARE of the salary cap.
+ *
+ * It used to be absolute currency -- 8 at the top, floor 2 -- so a league
+ * configured with a cap of 200 paid its first pick the same 8 it paid at 100,
+ * and the whole scale quietly became a minimum deal. At the default cap of
+ * 100 these shares reproduce the old numbers exactly.
+ *
+ * The second round stays flat at the contract minimum on purpose. Sliding it
+ * by pick would be more realistic and would also make a second-round deal stop
+ * being a minimum deal -- and `canSign` lets a capped club sign a minimum and
+ * nothing else, so a club at the ceiling would be unable to sign the player it
+ * had just drafted. That needs a rookie-deal exemption in the cap rules before
+ * the scale can move, not a bigger number here.
+ */
+export const ROOKIE_SCALE_TOP_SHARE = 0.08;
 export const ROOKIE_SCALE_DECAY = 0.9;
-export const ROOKIE_SCALE_FLOOR = 2;
+export const ROOKIE_SCALE_FLOOR_SHARE = 0.02;
 export const ROOKIE_YEARS_R1 = 3;
-export const ROOKIE_SECOND_ROUND = 1;
+export const ROOKIE_SECOND_ROUND_SHARE = 0.01;
 export const ROOKIE_YEARS_R2 = 2;
+
+/**
+ * Guarantees, and what a club owes a player it cuts.
+ *
+ * `waiveCharge` charged half of ONE season whatever was left on the deal, so
+ * cutting a four-year contract cost exactly what cutting a one-year contract
+ * cost and a bad long signing was free to walk away from. A contract now
+ * carries the last season whose money is owed regardless, and waiving pays
+ * `WAIVE_CHARGE_SHARE` of the season being played plus every guaranteed season
+ * after it, booked against those seasons -- dead money that follows the club
+ * forward instead of vanishing.
+ *
+ * How much of a deal is guaranteed scales with what it pays. A minimum deal is
+ * guaranteed for its first season only; a deal at or above
+ * `GUARANTEE_FULL_SHARE` of the cap is guaranteed to the end. That is the
+ * leverage a player has: the bigger the number the club agreed to, the more of
+ * it it is stuck with.
+ */
+export const GUARANTEE_FULL_SHARE = 0.15;
 /** A CPU club keeps an expiring player whose noisy value clears replacement level. */
 export const RESIGN_KEEP_VALUE = 45;
 /** Noise on the club's read of a player's value when deciding to keep him, as a share of value. */

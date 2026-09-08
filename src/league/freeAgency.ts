@@ -21,7 +21,7 @@ import { teamStrength } from "../team/strength";
 import { CONTRACT_YEARS_MAX, FA_ASK_DECAY, FA_CONTEND_STARTER_PREMIUM, FA_NEED_PREMIUM, FA_PREF_NOISE_SD, FA_ROUNDS, REBUILD_FA_MAX_AGE, SPEND_SWING } from "./constants";
 import { appealOf, clubPrestige, coachDraw, decidingTerm, incumbentOf, type AppealBreakdown } from "./appeal";
 import { horizonValue } from "./value";
-import { canSign, capSpace, makeContract, payroll } from "./contracts";
+import { canSign, capSpace, makeContract, payroll, signContract } from "./contracts";
 import { addToRoster, freeAgentIds, isHuman, teamOf } from "./roster";
 import { roleFit } from "../team/roles";
 import { attrsOfPlayer } from "../team/generate";
@@ -227,7 +227,7 @@ export const runFaRound = (state: LeagueState, progress: FaProgress, humanOffers
 		}
 		bids.sort((x, y) => y.appeal - x.appeal || idOrder(x.teamId, y.teamId));
 		const winner = bids[0]!;
-		const contract = makeContract(winner.amount, winner.years, season);
+		const contract = signContract(state, winner.amount, winner.years, season);
 		const mechanism = winner.teamId === humanId && !cpuHuman ? "human" : "market";
 		signTo(state, winner.teamId, pid, contract, mechanism, round, progress);
 		signings.push({ playerId: pid, teamId: winner.teamId, contract, round });
@@ -259,7 +259,7 @@ export const finalizeMarket = (state: LeagueState, progress: FaProgress, cpuHuma
 			const underFloor = payroll(state, teamId, season) < state.config.capFloor;
 			// A club under the payroll floor may pay the ask; one merely short of bodies pays the minimum.
 			const amount = underFloor ? Math.min(progress.asks[pid] ?? state.config.contractMin, state.config.contractMax) : state.config.contractMin;
-			const contract = makeContract(amount, askYears(state.players[pid]!.age), season);
+			const contract = signContract(state, amount, askYears(state.players[pid]!.age), season);
 			signTo(state, teamId, pid, contract, "minimum", progress.round, progress);
 		}
 	}
