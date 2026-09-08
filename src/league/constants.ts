@@ -11,6 +11,7 @@
  * design decisions, not transcriptions, and say so.
  */
 
+import { REGULATION_SEC } from "../stats/derived";
 import type { GyreCompositeKey } from "../attributes/composites";
 
 // ---------------------------------------------------------------------------
@@ -128,8 +129,12 @@ export const KNOCK_MULT = 0.94;
 export const KNOCK_RECOVERY_PER_MATCH = 0.02;
 /** Matches of recovery the off-season is worth. */
 export const OFFSEASON_RECOVERY_MATCHES = 10;
-/** Regulation running-clock seconds; a full match of exposure. */
-export const FULL_MATCH_SEC = 2700;
+/**
+ * Regulation running-clock seconds; a full match of exposure. Taken from the
+ * ruleset (`turns * turnSeconds`) rather than restated as 2700, so a variant
+ * that shortens the Turn shortens what the league calls a full match too.
+ */
+export const FULL_MATCH_SEC = REGULATION_SEC;
 
 // ---------------------------------------------------------------------------
 // Discipline (TDD 7.8 defines the dismissal; the ban is a league rule)

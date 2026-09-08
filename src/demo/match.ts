@@ -10,7 +10,7 @@ import { gyreEngine } from "../engine/engine";
 import { orUsage, parseFlags, UsageError } from "../cli/args";
 import { buildRequest } from "./request";
 import { playByPlayText } from "../pbp/render";
-import { renderBoxScore, renderMatchSummary } from "../pbp/summary";
+import { renderAdvancedBox, renderBoxScore, renderMatchSummary } from "../pbp/summary";
 import { stableStringify } from "../replay/fingerprint";
 import { Rng } from "../rng/Rng";
 import { labels } from "../rng/labels";
@@ -62,6 +62,7 @@ if (n > 0) {
 		console.log(renderMatchSummary(result, teamName).join("\n"));
 		console.log("");
 		console.log(renderBoxScore(result, nameOf, teamName).join("\n"));
+		console.log(renderAdvancedBox(result, nameOf, teamName).join("\n"));
 		console.log(`ticks ${telemetry.ticks}, events ${result.events?.length ?? 0}, possessions ${telemetry.possessions.length}`);
 		if (opts.pbp) {
 			console.log("");
