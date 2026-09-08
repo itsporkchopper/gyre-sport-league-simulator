@@ -206,6 +206,55 @@ export const MVP_WEIGHTS = {
 } as const;
 export const LEADERS_PER_KEY = 5;
 
+/**
+ * Best Warden. The weights were inline in `wardenScore` beside an `mvpScore`
+ * that reads its own named block, so the one award nobody could tune was the
+ * one about the position the sport is built around.
+ *
+ * `blocksAsWarden` is the volume, `wardenOnAxisBlocks` the hard half of it
+ * (5.5: on the axis he is the last man), `blockRate` the efficiency behind
+ * both, and `plusMinus` a small nod to the Keep staying shut while he wore the
+ * bands. The rate is scaled by `AWARD_RATE_POINTS` because it is a fraction
+ * and everything beside it is a count.
+ */
+export const WARDEN_WEIGHTS = {
+	blocksAsWarden: 1,
+	onAxisBlocks: 0.5,
+	blockRate: 20,
+	plusMinus: 0.1,
+} as const;
+
+/**
+ * Defender of the Year: the defensive work that is NOT the Warden's.
+ *
+ * Best Warden already honours the bands, so a block made while wearing them
+ * counts here at a discount and the award goes to the man who takes the ball
+ * off people in open play. Fouling is how a poor defender fakes the numbers,
+ * so it is charged.
+ */
+export const DEFENSIVE_WEIGHTS = {
+	intercepts: 1.4,
+	strips: 1.4,
+	blocksOpenPlay: 1.2,
+	blocksAsWarden: 0.4,
+	spoutsCollectedOpp: 0.6,
+	fouls: -0.4,
+} as const;
+
+/** Share of the season a player must have played the PREVIOUS year to be judged improved. */
+export const IMPROVED_MIN_PRIOR_GP_SHARE = 0.25;
+/** Points a match of improvement below which the race is not worth holding. */
+export const IMPROVED_MIN_GAIN = 0.5;
+
+/**
+ * Ballot shares are a softmax over the candidates' scores at a temperature of
+ * one standard deviation of that field. It is not a simulated electorate --
+ * awards are RNG-free and there is nobody to poll -- it is a scale-invariant
+ * reading of how close the race was, which is the thing a reader wants and the
+ * raw scores do not give.
+ */
+export const VOTES_PER_AWARD = 5;
+
 // ---------------------------------------------------------------------------
 // Persistence
 // ---------------------------------------------------------------------------

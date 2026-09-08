@@ -86,7 +86,17 @@ export interface PlayerSeasonLine {
 	playoffs?: PlayerTotals;
 }
 
-export type AwardId = "mvp" | "bestWarden" | "rookieOfYear" | "finalsMvp" | "allLeague" | "champion";
+export type AwardId =
+	| "mvp"
+	| "bestWarden"
+	| "rookieOfYear"
+	| "finalsMvp"
+	| "allLeague"
+	| "allLeagueSecond"
+	| "allRookie"
+	| "defender"
+	| "mostImproved"
+	| "champion";
 
 export interface AwardRef {
 	season: number;
@@ -392,13 +402,42 @@ export interface LeaderEntry {
 	gp: number;
 }
 
+/** One name on a ballot: the score it posted and its share of the race. */
+export interface AwardVote {
+	playerId: string;
+	teamId: string;
+	score: number;
+	/** Softmax share of the field at one standard deviation; sums to 1 over the ballot. */
+	share: number;
+}
+
+/** The races a ballot is published for. */
+export type BallotId = "mvp" | "bestWarden" | "rookieOfYear" | "defender" | "mostImproved";
+
+export interface CoachAward {
+	coachId: string;
+	teamId: string;
+	wins: number;
+	/** Wins the roster's strength said to expect. */
+	expected: number;
+}
+
 export interface SeasonAwards {
 	season: number;
 	mvp: string;
 	bestWarden: string;
 	rookieOfYear?: string;
 	finalsMvp?: string;
+	/** The best open-play defender; Best Warden already honours the bands. */
+	defender?: string;
+	/** Biggest gain in points-a-match-equivalent over last season. */
+	mostImproved?: string;
 	allLeague: Record<SlotId, string>;
+	allLeagueSecond?: Record<SlotId, string>;
+	allRookie?: Record<SlotId, string>;
+	coachOfYear?: CoachAward;
+	/** Top finishers in each race, so a reader can see how close it was. */
+	ballots?: Partial<Record<BallotId, AwardVote[]>>;
 	leaders: Record<LeaderKey, LeaderEntry[]>;
 }
 

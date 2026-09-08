@@ -49,7 +49,11 @@ export const awardsPhase: PhaseDefinition = {
 		stamp(awards.bestWarden, "bestWarden");
 		if (awards.rookieOfYear) stamp(awards.rookieOfYear, "rookieOfYear");
 		if (awards.finalsMvp) stamp(awards.finalsMvp, "finalsMvp");
+		if (awards.defender) stamp(awards.defender, "defender");
+		if (awards.mostImproved) stamp(awards.mostImproved, "mostImproved");
 		for (const s of SLOT_IDS) stamp(awards.allLeague[s], "allLeague", s);
+		if (awards.allLeagueSecond) for (const s of SLOT_IDS) stamp(awards.allLeagueSecond[s], "allLeagueSecond", s);
+		if (awards.allRookie) for (const s of SLOT_IDS) stamp(awards.allRookie[s], "allRookie", s);
 		for (const pid of state.teams[outcome.champion]!.roster) stamp(pid, "champion");
 		updateSeasonRecords(
 			state.history.records,
@@ -60,6 +64,19 @@ export const awardsPhase: PhaseDefinition = {
 		);
 		pushNews(state, { importance: "headline", category: "award", text: `${playerName(state, awards.mvp)} is the season ${state.season} MVP; ${playerName(state, awards.bestWarden)} is Best Warden.`, teamIds: [], playerIds: [awards.mvp, awards.bestWarden] });
 		if (awards.rookieOfYear) pushNews(state, { importance: "high", category: "award", text: `${playerName(state, awards.rookieOfYear)} is Rookie of the Year.`, teamIds: [], playerIds: [awards.rookieOfYear] });
+		if (awards.defender) pushNews(state, { importance: "high", category: "award", text: `${playerName(state, awards.defender)} is Defender of the Year.`, teamIds: [], playerIds: [awards.defender] });
+		if (awards.mostImproved) pushNews(state, { importance: "high", category: "award", text: `${playerName(state, awards.mostImproved)} is Most Improved.`, teamIds: [], playerIds: [awards.mostImproved] });
+		if (awards.coachOfYear) {
+			const c = awards.coachOfYear;
+			const over = Math.round((c.wins - c.expected) * 10) / 10;
+			pushNews(state, {
+				importance: "high",
+				category: "staff",
+				text: `${state.coaches?.[c.coachId]?.name ?? c.coachId} of ${teamAbbrev(state, c.teamId)} is Coach of the Year: ${c.wins} wins against ${c.expected} expected, ${over} better than the roster deserved.`,
+				teamIds: [c.teamId],
+				playerIds: [],
+			});
+		}
 		// Front offices read the season and set their window; owners judge their coaches.
 		for (const change of refreshWindows(state)) {
 			const word = change.to === "contend" ? "declare themselves contenders" : change.to === "rebuild" ? "begin a rebuild" : "will retool";
