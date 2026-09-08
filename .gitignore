@@ -1,3 +1,7 @@
+# Both forms. The slash form matches only a directory, and a worktree that links
+# its node_modules to the main checkout's carries a symlink instead -- which one
+# sweep committed, and which a merge then checked out over the real directory.
+node_modules
 node_modules/
 dist/
 coverage/
