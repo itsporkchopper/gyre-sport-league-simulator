@@ -65,6 +65,51 @@ export const CARRY_SPEED_MULT = 0.75;
 export const STEP_LENGTH = 0.9;
 /** Players never enter the Collar; the movement integrator clamps at this radius. */
 export const COLLAR_CLEARANCE = 0.08;
+/** Body disc for separation and avoidance, m: 0.65 m shoulders plus interpolation clearance; at DT a sprinter covers 0.15 m per step, so contact resolves before bodies cross. */
+export const BODY_DIAMETER_M = 0.68;
+/** Waypoint clearance outside a forbidden disk when routing around it, m. */
+export const ROUTE_CLEARANCE_M = 0.55;
+/** How far inside (entering) or outside (leaving) the pitch edge a gate transition completes, m. */
+export const GATE_CLEARANCE_M = 0.35;
+/** What an athlete owing a landing can do with the floor: not nothing, a body still has its momentum, but not drive off it either, which is the whole price of a leap. Share of amax. */
+export const ROOTED_ACCEL = 0.25;
+/** Predictive avoidance looks this far ahead for the closest approach, s; a runner reads a step and a half of another body's travel, not his whole route. Only a body that can close to the clearance within the horizon is read at all. */
+export const AVOID_HORIZON_SEC = 0.8;
+/** Closest approach nearer than a body plus this margin is a collision course, m. */
+export const AVOID_MARGIN_M = 0.2;
+/** Lateral steer at a certain collision with no time left, m/s; scaled down by clearance and by time to the approach. */
+export const AVOID_STEER = 2.5;
+/** A body moving across the desired heading faster than this is crossing, m/s: it is passed behind, on the side it is leaving. */
+export const AVOID_CROSSING_SPEED = 0.5;
+/** A closest approach whose lateral offset is below this is dead ahead, m: the side then comes from the id convention. */
+export const AVOID_DEAD_AHEAD_M = 0.05;
+/** Short-range repulsion: bodies nearer than the range push apart at up to REPULSE_SPEED, m and m/s. Pre-contact yielding so bodies slow before they meet. */
+export const REPULSE_RANGE_M = 1.3;
+export const REPULSE_SPEED = 1.5;
+/** Line awareness: the radial speed into a line the player cannot cross is capped by the braking distance to it; margin kept from the coping, m. */
+export const COPING_MARGIN_M = 0.2;
+/** Spacing: every off-ball attacker chooses among five points along his arc. Quadratic pull back to the formation point at full tolerance; a teammate standing on the point (crowding 1.0) is worth the whole tolerance. */
+export const FORMATION_PULL = 0.25;
+/** A teammate nearer than this crowds the candidate, m; the penalty is quadratic in the shortfall. Two shooters of the double shelf sit 3 m apart (10.3), so the formation itself is never crowded. */
+export const SPACING_M = 2.5;
+/** Weight of the crowding term at the laneReading centre, and its swing per unit z50(laneReading): the derived key that carries raw positioning and anticipation across the seam. */
+export const SPACING_W = 1.0;
+export const SPACING_SWING = 1.0;
+/** Weight of an occluded lane from the carrier at the vision centre, and its swing per unit z50(vision). */
+export const LANE_W = 0.35;
+export const LANE_SWING = 1.0;
+/** An opponent within this of the lane between the carrier and the candidate occludes it, m (half a lane defender's reach margin, pass.ts). */
+export const LANE_WIDTH_M = 0.9;
+/** Penalty for the nearest opponent on the candidate, full at contact, zero at MARK_RANGE_M. */
+export const MARK_AVOID = 0.3;
+export const MARK_RANGE_M = 2.0;
+/** A new spacing point must beat the current one by this; re-evaluated this often, s. */
+export const SPACING_HYSTERESIS = 0.05;
+export const SPACING_EVAL_SEC = 0.6;
+/** Closing lead: a defender closes a moving man this far ahead of him at the laneReading centre, s, with this swing per unit z50; scaled by distance to the man over this range so a defender in contact does not overshoot a man about to stop. */
+export const CLOSE_LEAD_SEC = 0.35;
+export const CLOSE_LEAD_SWING = 0.8;
+export const CLOSE_LEAD_RANGE_M = 3;
 
 // --- Decision ----------------------------------------------------------------------
 /** Reaction delay before the first decision after a catch, s: base minus decision. */
