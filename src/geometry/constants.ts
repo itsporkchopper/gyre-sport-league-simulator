@@ -18,6 +18,14 @@ export const COLLAR_RADIUS_M = 1.5;
 export const RING_RADIUS_M = 3.0;
 /** Cinder line: scoring boundary and occupancy limit, r <= 8.0 m (section 3.1). */
 export const CINDER_RADIUS_M = 8.0;
+/**
+ * Outer edge of the shelf, 11.0 m (section 10.2: "Shelf shooter, 8-11 m").
+ *
+ * Not a line on the floor -- section 3.1 draws no zone here -- but the band
+ * the two Shelf shooters play in, which is what a commentator means by "on the
+ * shelf" and what `pbp/labels.ts` used to carry as a bare 11 of its own.
+ */
+export const SHELF_RADIUS_M = 11.0;
 /** Verge line: reference only, 15.0 m (section 3.1). */
 export const VERGE_RADIUS_M = 15.0;
 /** Coping inner face, 18.0 m (section 3.1). */

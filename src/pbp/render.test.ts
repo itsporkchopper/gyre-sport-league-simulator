@@ -5,6 +5,7 @@ import { Rng } from "../rng/Rng";
 import { clockWord, mmss } from "./format";
 import { edgeWord, inferRole } from "./labels";
 import { renderPlayByPlay } from "./render";
+import { BANKS } from "./phrases";
 import { renderBoxScore, renderMatchSummary } from "./summary";
 import { fixtureRequest } from "../../tests/fixtures/teams";
 
@@ -156,3 +157,76 @@ const syntheticEvent = (kind: MatchEvent["kind"]): MatchEvent => {
 			return { ...base, kind, winner: "home", method: "shootout" };
 	}
 };
+
+describe("the call reads the situation", () => {
+	const score = (over: Partial<Extract<MatchEvent, { kind: "score" }>> = {}): MatchEvent => ({
+		kind: "score",
+		t: 10,
+		turn: 3,
+		clock: 60,
+		heading: 0,
+		score: [20, 19],
+		side: "home",
+		player: "h1",
+		points: 2,
+		value: 2,
+		radiusM: 10,
+		radiusBin: 10,
+		offsetDeg: 5,
+		offsetBin: 0,
+		inCone: true,
+		kicked: false,
+		deflected: false,
+		tipped: false,
+		headingAtEntry: 0,
+		...over,
+	});
+
+	it("does not read a blowout as a tight finish, nor the reverse", () => {
+		const tight = renderPlayByPlay([score({ score: [20, 19] })], opts)[0]!;
+		const gone = renderPlayByPlay([score({ score: [40, 12] })], opts)[0]!;
+		expect(tight).not.toBe(gone);
+		expect(gone).toMatch(/decided|gone|record/i);
+	});
+
+	it("keeps the plain call when the moment is ordinary", () => {
+		// First Turn, wide margin still inside the blowout line: nothing special.
+		const line = renderPlayByPlay([score({ turn: 1, clock: 600, score: [8, 4] })], opts)[0]!;
+		expect(line).not.toMatch(/decided|gone|record|matters/i);
+	});
+
+	it("calls a run only once one side has scored enough of them unanswered", () => {
+		// Chasing from 0-6, so the margin never reaches the blowout line and the
+		// run is the situation that reads.
+		const events: MatchEvent[] = [];
+		for (let i = 0; i < 4; i++) events.push(score({ turn: 1, clock: 600 - i, points: 1, value: 1, radiusM: 5, score: [i + 1, 6], t: 10 + i }));
+		const lines = renderPlayByPlay(events, opts);
+		expect(lines[0]).not.toMatch(/run|not stopped|keep coming|Another/i);
+		expect(lines[1]).not.toMatch(/run|not stopped|keep coming|Another/i);
+		expect(lines.slice(2).filter((l) => /run|not stopped|keep coming|Another/i.test(l)).length).toBeGreaterThan(0);
+	});
+
+	it("resets the run when the other side answers", () => {
+		const events: MatchEvent[] = [
+			score({ turn: 1, clock: 600, points: 1, value: 1, radiusM: 5, score: [1, 6], t: 10 }),
+			score({ turn: 1, clock: 599, points: 1, value: 1, radiusM: 5, score: [2, 6], t: 11 }),
+			score({ turn: 1, clock: 598, points: 1, value: 1, radiusM: 5, score: [2, 7], t: 12, side: "away", player: "a1" }),
+			score({ turn: 1, clock: 597, points: 1, value: 1, radiusM: 5, score: [3, 7], t: 13 }),
+		];
+		const lines = renderPlayByPlay(events, opts);
+		expect(lines[3]).not.toMatch(/not stopped|keep coming|on a run|Another/i);
+	});
+
+	it("gives every bank a match leans on more than a pair of sentences", () => {
+		for (const bank of ["pass", "carry", "score1", "score2", "catchLoose", "shotWide", "foulWithVictim"] as const) {
+			expect(BANKS[bank].length, bank).toBeGreaterThanOrEqual(5);
+		}
+	});
+
+	it("keeps every situational bank a variant of a real one", () => {
+		for (const id of Object.keys(BANKS)) {
+			if (!id.includes(".")) continue;
+			expect(Object.keys(BANKS), id).toContain(id.split(".")[0]);
+		}
+	});
+});
