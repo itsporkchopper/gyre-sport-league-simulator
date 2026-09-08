@@ -52,3 +52,23 @@ would require an engine change, which this renderer does not make.
 
 The simulator's existing strict calibration caveat remains documented in the
 parent project. No engine balance targets or golden outcomes were changed.
+
+## Soft bodies -- 8 September 2026
+
+The ball, the flesh and the contacts between bodies, ball and wall are deformable,
+driven only by what the engine publishes (`docs/superpowers/specs/2026-09-08-soft-body-design.md`).
+
+| Requirement | Authoritative evidence |
+|---|---|
+| The ball's spring is the TDD's, not invented | `tests/soft-pneumatic.test.ts`: stiffness from inflation and radius, damping from restitution, a 1.8 m drop compresses 25 mm, the contact lasts 13 ms, the ringing decays |
+| Contacts are read off the published trajectory | `tests/soft-contacts.test.ts`: floor at a segment boundary, a catch closed out of a vanished flight, the stopped-clock time base, the trail's reset law, the ring memory |
+| Bodies have volume | `tests/soft-bodies.test.ts`, `tests/soft-collide.test.ts`: fourteen capsules on the pose's joints, signed distances, a soft push-out that leaves an outside point bit-identical |
+| A body yields to what presses on it | `tests/soft-crowd.test.ts`, `tests/soft-pose.test.ts`: a neighbour crowds only its side, the coping crowds a Verge athlete, a ball on the trunk's line yields the trunk from the engine's reaction instant and never for the athlete playing it; the pose with `crowd` absent matches a snapshot written before the term existed |
+| Flesh and dents | `tests/soft-tissue.test.ts`, `tests/soft-deform.test.ts`: a footfall rings out by the end of the stance, `Skin.deform` with nothing to do is byte-identical, a pressed jersey moves only the vertices in the band, a squashed ball keeps its volume |
+| Live and inset never share a ball | `tests/soft-world.test.ts`: the inset bound to a moment before the bounce sees no squash; a fresh world bound the same way agrees frame for frame |
+| A setting and a harness pin | `tests/browser.mjs`: "Soft bodies" toggles without error and `?soft=0` starts unchecked; `tests/playerlab-browser.mjs`: the colliders overlay and the soft pass are lab toggles pinned from the URL |
+| The engine is untouched | Root `tests/golden.test.ts` reports the same fingerprint on this branch as on its base commit; the two added constants are read by nothing in `src/` |
+
+Pre-existing on the base commit and not changed here: the root golden fingerprint
+test and one procedures test fail on `league-gm` at `59e8105` before this branch.
+

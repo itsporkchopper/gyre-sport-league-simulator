@@ -92,6 +92,27 @@ The user requested a premium real-life television broadcast presentation. The ar
   carriage, skull shape and haircut off their id: a squad whose proportions differ
   but whose gaits are identical still reads as one athlete instanced fourteen
   times, because the eye reads motion long before it reads proportion.
+- Bodies with give. The ball is the 0.40 bar bladder TDD section 5 specifies:
+  its stiffness follows from the inflation and the radius, its damping from the
+  restitution, and every contact the engine publishes -- a segment boundary in the
+  trajectory, the end of the last one at a hand, the floor or the drum -- becomes a
+  compression over the thirteen milliseconds the ball is on the surface and a
+  ringing after it, written in closed form against the frame's own time
+  (`soft/pneumatic.ts`, `soft/contacts.ts`). Athletes are fourteen capsules read off
+  the solved pose (`soft/bodies.ts`); a neighbour, the coping or a hand inside the
+  arc of an arm's swing folds that arm in, and the trunk yields off a body leaning
+  on it and off the line of a ball the engine rules a miss through it, from the
+  engine's own reaction instant (`soft/crowd.ts`, `PoseInput.crowd`). Flesh is a
+  mass on a spring hung off the bone: it lags the measured acceleration and rings
+  from each footfall, per ring band, with nothing integrated (`soft/tissue.ts`).
+  After every athlete has posed, each skin is pressed out of whatever is in it and
+  the ball is rebuilt from rest -- cut flat where it is pressed, bulged to hold its
+  volume, dented by the hand on it (`soft/deform.ts`, `Skin.deform`). One
+  `SoftWorld` runs the pass per bind, with a contact ledger per pass so the live
+  feed and the replay inset never see each other's ball. The engine's output is
+  untouched: nothing is deflected, moved or claimed. Off, every vertex is where the
+  rig put it; "Soft bodies" in settings, `?soft=0` on the URL, and the Player Lab's
+  colliders overlay.
 - Fifteen selectable camera angles (broadcast, reverse, tactical, overhead,
   skycam, ball, player, chase, Warden, courtside, rail, Window cam, Spout cam,
   long lens, drone) plus drag/zoom orbit, and an auto director (`camera.ts`)

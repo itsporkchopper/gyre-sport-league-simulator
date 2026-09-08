@@ -75,8 +75,9 @@ The Three.js dependency belongs to this package; the engine remains independent.
   scrubbing back plays it, and taking any control abandons the jump.
 - Match center provides selectable lineups, team statistics and commentary.
   These follow the current replay position, including when rewinding.
-- Settings toggles athlete numbers, the shooting guide, ball trails and optional
-  synthesized arena audio. New matches accept a reproducible seed and either
+- Settings toggles athlete numbers, the shooting guide, ball trails, soft bodies
+  (the ball squashes on every contact the engine publishes, athletes yield to and
+  dent each other; `?soft=0` pins it off) and optional synthesized arena audio. New matches accept a reproducible seed and either
   regulation or explicitly labeled exhibition Turns. Repeatability applies to
   the same engine version and JavaScript runtime.
 - Full time displays the winner and provides a JSON export containing the

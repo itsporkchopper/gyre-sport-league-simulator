@@ -87,3 +87,17 @@ Spout retention, and stronger rosters winning 55 of 60 strength-gapped
 pairings. The reviewed replay fingerprint moved from `c611716c` to `0374e3d7`
 because every drawn outcome the old resolvers produced is gone from the
 stream. No calibration target was relaxed.
+
+## The presentation's soft bodies
+
+The renderer contract is still unchanged. `gyre3d/src/soft/` gives the ball, the
+athletes' flesh and the contacts between bodies, ball and wall a deformable
+picture, built only on what this contract already publishes: the trajectory's
+segment boundaries are the contacts, the per-tick velocity is analytic, and
+`facing`, `lift` and `fatigue` drive the body. The layer never moves the ball,
+never moves a foot, never claims a touch the engine did not rule and never draws
+a random number; a ball the engine sends through a defender is drawn with the
+defender yielding off its line, not with the ball diverted. TDD section 5's mass
+and inflation joined `src/geometry/constants.ts` for it, read by nothing in the
+engine. The design is `docs/superpowers/specs/2026-09-08-soft-body-design.md`.
+
