@@ -65,7 +65,7 @@ export interface PlayerLive {
 	secsPlayedMatch: number;
 	/** A defending Warden reacquiring after the attack switched bands (10.3) blocks worse until this instant. */
 	reacquireUntilT: number;
-	/** The cut a marked shooter is running, as a signed offset from his formation target, and when it was last re-evaluated. */
+	/** The point along his arc an attacker is running, as a signed offset from his formation target, and when it was last re-evaluated: a marked shooter's cut on the rush, everyone else's spacing. */
 	cut: { deg: number; evalT: number } | null;
 }
 
