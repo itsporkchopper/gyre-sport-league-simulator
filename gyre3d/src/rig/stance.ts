@@ -24,14 +24,17 @@ export const stanceOf = (action?: string): string | undefined => action ? ALIAS[
  * overshoot. Exact integration keeps the response independent of capture rate.
  * Targets belong to each duty: a fading shield still knows where its presser is. */
 export function advanceStances(previous: RecordedStance[] | undefined, intent: Intent, dt: number): RecordedStance[] {
- const active = stanceOf(intent.action), decay = Math.exp(-dt / TAU);
+ const active = stanceOf(intent.action);
  return STANCES.flatMap(action => {
+  // Asking for a pass has time to unfold and recover; urgent defensive duties keep
+  // their quicker response. Both stages retain momentum when the intent changes.
+  const tau = action === "show" ? .24 : TAU, decay = Math.exp(-dt / tau);
   const old = previous?.find(s => s.action === action);
   const target = action === active ? intent.engage : undefined;
   const goal = M.clamp(target?.weight ?? 0, 0, 1);
   if (!old && !goal) return [];
   const drive = previous ? goal + ((old?.drive ?? 0) - goal) * decay : goal;
-  const weight = previous ? goal + ((old?.weight ?? 0) - goal + ((old?.drive ?? 0) - goal) * dt / TAU) * decay : goal;
+  const weight = previous ? goal + ((old?.weight ?? 0) - goal + ((old?.drive ?? 0) - goal) * dt / tau) * decay : goal;
   if (weight < 1e-7 && drive < 1e-7) return [];
   let at: [number, number, number] = old ? [...old.at] : [target!.at.x, 0, -target!.at.y];
   if (old && target && (old.at[0] !== target.at.x || old.at[2] !== -target.at.y)) {

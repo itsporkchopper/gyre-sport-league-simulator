@@ -57,7 +57,9 @@ describe("locomotion contracts",()=>{
   for(const [speed,height] of [[4,1.20],[8,1.25]] as const) {
    const arc=Array.from({length:120},(_,i)=>solvePose({id:"arm-audit",speed,distance:0,cycle:i/120,time:0,action:"run"}));
    const shoulder=arc[0]!.shoulders[1]!.y;
-   expect(Math.max(...arc.flatMap(p=>p.hands.map(h=>h.y))),`${speed} m/s forward swing`).toBeGreaterThan(height);
+   // Allow a millimetre at the height boundary; chest stabilization removes the
+   // small extra lift the hand previously borrowed from the torso's lateral roll.
+   expect(Math.max(...arc.flatMap(p=>p.hands.map(h=>h.y))),`${speed} m/s forward swing`).toBeGreaterThan(height-.001);
    expect(Math.max(...arc.flatMap(p=>p.hands.map(h=>h.y))),`${speed} m/s over the shoulder`).toBeLessThan(shoulder+.10);
    expect(Math.min(...arc.flatMap(p=>p.hands.map(h=>h.y))),`${speed} m/s backswing`).toBeLessThan(.95);
   }
@@ -76,6 +78,71 @@ describe("locomotion contracts",()=>{
 import { sampleScenario, SCENARIOS } from "../src/playerlab/scenarios";
 import { CLIPS, sampleClip } from "../src/playerlab/clips";
 import { Vector3 } from "three";
+describe("upper-body stability during locomotion",()=>{
+ it.each([.15,.2,.4,.7,1.4,2.2])("holds a steady crouched press while walking forward at %s m/s",speed=>{
+  for(const recorded of [false,true]) {
+   const poses=Array.from({length:480},(_,frame)=>{
+    const time=2+frame/120;
+    const input=sampleClip('press',time,speed,'crouched-walk').input;
+    if(recorded) {
+     const locomotion=sampleScenario('steadyRun',time,speed,'crouched-walk').input;
+     input.footTargets=locomotion.footTargets;
+     input.cycle=locomotion.cycle;
+    }
+    return solvePose(input);
+   });
+   const forward=poses.map(p=>p.head.z);
+   const pitch=poses.map(p=>{
+    const up=new Vector3(0,1,0).applyQuaternion(p.chestQuat);
+    return Math.atan2(-up.z,up.y);
+   });
+   const label=recorded?'recorded':'canonical';
+   expect(Math.max(...forward)-Math.min(...forward),`${label} repeated forward lunge`).toBeLessThan(.03);
+   expect(Math.max(...pitch)-Math.min(...pitch),`${label} trunk rocking`).toBeLessThan(.025);
+   // Keep the crouch and forward pressure rather than replacing the pose with idle.
+   expect(Math.max(...poses.map(p=>p.pelvis.y)),`${label} crouch`).toBeLessThan(RIG.standHip-.04);
+   expect(Math.min(...poses.map(p=>p.pelvis.z-p.chest.z)),`${label} forward lean`).toBeGreaterThan(.08);
+  }
+ });
+ it.each(['mark','guard','press'])("settles standing sway once a slow %s starts stepping forward",clip=>{
+  for(const speed of [.15,.2]) {
+   const poses=Array.from({length:720},(_,frame)=>{
+    const time=2+frame/120;
+    const input=sampleClip(clip,time,speed,'slow-crouch').input;
+    const locomotion=sampleScenario('steadyRun',time,speed,'slow-crouch').input;
+    return solvePose({...input,footTargets:locomotion.footTargets,cycle:locomotion.cycle});
+   });
+   const range=(values:number[])=>Math.max(...values)-Math.min(...values);
+   // Include pelvis translation: measuring only head relative to hips hides idle sway.
+   expect(range(poses.map(p=>p.pelvis.x)),`${speed} m/s hip sway`).toBeLessThan(.02);
+   expect(range(poses.map(p=>p.head.x)),`${speed} m/s head sway`).toBeLessThan(.04);
+  }
+ });
+ it.each([1.4,2.8,4,8])("keeps the torso from rocking with alternating hip drops at %s m/s",speed=>{
+  // Catch the chest inheriting and amplifying each alternating hip drop. Check both
+  // preview cycles and the recorded footfalls used by the broadcast.
+  for(const recorded of [false,true]) {
+   const poses=Array.from({length:360},(_,frame)=>solvePose(recorded
+    ? sampleScenario('steadyRun',2+frame/120,speed,'torso-stability').input
+    : {id:'torso-stability',speed,distance:0,cycle:frame/120,time:0,action:'run'}));
+   const range=(values:number[])=>Math.max(...values)-Math.min(...values);
+   const chestRoll=poses.map(p=>{
+    // Shoulder endpoints also rise independently with arm swing; measure the torso.
+    const axis=new Vector3(1,0,0).applyQuaternion(p.chestQuat);
+    return Math.atan2(axis.y,Math.hypot(axis.x,axis.z))*180/Math.PI;
+   });
+   const label=recorded?'recorded':'canonical';
+   expect(range(chestRoll),`${label} chest roll`).toBeLessThan(1);
+   // Retain the small travel from turning a forward-leaning trunk with the arms,
+   // while rejecting the 13–18 cm sway caused by passing hip roll into the chest.
+   expect(range(poses.map(p=>p.head.x-p.pelvis.x)),`${label} head sway`).toBeLessThan(.08);
+   // Stabilizing the upper body must still leave an articulated, alternating gait.
+   expect(range(poses.map(p=>p.hips[1]!.y-p.hips[0]!.y)),`${label} hip motion`).toBeGreaterThan(.025);
+   for(const side of [0,1]) expect(poses.some(p=>p.contacts[side])&&poses.some(p=>!p.contacts[side])).toBe(true);
+  }
+ });
+});
+
 describe("recorded locomotion scenarios",()=>{
  it.each([1.4,4,6,8])("preserves the authored support rhythm in production at %s m/s",speed=>{
   let flight=0, samples=0, landings=0;

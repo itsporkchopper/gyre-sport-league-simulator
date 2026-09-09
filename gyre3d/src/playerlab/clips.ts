@@ -42,6 +42,7 @@ const SCENARIO_SPEED: Record<string, number> = {
  defensiveFlow: 0, shieldSetFlow: 0,
 };
 const SCENARIO_NOTE: Record<string, string> = {
+ receiverFlow: "Ask for the pass, accelerate into a cut, change signalling hands as the carrier crosses ahead, then slow down and relax. A brief interruption tests how the gesture carries through a changed decision. Uses the broadcast's recorded movement and stance blending.",
  defensiveFlow: "Marking flows into a close-out, a brief press changes back into a mark, then the guard relaxes. Decisions switch instantly; the body carries its current movement into each new stance. Raise movement speed to watch the same transitions over a stride.",
  shieldSetFlow: "Protect the ball at the hip, bring it up to the shoulder, then change your mind mid-transition. Each duty keeps its own target while the posture settles. The final hold releases the stance smoothly.",
  strafeLeft: "A defensive slide with the chest square to what it is guarding. The feet lie on the line of travel and never cross it, the base widens with the push and closes with the recovery, and the arms hold rather than pump.",
@@ -147,7 +148,10 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
  }
  if (clip.action === "show" || clip.action === "cut") {
   const at = clip.action === "show" ? new Vector3(-3, 0, -4) : new Vector3(-4, 0, -2.5);
-  input.engage = { at, weight: clip.action === "show" ? M.smoothstep(time, 0, .8) : 1 };
+  // Both gestures arrive, hold and recover. Starting cut fully raised and looping
+  // show from full engagement back to zero made the preview snap on every repeat.
+  const duration = clipDuration(clipId, speed);
+  input.engage = { at, weight: M.smootherstep(time, .1, 1.3) * (1 - M.smootherstep(time, duration - 1.5, duration - .15)) };
   ball = at.clone().setY(1.7);
   input.lookAt = ball;
  }
@@ -183,8 +187,17 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
 }
 
 export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","jab","lob","setShot","releaseRecover","block","strip","lowGather","wideGather","highGather"].includes(id);
-export const clipDuration = (id:string,speed:number) => loops(id) && speed>.01 ? 4*gaitProfile(speed).stride/speed : CLIPS[id]!.duration;
+export const clipDuration = (id:string,speed:number) => {
+ if (id === "show" || id === "cut") {
+  // Leave room for the gesture at any pace, and wrap on a complete stride.
+  const stride = speed > .01 ? gaitProfile(speed).stride / speed : 0;
+  return stride ? Math.ceil(6 / stride) * stride : 6;
+ }
+ return loops(id) && speed>.01 ? 4*gaitProfile(speed).stride/speed : CLIPS[id]!.duration;
+};
 export function keyframes(id:string,speed:number,player=""):{label:string;time:number}[] {
+ if(id === "receiverFlow")return [{label:"Ready",time:.3},{label:"Showing",time:1.8},{label:"Cutting",time:3.5},{label:"Changing hands",time:4.3},{label:"Recovering",time:6.8}];
+ if(id === "show" || id === "cut")return [{label:"Arriving",time:.65},{label:"Holding",time:2},{label:"Recovering",time:clipDuration(id,speed)-.8}];
  if(id==="defensiveFlow"||id==="shieldSetFlow")return [{label:"Ready",time:.8},{label:"First stance",time:1.8},{label:"Handover",time:2.35},{label:"Interrupted",time:3.6},{label:"Recover",time:6.2},{label:"Settled",time:7.5}];
  if(id in SCENARIOS)return [{label:"Start",time:0},{label:"Build / enter",time:2},{label:"Cruise / exit",time:4},{label:"Settle",time:6},{label:"Finish",time:8}];
  if(id.endsWith("Gather")) return [{label:"Contact",time:0},{label:"Absorb",time:BALL_GATHER_SECONDS*.4},{label:"Hold",time:BALL_GATHER_SECONDS}];

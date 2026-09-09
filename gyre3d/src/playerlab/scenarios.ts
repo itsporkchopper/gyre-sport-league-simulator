@@ -12,6 +12,7 @@ export const SCENARIOS = {
  backpedal: "Backpedal", openUp: "Slide, then open up and run",
  leap: "Leap out of a run", standingLeap: "Standing leap",
  defensiveFlow: "Mark / close / press / recover", shieldSetFlow: "Shield / set / change mind",
+ receiverFlow: "Show / cut / recover",
 } as const;
 /** How tired the lab poses its athlete, from `?fatigue=`. The engine supplies this in a
  * match; the lab has no match, and a carriage that only shows in the last minutes of a
@@ -27,9 +28,18 @@ interface Frame {time:number;pos:V;motion:MotionSample}
 const cache=new Map<string,{track:MotionTrack;frames:Frame[]}>();
 const duration=8, hz=60;
 const GRAVITY=9.81;
+const receiverCarrier = (t: number) => {
+ const angle = M.lerp(-.65, .65, M.smootherstep(t, 2.8, 4.8));
+ return new V(Math.sin(angle) * 6, 1.7, -Math.cos(angle) * 6);
+};
 /** Deliberately abrupt decisions, including an interruption before the body settles.
  * The same recorded blend as a match must make these continuous. */
 function tacticalIntent(clip: string, t: number): { action: PoseInput["action"]; engage?: { at: { x: number; y: number }; weight: number } } | undefined {
+ if (clip === "receiverFlow") {
+  const action = t < .6 || t >= 6.4 || (t >= 4 && t < 4.15) ? "idle" : t < 2 || t >= 5 ? "show" : "cut";
+  const at = receiverCarrier(t);
+  return { action, ...(action !== "idle" ? { engage: { at: { x: at.x, y: -at.z }, weight: 1 } } : {}) };
+ }
  if (clip === "defensiveFlow") {
   const action = t < 1 ? "idle" : t < 2.2 ? "mark" : t < 3.4 ? "close" : t < 3.52 ? "press" : t < 4.5 ? "mark" : t < 6 ? "guard" : "idle";
   return { action, ...(action !== "idle" ? { engage: { at: { x: action === "guard" ? -.6 : .5, y: action === "press" ? .95 : 2.2 }, weight: 1 } } : {}) };
@@ -64,6 +74,7 @@ function movement(clip:string,t:number,speed:number){
  if(clip==='accelerate')pace*=M.smoothstep(t,.5,3);
  if(clip==='brake')pace*=1-M.smoothstep(t,2,4.5);
  if(clip==='startStop')pace*=M.smoothstep(t,.5,2.5)*(1-M.smoothstep(t,4,6));
+ if(clip==='receiverFlow')pace*=M.smootherstep(t,2,3.5)*(1-M.smootherstep(t,4.8,6));
  if(clip==='standingLeap')pace=0;
  const angle=(clip==='turnLeft' ? -1:clip==='turnRight'||clip==='carryTurn' ? 1:0)*Math.PI/2*M.smoothstep(t,2,4);
  // Where the athlete goes, in their own frame: -z is where they are looking.
@@ -102,10 +113,10 @@ export function sampleScenario(clip:string,time:number,speed:number,id:string):{
  const a=saved.frames[index]!,b=saved.frames[index+1]!,alpha=(t-a.time)/(b.time-a.time);
  const motion=saved.track.interpolate(a.motion,b.motion,alpha)[id]!,position=a.pos.clone().lerp(b.pos,alpha);
  const inverse=new Quaternion().setFromAxisAngle(new V(0,1,0),motion.facing*Math.PI/180);
- const held=clip==='carryTurn'||clip==='shieldSetFlow',ball=held ? new V(0,1.7,0):undefined;
+ const held=clip==='carryTurn'||clip==='shieldSetFlow',ball=held ? new V(0,1.7,0):clip==='receiverFlow' ? receiverCarrier(t):undefined;
  const tactical=tacticalIntent(clip,t);
- return{position,heading:motion.facing,ball,held,input:{id,time:t,speed:motion.speed,distance:motion.distance,cycle:motion.cycle,action:tactical?.action??(held?'carry':'run'),ball,
-  ...(tactical ? {stances:localStances(motion.stances??[],position,inverse),lookAt:new V(0,1.6,-5)}:{}),
+ return{position,heading:motion.facing,ball,held,input:{id,time:t,speed:motion.speed,distance:motion.distance,cycle:motion.cycle,action:tactical?.action??(held?'carry':'run'),ball:held ? ball:undefined,
+  ...(tactical ? {stances:localStances(motion.stances??[],position,inverse),lookAt:clip==='receiverFlow' ? ball:new V(0,1.6,-5)}:{}),
   lift:motion.lift,liftRate:motion.liftRate,
   moveDirection:movement(clip,t,speed).velocity.applyQuaternion(inverse),
   accel:new V(...motion.accel).applyQuaternion(inverse),posture:motion.posture,fatigue:labFatigue(),

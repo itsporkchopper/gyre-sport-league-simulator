@@ -171,8 +171,13 @@ describe("carrying", () => {
  });
  it("keeps the gait's trunk rotation under a carry instead of locking the torso", () => {
   const poses = cyclePoses(6);
-  const twist = (p: ReturnType<typeof solvePose>) => p.chest.x - p.pelvis.x;
-  expect(Math.max(...poses.map(twist)) - Math.min(...poses.map(twist))).toBeGreaterThan(.04);
+  // Measure axial rotation directly. Chest displacement measured lateral rocking,
+  // which should be stabilized even while the shoulders turn through a carry.
+  const twist = (p: ReturnType<typeof solvePose>) => {
+   const forward = new Vector3(0, 0, -1).applyQuaternion(p.chestQuat);
+   return Math.atan2(forward.x, -forward.z);
+  };
+  expect(Math.max(...poses.map(twist)) - Math.min(...poses.map(twist))).toBeGreaterThan(.10);
   expect(Math.max(...poses.map(p => p.chest.z - p.pelvis.z))).toBeLessThan(0);
  });
  it("mirrors a left-handed carrier rather than posing a broken right-handed one", () => {

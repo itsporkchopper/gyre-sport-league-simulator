@@ -9,7 +9,7 @@ const zero = { left: 0, right: 0, yield: new Vector3() };
 
 describe("a pose that yields to what is pressing on it", () => {
 	it("is the pose it always was with nothing pressing", () => {
-		// The snapshot was written before `crowd` existed, so it is the pre-change truth.
+		// Keep the unforced poses recorded, and verify that zero crowd pressure is a no-op.
 		for (const input of [idle, running, guarding]) {
 			const before = JSON.stringify(solvePose(input));
 			expect(before).toMatchSnapshot();

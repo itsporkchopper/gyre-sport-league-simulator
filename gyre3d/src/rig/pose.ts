@@ -497,6 +497,9 @@ export function solvePose(input: PoseInput): Pose {
 		input = { ...input, contact };
 	}
 	const moving = M.smoothstep(input.speed, 0, .3);
+	// Regular steps begin above .12 m/s in motion.ts. Standing weight shifts and
+	// whole-body feints must settle by then, before the broader gait blend completes.
+	const resting = 1 - M.smoothstep(input.speed, 0, .12);
 	// How this particular athlete is built. Two independent draws off the id, so a
 	// squad stands in fourteen slightly different stances instead of one.
 	const build = traitOf(input.id, "stance"), carriage = traitOf(input.id, "carriage");
@@ -670,8 +673,13 @@ export function solvePose(input: PoseInput): Pose {
 	 * moving, the near hand goes up over the stride. The engine changes the WORD with
 	 * the gait so the broadcast can say which, and the rig reads neither, so nothing on
 	 * the athlete switches at the speed the word does. */
-	const presenting = shareAt(showing, armAt) * (1 - moving), signalling = shareAt(showing, armAt) * moving;
-	const presentingTrunk = shareAt(showing, trunkAt) * (1 - moving), presentingHip = shareAt(showing, hipAt) * (1 - moving);
+	// The gait's 0–.3 m/s moving gate spent this entire gesture in the first tenth
+	// of a second of acceleration. Let the hands and trunk unfold through a walk
+	// into a run, with gentle acceleration at both ends of the blend.
+	const receiverPace = M.smootherstep(input.speed, .25, 2.5);
+	const receiverArm = (w: number) => M.smootherstep(w, 0, 1);
+	const presenting = shareAt(showing, receiverArm) * (1 - receiverPace), signalling = shareAt(showing, receiverArm) * receiverPace;
+	const presentingTrunk = shareAt(showing, trunkAt) * (1 - receiverPace), presentingHip = shareAt(showing, hipAt) * (1 - receiverPace);
 	/** A ready stance: low, wide, hands where they can play a ball. All four take it. */
 	const stanceW = Math.min(1, marking + closing + pressing + guarding) * (1 - run);
 	const stance = hipAt(stanceW), stanceTrunk = trunkAt(stanceW), stanceArm = armAt(stanceW);
@@ -707,7 +715,10 @@ export function solvePose(input: PoseInput): Pose {
 	 * receiver's hands asking -- at the athlete's own tempo. Gated on the shares below
 	 * where it is used, so it is nothing on anyone not holding a stance. */
 	const pulse = Math.sin(input.time * 2.3 * mix(.86, 1.19, traitOf(input.id, "tempo")) + phaseOffset(input.id) * Math.PI * 2 * .4);
-	const lunge = shareAt(pressing, trunkAt) * (.30 + .70 * jab);
+	// The hand may keep probing while the feet advance, but the trunk must hold its
+	// pressure over the stride. Repeating the standing feint during a crouched walk
+	// rocked the hips and head forward and back independently of the footsteps.
+	const lunge = shareAt(pressing, trunkAt) * (.30 + .70 * mix(.5, jab, resting));
 	// The hips get there sooner than the rest of it. The engine lifts the ball off the
 	// floor over the same quarter second the athlete is bending for it, so a fold on the
 	// slow curve meets a ball that has already come up to the waist -- an athlete barely
@@ -915,7 +926,7 @@ export function solvePose(input: PoseInput): Pose {
 	// crossing steepened, so the weight dwells and then transfers, and it is smooth
 	// everywhere, so no frame of the transfer jumps.
 	const wave = Math.sin(clock * .74 * mix(.82, 1.21, traitOf(input.id, "sway")) + beat * 1.7);
-	const shift = wave * (1.5 - .5 * wave * wave) * life;
+	const shift = wave * (1.5 - .5 * wave * wave) * life * resting;
 	// A ready stance keeps both knees bent by design, so this is not the contrapposto of
 	// someone standing tall on a locked leg: what carries it is the hips arriving over
 	// the loaded foot, the pelvis listing that way with the shoulders answering the
@@ -932,7 +943,7 @@ export function solvePose(input: PoseInput): Pose {
 	// own tempo and phase, like the breathing, so fourteen of them do not bob in chorus.
 	const alive = Math.min(1, stance + shielded + .5 * cocked + presentingHip) * (1 - moving) * (1 - aloft);
 	const bob = Math.sin(clock * 4.4 * tempo + beat);
-	const rock = Math.sin(clock * 1.35 * tempo + beat * 1.3);
+	const rock = Math.sin(clock * 1.35 * tempo + beat * 1.3) * resting;
 	// The leg that is not carrying the weight rests on the ball of the foot. It is a
 	// centimetre of heel, and it is the difference between standing and being placed.
 	// Recorded footfalls own their own pitch and are left alone.
@@ -1225,7 +1236,8 @@ export function solvePose(input: PoseInput): Pose {
 		+ (.025 * shieldTrunk + .020 * presentingTrunk) * (1 - run);
 	let pPitch = mix(.02, mix(.075, .105, sprint), run) * moving + absorb * .018 + leanPitch * .58 + upright + brace;
 	let pYaw = (-lead * mix(.10, mix(.13, .18, sprint), run)) * separation + shift * .018 - bank * .11 * moving;
-	let pRoll = -list * mix(.07, .085, run) - bank * .46 + shift * .076 + rock * .015 * alive;
+	const gaitRoll = -list * mix(.07, .085, run);
+	let pRoll = gaitRoll - bank * .46 + shift * .076 + rock * .015 * alive;
 	let cPitch = pPitch + mix(.035, mix(.06, mix(.13, .17, sprint), run), moving) + absorb * mix(.030, .046, sprint) + leanPitch * .30 - breath * .006 - heave * .014
 		+ (.050 + .030 * guardShare) * stanceTrunk + .05 * stripping + .06 * lunge
 		+ (.060 * shieldTrunk + .050 * presentingTrunk) * (1 - run);
@@ -1235,17 +1247,10 @@ export function solvePose(input: PoseInput): Pose {
 	// Grown with speed it reached thirty-eight against eighteen, which is not a stride,
 	// it is an athlete wringing themselves out.
 	let cYaw = pYaw + leadLag * mix(.15, mix(.21, .19, sprint), run) * separation - shift * .030 - bank * .20 * moving;
-	// The drop is spent at the pelvis rather than passed on: the hips list further than
-	// they did and the shoulder line lists less extra over them, so the trunk gives some
-	// of it back over the leg that is carrying instead of piling onto it. How far the
-	// hips may go is not a taste -- past about five degrees the stance hip rises far
-	// enough over the planted foot that the leg runs out of length at the extremes of a
-	// stride, and the reach correction starts dragging feet.
-	// The walk's share of it is smaller than it was. With the obliquity now measured
-	// against the gait's own foot arc rather than a run's, a walking pelvis lists as far
-	// as a running one, and the extra the ribs used to add on top of a third of a list
-	// became seven degrees of trunk on top of a full one -- a stroll with a sway in it.
-	let cRoll = pRoll - list * mix(.022, .040, run) - shift * .112 - bank * .34;
+	// Counterbalance the alternating hip drop at the waist. Passing it into the chest
+	// and adding another same-direction roll rocked the entire upper body each stride.
+	// Turn banking and stationary weight shifts retain their own trunk response.
+	let cRoll = pRoll - gaitRoll - shift * .112 - bank * .34;
 	// The attack turns the trunk. A shield turns its back on the presser, so the body
 	// is between him and the ball; a set closes the throwing shoulder on the Keep, which
 	// is where a throw starts from; a receiver on his point squares up to the carrier he
@@ -1918,9 +1923,11 @@ export function solvePose(input: PoseInput): Pose {
 			// front of the chest, open, to the carrier: a target, which is what a receiver
 			// is. Running his route he puts the near hand up instead -- the one on the
 			// carrier's side -- over the stride, and the other arm keeps the gait. The two
-			// cross over on `moving`, so a receiver slowing onto his point brings the
+			// cross over on `receiverPace`, so a receiver slowing onto his point brings the
 			// second hand up as the first comes down to meet it. A leap keeps its own arms.
-			const near = M.smoothstep(showAt.x * sign, -.30, .30);
+			// Share by bearing, not centimetres: a distant carrier crossing the forward
+			// axis must not whip the signal between arms over a tiny angular interval.
+			const near = M.smootherstep(showDir.x * sign, -.55, .55);
 			const shown = armSwing(sign, chestQuat, shoulder, .95, .12, .35, 1.50);
 			const present = presenting * (1 - reachUp) * mix(1, .55, crowded);
 			// And pulsing toward him a little: a receiver asking for the ball is not a

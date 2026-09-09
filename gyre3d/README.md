@@ -200,6 +200,13 @@ of the ribs, and a release starts from the visible carry at that instant. The
 Player Lab's **Mark / close / press / recover** and **Shield / set / change mind**
 clips exercise these handovers; change movement speed to inspect them over a stride.
 
+Receivers ease from a two-handed show into a running signal across walking and
+jogging speeds. The gesture has a slower arrival and recovery than defensive
+stances, and shares the raised hand by the carrier's bearing. **Show** and **Cut**
+previews include entry, hold and recovery before looping; **Show / cut / recover**
+combines acceleration, a carrier crossing ahead, an interrupted request and a stop
+using the broadcast's recorded motion.
+
 Throws, blocks and strips also have independent timed layers. A short pass can
 finish its follow-through after the catch while the passer runs and shows for the
 next ball. Contact recovery overlaps the next movement in the same way. Targets
