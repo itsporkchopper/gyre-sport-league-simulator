@@ -5,6 +5,7 @@ import { carryFrame, carrySide } from "./carry";
 export { phaseOffset } from "./gait";
 import type { PlayerAction } from "../../../src/engine/live";
 import type { Stance, StanceLayer } from "./stance";
+import { isRelease, type ActionLayers } from "./actions";
 
 /** The skeletal solve for one athlete, in athlete-local space.
  *
@@ -25,6 +26,8 @@ import type { Stance, StanceLayer } from "./stance";
 
 export interface PoseInput {
 	id: string; time: number; speed: number; distance: number; action: PlayerAction;
+	/** Independent timed overlays; an empty set disables legacy action-name timing. */
+	actions?: ActionLayers;
 	/** Ball centre in the athlete's local space: the engine's possession point, which
 	 * is not a hand position. `Pose.carry` is where the rig actually holds it. */
 	ball?: V;
@@ -476,6 +479,23 @@ function armSwing(sign: number, chest: Q, shoulder: V, flex: number, abduct: num
 
 /** Stateless posing makes pause, rewind and different render rates identical. */
 export function solvePose(input: PoseInput): Pose {
+	// Blend authored intent before IK, so overlapping actions keep exact anatomy.
+	// Possession owns the hands even when a previous throw is still recovering.
+	const throwLayer = input.ball ? undefined : input.actions?.release;
+	const releaseAction = throwLayer?.action ?? input.action;
+	const blocking = input.actions ? !!input.actions.block : input.action === "block";
+	const blockAge = input.actions?.block?.age ?? input.actionTime ?? 0;
+	if (throwLayer) input = { ...input, actionTime: throwLayer.age,
+		releaseOrigin: throwLayer.origin, releaseDirection: throwLayer.direction,
+		releaseRange: throwLayer.range, releaseSet: throwLayer.set, releaseStances: throwLayer.stances };
+	const blockWeight = blocking ? M.smoothstep(blockAge, 0, .12) * (1 - M.smoothstep(blockAge, .12, .25)) : 0;
+	if (!input.ball && input.actions?.block?.at) {
+		// The touch keeps its target when the flight ends. A new anticipated reach
+		// shares that target smoothly; a new possession keeps its own gather contact.
+		const contact = input.actions.block.at.clone(), anticipation = input.contest ?? 0;
+		if (input.contact && anticipation > 0) contact.lerp(input.contact, anticipation / (anticipation + blockWeight));
+		input = { ...input, contact };
+	}
 	const moving = M.smoothstep(input.speed, 0, .3);
 	// How this particular athlete is built. Two independent draws off the id, so a
 	// squad stands in fourteen slightly different stances instead of one.
@@ -624,7 +644,7 @@ export function solvePose(input: PoseInput): Pose {
 	const releaseTotal = input.releaseStances?.reduce((sum, s) => sum + s.weight, 0) ?? 0;
 	const releasedPart = (action: Stance, curve: (weight: number) => number) => releaseTotal > 1e-6
 		? curve(Math.min(1, releaseTotal)) * (input.releaseStances?.find(s => s.action === action)?.weight ?? 0) / releaseTotal : 0;
-	const release = !input.ball && ["pass", "wallPass", "shot", "releaseRecover"].includes(input.action);
+	const release = !input.ball && (input.actions ? !!throwLayer : isRelease(input.action));
 	const setRecovery = 1 - M.smoothstep(M.clamp(input.actionTime ?? .12, 0, .35), 0, .35);
 	const marking = weight("mark"), closing = weight("close"), pressing = weight("press"), guarding = weight("guard");
 	// And the attack, as the engine names it, which is the mirror. A pressed carrier
@@ -665,10 +685,11 @@ export function solvePose(input: PoseInput): Pose {
 	// into the hands on the reach solver's curve; what that lacks is the body that went
 	// and got it. The lunge rises over the first tenth of the window and is gone by the
 	// end of it, read off what the engine says is left, so both ends of it are the carry.
-	const stripAge = input.action === "strip" && input.engage ? (1 - input.engage.weight) * .35 : Number.NaN;
+	const stripAge = input.actions ? input.actions.strip?.age ?? Number.NaN
+		: input.action === "strip" && input.engage ? (1 - input.engage.weight) * .35 : Number.NaN;
 	const stripping = Number.isNaN(stripAge) ? 0 : M.smoothstep(stripAge, 0, .10) * (1 - M.smoothstep(stripAge, .16, .35));
 	/** Where the duty is, in plan, as a unit direction; forward where it has no bearing. */
-	const dutyDir = dutyDirection(input.engage?.at), setDir = dutyDirection(setAt), showDir = dutyDirection(showAt);
+	const dutyDir = dutyDirection(input.actions?.strip?.at ?? input.engage?.at), setDir = dutyDirection(setAt), showDir = dutyDirection(showAt);
 	/** The yaw that turns the trunk onto the duty, and the shield's, which turns it away:
 	 * the back to the presser, so the body is between him and the ball. Both let go at a
 	 * half turn, where which way round is a coin toss; see the block's own bearing. */
@@ -712,8 +733,7 @@ export function solvePose(input: PoseInput): Pose {
 	// ball in the air on its way to this athlete, read off the published trajectory by
 	// `rig/contest.ts`, which is the only anticipation the engine makes possible and the
 	// only one it makes honest. Whichever is asking for more of the arms gets them.
-	const contesting = Math.max(input.contest ?? 0, input.action === "block"
-		? M.smoothstep(input.actionTime ?? 0, 0, .12) * (1 - M.smoothstep(input.actionTime ?? 0, .12, .25)) : 0);
+	const contesting = Math.max(input.contest ?? 0, blockWeight);
 	const age = M.clamp(input.actionTime ?? .12, 0, .35);
 	// Release, whip, unwind. A throw with no wind-up has to do all of its rotation
 	// after the ball has gone, so the windows are spread over the action the engine
@@ -729,7 +749,7 @@ export function solvePose(input: PoseInput): Pose {
 	// body is posed the same way as one straight ahead. `open` is the instant of
 	// release, with the shoulders still closed on the ball; `through` is the whip
 	// that follows it. A recovery release is a drop and a re-gather, not a throw.
-	const aimVec = input.releaseDirection?.clone().normalize() ?? new V(0, input.action === "shot" ? .55 : .1, -1).normalize();
+	const aimVec = input.releaseDirection?.clone().normalize() ?? new V(0, releaseAction === "shot" ? .55 : .1, -1).normalize();
 	const aimGround = new V(aimVec.x, 0, aimVec.z);
 	aimGround.lengthSq() > 1e-6 ? aimGround.normalize() : aimGround.copy(FORWARD);
 	const aimSide = new V(-aimGround.z, 0, aimGround.x);
@@ -750,13 +770,13 @@ export function solvePose(input: PoseInput): Pose {
 	const freeSide = new V(-freeGround.z, 0, freeGround.x);
 	// A release-and-recover (3.4) is a roll past a defender, not a throw at half effort:
 	// the hand goes down and forward off the ball and the trunk folds over it.
-	const rolling = input.action === "releaseRecover" ? 1 : 0;
+	const rolling = releaseAction === "releaseRecover" ? 1 : 0;
 	const effort = 1;
 	// One word covers a four-metre jab and a thirteen-metre lob (8.4), and the published
 	// trajectory says which: a jab is pushed from the chest with the trunk barely in it,
 	// a lob finishes tall with the hand up and out along the arc. Absent, both are zero
 	// and the shot is the shot it was.
-	const shot = input.action === "shot";
+	const shot = releaseAction === "shot";
 	const jabbing = shot && input.releaseRange !== undefined ? 1 - M.smoothstep(input.releaseRange, 4.5, 8.5) : 0;
 	const lobbing = shot && input.releaseRange !== undefined ? M.smoothstep(input.releaseRange, 9, 13) : 0;
 	const open = release ? (1 - M.smoothstep(age, 0, .16)) * effort : 0;
@@ -1358,7 +1378,7 @@ export function solvePose(input: PoseInput): Pose {
 		// and flexing over the front foot, then the unwind. The carry the throw came out
 		// of is solved above and blended out over `launch`, so nothing snaps at the
 		// release frame and nothing snaps when the action ends either.
-		const shooting = input.action === "shot";
+		const shooting = releaseAction === "shot";
 		// A throw is thrown with the hand that was carrying, so the whole rotation
 		// mirrors for a left-handed athlete instead of opening the wrong shoulder.
 		const hand = Math.sign(carry?.side ?? 1) || carrySide(input.id);
@@ -1413,7 +1433,7 @@ export function solvePose(input: PoseInput): Pose {
 	// frames the arms have not moved yet, which is why this is keyed on the action as
 	// well as on the curve: a blocker watches the ball they are contesting, and the play
 	// is the fallback rather than an override.
-	if (input.action === "block" || contesting > 1e-6) {
+	if (blocking || contesting > 1e-6) {
 		// The engine gives a block .25 s. Every term has to be gone by then, or the
 		// athlete is handed back mid-pose and snaps into the ready stance: the head
 		// level in particular used to be set outright and never faded. And every term
@@ -1430,7 +1450,7 @@ export function solvePose(input: PoseInput): Pose {
 		// play is already the fallback below, and two looks at the same ball crossing over
 		// between them leaves the total weight dipping through the crossover -- which the
 		// head reads as a check in the middle of a turn it is already making fast.
-		if (input.action === "block") { gazes = []; claimed = true; }
+		if (blocking) { gazes = []; claimed = true; }
 		if (input.contact) {
 			const bearing = new V(input.contact.x, 0, input.contact.z);
 			if (bearing.lengthSq() > 1e-4) {
@@ -1838,7 +1858,7 @@ export function solvePose(input: PoseInput): Pose {
 			pole2 = poleToward(target.clone().sub(shoulder), pole2, axisOf(chestQuat, new V(sign * .70, -.55, .10)), poke, outboard);
 			curl = mix(curl, .04, poke); roll = mix(roll, -sign * .20, poke);
 		}
-		if (input.action === "block" || contesting > 1e-6) {
+		if (blocking || contesting > 1e-6) {
 			// The same curve the rest of the contest is on: up over the first half of the
 			// engine's quarter second and down over the second, and zero at both ends.
 			const up = contesting;
@@ -1972,7 +1992,7 @@ export function solvePose(input: PoseInput): Pose {
 			// the aim frame rather than on chest-local offsets: the throwing chest turns far
 			// enough that an offset meant to put the free hand in front of the athlete ends
 			// up behind them, which is where the free arm used to spend the whole throw.
-			const shooting = input.action === "shot", throwing = sign === (Math.sign(carry?.side ?? 1) || carrySide(input.id));
+			const shooting = releaseAction === "shot", throwing = sign === (Math.sign(carry?.side ?? 1) || carrySide(input.id));
 			// Both hands start where the carry left them and leave from there. At pace
 			// that is not the same place for both: the free arm was already running, so
 			// starting it on the ball would jump it back onto a ball it had let go of.

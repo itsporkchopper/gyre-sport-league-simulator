@@ -30,7 +30,7 @@ export class ReplayBuffer {
 	append(frames: MatchSnapshot[], playhead?: number): void {
 		for (const frame of frames) {
 			if (!this.frames.length || frame.elapsedSec >= this.end) {
-				this.tracks.set(frame, this.motion.capture(frame.players, frame.elapsedSec, frame.turn));
+				this.tracks.set(frame, this.motion.capture(frame.players, frame.elapsedSec, frame.turn, frame));
 				this.frames.push(frame);
 			}
 		}

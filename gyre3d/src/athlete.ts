@@ -5,6 +5,7 @@ import { contestOf } from "./rig/contest";
 import type { MatchSnapshot } from "./match";
 import type { MotionSample } from "./rig/motion";
 import { localStances } from "./rig/stance";
+import { localActions } from "./rig/actions";
 import { PlayerModel } from "./rig/model";
 import type { Kit } from "./kit";
 import type { CrowdInput } from "./soft/crowd";
@@ -90,6 +91,7 @@ export class Athlete implements SoftBody {
   // arrives with the athlete.
   const engage = p.engage ? { at: new T.Vector3(...toWorld(p.engage.at, 0)).sub(this.root.position).applyQuaternion(inverse), weight: p.engage.weight } : undefined;
   const pose = this.model.update({ id: p.id, time: snapshot.elapsedSec, speed: motion?.speed ?? Math.hypot(p.vel.x, p.vel.y), action: p.action, engage,
+   actions: motion?.actions ? localActions(motion.actions, snapshot.elapsedSec, this.root.position, inverse) : undefined,
    stances: motion?.stances ? localStances(motion.stances, this.root.position, inverse) : undefined,
    releaseStances: motion?.releaseStances?.map(s => ({ action: s.action, weight: s.weight, at: new T.Vector3(...s.at) })),
    distance: snapshot.motion?.[p.id]?.distance ?? 0, cycle: snapshot.motion?.[p.id]?.cycle, ball, actionTime, releaseOrigin, releaseDirection, releaseRange, releaseSet, contact,
@@ -114,6 +116,8 @@ export class Athlete implements SoftBody {
   // point is a possession record; see `rig/carry.ts`. A release keeps the shift for the
   // launch window, so the ball leaves the hand along its trajectory instead of jumping
   // to the throw's origin at the release frame.
-  this.ballShift = pose.ballShift?.clone().applyQuaternion(inverse.clone().invert()) ?? null;
+  const release = motion?.actions?.release;
+  const sameRelease = released && (!motion?.actions || release?.releaseT === flight?.releaseT && release?.timeBase === flight?.timeBase);
+  this.ballShift = ball || sameRelease ? pose.ballShift?.clone().applyQuaternion(inverse.clone().invert()) ?? null : null;
  }
 }

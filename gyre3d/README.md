@@ -200,6 +200,14 @@ of the ribs, and a release starts from the visible carry at that instant. The
 Player Lab's **Mark / close / press / recover** and **Shield / set / change mind**
 clips exercise these handovers; change movement speed to inspect them over a stride.
 
+Throws, blocks and strips also have independent timed layers. A short pass can
+finish its follow-through after the catch while the passer runs and shows for the
+next ball. Contact recovery overlaps the next movement in the same way. Targets
+and release posture are recorded in film time, so pause, slow motion and scrubbing
+produce the same blend. A new possession takes priority over an old throw.
+`src/rig/actions.ts` records these layers; `PoseInput.actions` combines them with
+the current gait and weighted tactical stances before solving the skeleton.
+
 A stride is not the only way a body covers ground, and it used to be the only one
 the rig knew. `src/rig/gait.ts` now carries a posture -- how much of the travel
 goes across the athlete and how much behind -- so a defender holding an angle

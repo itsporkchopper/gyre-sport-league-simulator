@@ -1,5 +1,7 @@
 import { MathUtils as M, Quaternion, Vector3 as V } from "three";
 import { advanceStances, interpolateStances, type RecordedStance } from "./stance";
+import { isRelease, recordActions, sampleActions, type RecordedActions } from "./actions";
+import type { MatchSnapshot } from "../match";
 import { ALIGNED, footLead, gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, stanceHalfOf, stepLimit, STEP_REACH, TAKEOFF_LIFT, type Posture } from "./gait";
 interface TrackedPlayer { id: string; pos: { x: number; y: number }; visible: boolean; facing?: number; action?: string; vel?: { x: number; y: number };
  /** How far the athlete's hips are off their standing height, m: positive through a
@@ -22,6 +24,8 @@ export interface TrackedFoot { point: [number,number,number]; contact: boolean; 
   * of the two feet's HEIGHTS, a square wave and not a phase -- was the worst of them. */
  phase: number }
 export interface MotionFrame { time: number; distance: number; cycle: number; facing: number; speed: number; feet: TrackedFoot[];
+ /** Timed actions overlap the changing tactical and locomotion layers. */
+ actions?: RecordedActions;
  /** Tactical posture is recorded with the feet, so replay has no render history. */
  stances?: RecordedStance[];
  /** The posture at release, frozen in athlete-local space so turning during the
@@ -106,7 +110,6 @@ const delta=(a:number,b:number)=>((b-a+540)%360)-180;
 const cycleDelta=(a:number,b:number)=>((b-a+1.5)%1)-.5;
 const wrapCycle=(x:number)=>((x%1)+1)%1;
 const cloneFoot=(f:TrackedFoot):TrackedFoot=>({...f,point:[...f.point]});
-const isRelease=(action?:string)=>["pass","wallPass","shot","releaseRecover"].includes(action??"");
 
 /** Footsteps have their own immutable liftoff/landing times. A speed change cannot
  * turn an airborne foot into a planted foot. Dense film-time samples make scrubbing
@@ -116,7 +119,7 @@ export class MotionTrack {
  private time=-Infinity;
  private turn=-1;
  private last:MotionSample={};
- capture(players:TrackedPlayer[],time:number,turn:number):MotionSample {
+ capture(players:TrackedPlayer[],time:number,turn:number,context?:Pick<MatchSnapshot,"ball"|"t"|"elapsedSec">):MotionSample {
   if(time===this.time && turn===this.turn)return this.last;
   const result:MotionSample={};
   for(const p of players){
@@ -412,15 +415,19 @@ export class MotionTrack {
     }
     samples.push({time:t,distance:(old?.frame.distance??0)+(continuous?travel*a:0),cycle,facing,speed:pace,feet:plans.map(p=>cloneFoot(p.foot)),
      lift,liftRate,airborne:aloft,posture,stances,releaseStances:continuous?old.frame.releaseStances:undefined,
+     actions:sampleActions(continuous?old.frame.actions:undefined,t),
      velocity:(continuous ? new V(...old!.frame.velocity).lerp(worldVel,a):worldVel).toArray(),accel:accel.toArray()});
    }
    const end=samples.at(-1)!;
    if(isRelease(p.action)) {
-    if(continuous && (!isRelease(old.player.action) || old.player.action!==p.action)) {
+    const flight=context?.ball.flight, lastRelease=continuous?old.frame.actions?.release:undefined;
+    const newFlight=flight?.by===p.id && (flight.releaseT!==lastRelease?.releaseT || flight.timeBase!==lastRelease?.timeBase);
+    if(continuous && (!isRelease(old.player.action) || old.player.action!==p.action || newFlight)) {
      const inverse=new Quaternion().setFromAxisAngle(up,end.facing*Math.PI/180),position=new V(p.pos.x,0,-p.pos.y);
      end.releaseStances=stances.map(s=>({...s,at:new V(...s.at).sub(position).applyQuaternion(inverse).toArray()}));
     }
    } else end.releaseStances=undefined;
+   end.actions=recordActions(continuous?old.frame.actions:undefined,p,continuous?old.player.action:undefined,time,end.releaseStances,context);
    result[p.id]={...end,samples};this.previous.set(p.id,{player:{...p,pos:{...p.pos},engage:p.engage?{weight:p.engage.weight,at:{...p.engage.at}}:undefined},frame:end,plans});
   }
   this.time=time;this.turn=turn;return this.last=result;
@@ -446,6 +453,7 @@ export class MotionTrack {
     posture:{sideways:M.lerp(x.posture.sideways,y.posture.sideways,u),backward:M.lerp(x.posture.backward,y.posture.backward,u)},
     stances:interpolateStances(x.stances??[],y.stances??[],u),
     releaseStances:u===1?y.releaseStances:x.releaseStances,
+    actions:sampleActions(u===1?y.actions:x.actions,time),
     velocity:pair(x.velocity,y.velocity),accel:pair(x.accel,y.accel)}];
   }));
  }
