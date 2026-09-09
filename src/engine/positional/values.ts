@@ -10,7 +10,7 @@
 
 import { centerOf } from "../../attributes/centers";
 import { z50 } from "../../attributes/scale";
-import { offsetFromHeading } from "../../geometry/angles";
+import { offsetFromHeading, hypot } from "../../geometry/angles";
 import { ballSpeedForDistance, flightTimeSec } from "../../geometry/lead";
 import { timeUntilClose, timeUntilOpen } from "../../geometry/window";
 import { passProbabilities } from "./actions/pass";
@@ -36,7 +36,7 @@ export const laneClearsKeep = (from: Vec2, to: Vec2): boolean => {
 	const t = Math.max(0, Math.min(1, -(from.x * dx + from.y * dy) / len2));
 	const cx = from.x + t * dx;
 	const cy = from.y + t * dy;
-	return Math.hypot(cx, cy) >= KEEP_LANE_CLEARANCE;
+	return hypot(cx, cy) >= KEEP_LANE_CLEARANCE;
 };
 
 const predicted = (p: PlayerLive, sec: number): Vec2 => ({ x: p.pos.x + p.vel.x * sec, y: p.pos.y + p.vel.y * sec });

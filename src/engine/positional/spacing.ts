@@ -15,7 +15,7 @@
 
 import { centerOf, type CenterRole } from "../../attributes/centers";
 import { clamp, z50 } from "../../attributes/scale";
-import { bearingFromOffset, type Polar, type RotationDir } from "../../geometry/angles";
+import { bearingFromOffset, type Polar, type RotationDir, hypot } from "../../geometry/angles";
 import {
 	FORMATION_PULL,
 	LANE_SWING,
@@ -59,7 +59,7 @@ export const laneOccluded = (from: Vec2, to: Vec2, opponents: readonly Vec2[]): 
 		if (along <= 0 || along >= 1) continue;
 		const px = from.x + along * dx;
 		const py = from.y + along * dy;
-		if (Math.hypot(o.x - px, o.y - py) < LANE_WIDTH_M) return true;
+		if (hypot(o.x - px, o.y - py) < LANE_WIDTH_M) return true;
 	}
 	return false;
 };

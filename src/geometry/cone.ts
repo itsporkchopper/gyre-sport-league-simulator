@@ -12,7 +12,7 @@
  */
 
 import { BALL_DIAMETER_M, PRACTICAL_HALF_ANGLE_DEG, THROAT_DEPTH_M, WINDOW_WIDTH_M } from "./constants";
-import { DEG } from "./angles";
+import { DEG, hypot } from "./angles";
 
 export interface ConeSpec {
 	windowWidthM: number;
@@ -42,7 +42,7 @@ export const passesAt = (alphaDeg: number, spec: ConeSpec = DEFAULT_CONE): boole
  * R cos(a + phi) = d with R = sqrt(w^2 + t^2), phi = atan2(t, w).
  */
 export const acceptanceHalfAngle = (spec: ConeSpec = DEFAULT_CONE): number => {
-	const R = Math.hypot(spec.windowWidthM, spec.throatDepthM);
+	const R = hypot(spec.windowWidthM, spec.throatDepthM);
 	const phi = Math.atan2(spec.throatDepthM, spec.windowWidthM);
 	const ratio = spec.ballDiameterM / R;
 	if (ratio >= 1) return 0;

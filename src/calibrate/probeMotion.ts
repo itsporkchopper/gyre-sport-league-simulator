@@ -15,7 +15,7 @@
 
 import { createLiveMatch } from "../engine/engine";
 import { buildRequest } from "../demo/request";
-import { signedDelta, toPolar } from "../geometry/angles";
+import { signedDelta, toPolar, hypot } from "../geometry/angles";
 import { orUsage, parseFlags } from "../cli/args";
 import { Rng } from "../rng/Rng";
 import { labels } from "../rng/labels";
@@ -65,7 +65,7 @@ for (let game = 0; game < opts.games; game++) {
 					leaps++;
 				}
 			} else airborne.delete(p.id);
-			const speed = Math.hypot(p.vel.x, p.vel.y);
+			const speed = hypot(p.vel.x, p.vel.y);
 			if (speed < 0.4) continue;
 			const off = Math.abs(signedDelta(p.facing, toPolar(p.vel).bearing));
 			moving++;

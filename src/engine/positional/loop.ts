@@ -19,7 +19,7 @@
 
 import { centerOf } from "../../attributes/centers";
 import { z50 } from "../../attributes/scale";
-import { offsetFromHeading, signedDelta, wrapDeg } from "../../geometry/angles";
+import { offsetFromHeading, signedDelta, wrapDeg, hypot } from "../../geometry/angles";
 import { ballSpeedForDistance } from "../../geometry/lead";
 import { reboundVelocity } from "../../geometry/coping";
 import type { Rng } from "../../rng/Rng";
@@ -509,10 +509,10 @@ export class MatchLoop {
 		const b = s.ball;
 		const c = player(s, b.by);
 		if (b.action?.kind === "carry") {
-			const moved = Math.hypot(c.vel.x * dt, c.vel.y * dt);
+			const moved = hypot(c.vel.x * dt, c.vel.y * dt);
 			b.steps = Math.min(s.rs.possessionSteps, b.steps + moved / STEP_LENGTH);
 			const arrived = dist(c.pos, b.action.target) <= 0.35;
-			if (arrived || b.steps >= s.rs.possessionSteps - 1e-6 || Math.hypot(c.vel.x, c.vel.y) < 0.05) {
+			if (arrived || b.steps >= s.rs.possessionSteps - 1e-6 || hypot(c.vel.x, c.vel.y) < 0.05) {
 				this.sink.emit({
 					kind: "carry",
 					side: c.side,
@@ -536,7 +536,7 @@ export class MatchLoop {
 		const b = s.ball;
 		const steps = Math.max(1, Math.ceil(dt * BALL_GROUND_HZ));
 		for (let step = 0; step < steps; step++) {
-			const speed = Math.hypot(b.vel.x, b.vel.y);
+			const speed = hypot(b.vel.x, b.vel.y);
 			if (speed <= 1e-6) break;
 			const h = Math.min(dt / steps, speed / Math.max(1e-9, b.decel));
 			const ns = Math.max(0, speed - b.decel * h);
@@ -559,7 +559,7 @@ export class MatchLoop {
 			}
 		}
 		// A ball at rest inside the Collar is unreachable (6.1): the Keepwright rolls it clear after a beat.
-		if (radiusOf(b.pos) < s.rs.collarRadiusM + 0.15 && Math.hypot(b.vel.x, b.vel.y) < 0.3 && s.t - b.sinceT > 2) {
+		if (radiusOf(b.pos) < s.rs.collarRadiusM + 0.15 && hypot(b.vel.x, b.vel.y) < 0.3 && s.t - b.sinceT > 2) {
 			const bearing = polarOf(b.pos).bearing;
 			b.vel = vecOf({ r: 1.5, bearing });
 			b.sinceT = s.t;
@@ -756,7 +756,7 @@ export class MatchLoop {
 		s.teams[c.side].freePassPending = false;
 		s.possession.passes += 1;
 		// The release: aim at the receiver's hands (or at the coping for a wall pass), then execute with error.
-		const err = passError(c.attrs, c.fatigue, distanceM, Math.hypot(to.vel.x, to.vel.y), !!wall);
+		const err = passError(c.attrs, c.fatigue, distanceM, hypot(to.vel.x, to.vel.y), !!wall);
 		const draw = { yaw: this.rng.gauss(0, err.yawSd), pitch: this.rng.gauss(0, err.pitchSd), speedFrac: this.rng.gauss(0, err.speedSdFrac) };
 		const aim = wall ? wall.point : target;
 		const wallAim = wall ? solveWallAim(c.pos, HAND_HEIGHT, wall.point, target, HAND_HEIGHT, PASS_SPEED, BALL_COR, WALL_TANGENT) : null;

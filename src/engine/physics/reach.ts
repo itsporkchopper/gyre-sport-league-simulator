@@ -13,6 +13,7 @@
 import type { Vec2 } from "../../geometry/angles";
 import type { BallTrajectorySegment } from "../positional/state";
 import { BALL_CONTACT_HEIGHT_BASE, BALL_CONTACT_HEIGHT_GAIN, BALL_CONTACT_REACH_BASE, BALL_CONTACT_REACH_GAIN, DT } from "../positional/constants";
+import { hypot } from "../../geometry/angles";
 
 export interface Reach {
 	radiusM: number;
@@ -55,7 +56,7 @@ export const contactAt = (seg: BallTrajectorySegment, t0: number, t1: number, po
 	let ta: number;
 	let tb: number;
 	if (a < 1e-12) {
-		if (Math.hypot(px, py) > reach.radiusM) return null;
+		if (hypot(px, py) > reach.radiusM) return null;
 		ta = lo;
 		tb = hi;
 	} else {
@@ -98,7 +99,7 @@ export const interceptPoint = (segments: readonly BallTrajectorySegment[], runne
 			const at = Math.min(t, seg.endT);
 			if (heightAt(seg, at) > runner.reach.heightM) continue;
 			const p = posAt(seg, at);
-			const travel = Math.max(0, Math.hypot(p.x - runner.pos.x, p.y - runner.pos.y) - runner.reach.radiusM);
+			const travel = Math.max(0, hypot(p.x - runner.pos.x, p.y - runner.pos.y) - runner.reach.radiusM);
 			if (reactAt + travel / Math.max(1e-6, runner.vmax) <= at + 1e-9) return { pos: p, t: at };
 			if (at >= seg.endT) break;
 		}

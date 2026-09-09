@@ -15,6 +15,7 @@ import { COPING_HEIGHT_M, KEEP_HALO_HEIGHT_M, KEEP_RADIUS_M, KEEP_ROOF_HEIGHT_M 
 import type { Vec2 } from "../../geometry/angles";
 import type { BallTrajectorySegment } from "../positional/state";
 import type { Vec3 } from "./launch";
+import { hypot } from "../../geometry/angles";
 
 export type SurfaceKind = "drum" | "roof" | "coping";
 
@@ -98,13 +99,13 @@ export const firstSurfaceHit = (seg: BallTrajectorySegment, rs: SurfaceRuleset):
 			const u = (vz + Math.sqrt(disc)) / seg.gravity / duration;
 			const dx = seg.to.x - seg.from.x;
 			const dy = seg.to.y - seg.from.y;
-			if (Math.hypot(seg.from.x + u * dx, seg.from.y + u * dy) <= KEEP_RADIUS_M + r) consider(u, "roof");
+			if (hypot(seg.from.x + u * dx, seg.from.y + u * dy) <= KEEP_RADIUS_M + r) consider(u, "roof");
 		}
 	}
 	if (!best) return null;
 	const { u, kind } = best as { u: number; kind: SurfaceKind };
 	const { pos, height } = sampleAt(seg, u, r);
-	const radius = Math.hypot(pos.x, pos.y) || 1;
+	const radius = hypot(pos.x, pos.y) || 1;
 	const normal: Vec3 = kind === "roof" ? { x: 0, y: 0, z: 1 } : kind === "drum" ? { x: pos.x / radius, y: pos.y / radius, z: 0 } : { x: -pos.x / radius, y: -pos.y / radius, z: 0 };
 	return { kind, u, t: seg.startT + u * (seg.endT - seg.startT), pos, height, normal, overCoping: kind === "coping" && height - r > COPING_HEIGHT_M };
 };

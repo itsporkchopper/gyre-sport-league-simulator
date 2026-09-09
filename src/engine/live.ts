@@ -3,7 +3,7 @@ import type { MatchEvent, Side, TurnNumber } from "./events";
 import type { MatchResult } from "./types";
 import type { BallState, MatchState, PlayerLive, PlayerMode, Vec2 } from "./positional/state";
 import { dist, leapHeightAt, player, polarOf } from "./positional/state";
-import { offsetFromHeading, signedDelta, toPolar, wrapDeg } from "../geometry/angles";
+import { offsetFromHeading, signedDelta, toPolar, wrapDeg, hypot } from "../geometry/angles";
 import { sampleBall } from "./positional/ballMotion";
 import { MARK_STANDOFF, PASS_MAX_M, STRIP_RANGE, WARDEN_REST_OFFSET_DEG } from "./positional/constants";
 import { PRESS_FADE_M, carrierPlay, ramp } from "./positional/play";
@@ -167,7 +167,7 @@ const dutyOf = (s: MatchState, p: PlayerLive, play: ReturnType<typeof playOf>): 
 		if (time - s.ball.releaseT < 0.35 && s.ball.purpose !== "rebound") return none(s.ball.purpose === "recover" ? "releaseRecover" : s.ball.purpose);
 	}
 	if (p.mode === "ball") return none("chase");
-	const speed = Math.hypot(p.vel.x, p.vel.y);
+	const speed = hypot(p.vel.x, p.vel.y);
 	const moving = speed > 0.1;
 	if (p.mode !== "formation") return none(moving ? "run" : "idle");
 	// The carrier's teammates on their routes, standing on the point or running to it.
@@ -272,17 +272,17 @@ const facingOf = (s: MatchState, p: PlayerLive, ball: Vec2 | null): number => {
 		const to = leg?.to ?? s.ball.to;
 		return toPolar({ x: to.x - from.x, y: to.y - from.y }).bearing;
 	}
-	const travel = toPolar(Math.hypot(p.vel.x, p.vel.y) > 0.1 ? p.vel : { x: -p.pos.x, y: -p.pos.y }).bearing;
+	const travel = toPolar(hypot(p.vel.x, p.vel.y) > 0.1 ? p.vel : { x: -p.pos.x, y: -p.pos.y }).bearing;
 	const at = attentionOf(s, p, ball);
 	if (!at) return travel;
 	const dx = at.x - p.pos.x;
 	const dy = at.y - p.pos.y;
 	// Standing on top of what you are watching gives no bearing worth holding: it sweeps
 	// the whole compass in a step, and a body that followed it would spin.
-	if (Math.hypot(dx, dy) < 0.6) return travel;
+	if (hypot(dx, dy) < 0.6) return travel;
 	const watch = toPolar({ x: dx, y: dy }).bearing;
 	const off = signedDelta(watch, travel);
-	const speed = Math.hypot(p.vel.x, p.vel.y);
+	const speed = hypot(p.vel.x, p.vel.y);
 	// How far off their own line the athlete may still be looking. Everything at a walk;
 	// at pace, only as far as the travel across the chest stays inside what a slide
 	// carries; and once they are running, nothing -- a defender beaten for pace turns

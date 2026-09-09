@@ -9,7 +9,7 @@
  * incidence/reflection mismatch; the search is deterministic and RNG-free.
  */
 
-import { DEG, toPolar, toVec, wrapDeg, type Polar, type Vec2 } from "./angles";
+import { DEG, toPolar, toVec, wrapDeg, type Polar, type Vec2, hypot } from "./angles";
 import { BALL_COR, PITCH_RADIUS_M } from "./constants";
 
 const pointOnWall = (bearing: number, radius: number): Vec2 => ({
@@ -33,8 +33,8 @@ const mismatch = (a: Vec2, b: Vec2, bearing: number, radius: number, tangentOver
 	const ay = a.y - p.y;
 	const bx = b.x - p.x;
 	const by = b.y - p.y;
-	const la = Math.hypot(ax, ay) || 1;
-	const lb = Math.hypot(bx, by) || 1;
+	const la = hypot(ax, ay) || 1;
+	const lb = hypot(bx, by) || 1;
 	// Angle of each ray from the normal, signed by the tangential component.
 	const ta = Math.atan2(ax * ny - ay * nx, ax * nx + ay * ny);
 	const tb = Math.atan2(bx * ny - by * nx, bx * nx + by * ny);
@@ -82,8 +82,8 @@ export const wallReflection = (from: Polar, to: Polar, radius: number = PITCH_RA
 	const point = toPolar(p);
 	return {
 		point,
-		leg1M: Math.hypot(a.x - p.x, a.y - p.y),
-		leg2M: Math.hypot(b.x - p.x, b.y - p.y),
+		leg1M: hypot(a.x - p.x, a.y - p.y),
+		leg2M: hypot(b.x - p.x, b.y - p.y),
 	};
 };
 

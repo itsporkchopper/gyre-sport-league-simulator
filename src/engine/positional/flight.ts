@@ -15,7 +15,7 @@
 
 import { centerOf } from "../../attributes/centers";
 import { z50 } from "../../attributes/scale";
-import { wrapDeg } from "../../geometry/angles";
+import { wrapDeg, hypot } from "../../geometry/angles";
 import { BALL_COR, WINDOW_SILL_M } from "../../geometry/constants";
 import type { Rng } from "../../rng/Rng";
 import { fatigueEffects } from "../../tactics/fatigue";
@@ -252,7 +252,7 @@ const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, p
 	}
 	if (c.role === "receiver") {
 		const rel = Math.hypot(v.x - c.p.vel.x, v.y - c.p.vel.y, v.z);
-		const moving = Math.hypot(c.p.vel.x, c.p.vel.y) > 1;
+		const moving = hypot(c.p.vel.x, c.p.vel.y) > 1;
 		let marker: { distM: number; shadowing: number } | null = null;
 		for (const d of onPitchPlayers(s, otherSide(c.p.side))) {
 			const m = dist(d.pos, c.p.pos);

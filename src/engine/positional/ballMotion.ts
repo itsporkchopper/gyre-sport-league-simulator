@@ -3,7 +3,7 @@
  * These trajectories are engine state: contacts resolve at their endpoints, and the
  * same analytic segments supply the film and live visual consumers without new draws.
  */
-import { toVec } from "../../geometry/angles";
+import { toVec, hypot } from "../../geometry/angles";
 import { BALL_COR, BALL_DIAMETER_M, KEEP_RADIUS_M } from "../../geometry/constants";
 import { firstSurfaceHit } from "../physics/surfaces";
 import { dist, type BallState, type BallTrajectorySegment, type GroundOrigin, type MatchState, type PlayerLive, type Vec2 } from "./state";
@@ -89,9 +89,9 @@ export const sampleBall = (s: MatchState, timeSec?: number): BallSample => {
 		const dx = stop.ballTo.x - stop.ballFrom.x;
 		const dy = stop.ballTo.y - stop.ballFrom.y;
 		const closest = Math.max(0, Math.min(1, -(stop.ballFrom.x * dx + stop.ballFrom.y * dy) / Math.max(1e-9, length * length)));
-		const crossesKeep = Math.hypot(stop.ballFrom.x + closest * dx, stop.ballFrom.y + closest * dy) < KEEP_RADIUS_M + BALL_RADIUS;
+		const crossesKeep = hypot(stop.ballFrom.x + closest * dx, stop.ballFrom.y + closest * dy) < KEEP_RADIUS_M + BALL_RADIUS;
 		// An official carries a dead ball; an occluded transfer is not a visible throw through the apparatus.
-		return { pos, height: fromHeight + (HAND_HEIGHT - fromHeight) * heightAlpha, velocity: a < 1 ? { x: dx / length * BALL_RETURN_SPEED, y: dy / length * BALL_RETURN_SPEED, z: (HAND_HEIGHT - fromHeight) / duration } : zero, visible: !crossesKeep && Math.hypot(pos.x, pos.y) > KEEP_RADIUS_M + BALL_RADIUS };
+		return { pos, height: fromHeight + (HAND_HEIGHT - fromHeight) * heightAlpha, velocity: a < 1 ? { x: dx / length * BALL_RETURN_SPEED, y: dy / length * BALL_RETURN_SPEED, z: (HAND_HEIGHT - fromHeight) / duration } : zero, visible: !crossesKeep && hypot(pos.x, pos.y) > KEEP_RADIUS_M + BALL_RADIUS };
 	}
 	return { pos: null, height: BALL_RADIUS, velocity: zero, visible: false };
 };
@@ -102,7 +102,7 @@ export const launchRebound = (s: MatchState, at: Vec2, height: number, velocity:
 	const duration = Math.max(0.01, (vz + Math.sqrt(vz * vz + 2 * GRAVITY * Math.max(0, height - BALL_RADIUS))) / GRAVITY);
 	let vx = velocity.x * (bounced ? BALL_COR : 1);
 	let vy = velocity.y * (bounced ? BALL_COR : 1);
-	const r = Math.hypot(at.x, at.y);
+	const r = hypot(at.x, at.y);
 	// Surface contact reflects momentum away from the drum; player contacts retain their direction.
 	if (bounced && r <= KEEP_RADIUS_M + 0.35) {
 		const nx = at.x / Math.max(1e-9, r);

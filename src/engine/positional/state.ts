@@ -9,7 +9,7 @@
  */
 
 import type { GyreAttributes } from "../../attributes/derive";
-import { toPolar, toVec, type Polar, type RotationDir, type Vec2 } from "../../geometry/angles";
+import { hypot, toPolar, toVec, type Polar, type RotationDir, type Vec2 } from "../../geometry/angles";
 import { emptyZoneSeconds } from "../../geometry/zones";
 import type { CoachProfile } from "../../tactics/coachProfile";
 import type { MatchIntel } from "../../tactics/intel";
@@ -317,8 +317,8 @@ export interface MatchState {
 
 export const polarOf = (v: Vec2): Polar => toPolar(v);
 export const vecOf = (p: Polar): Vec2 => toVec(p);
-export const radiusOf = (v: Vec2): number => Math.hypot(v.x, v.y);
-export const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
+export const radiusOf = (v: Vec2): number => hypot(v.x, v.y);
+export const dist = (a: Vec2, b: Vec2): number => hypot(a.x - b.x, a.y - b.y);
 
 export const emptyTurnLine = (): TurnLine => ({
 	secondsPlayed: 0,

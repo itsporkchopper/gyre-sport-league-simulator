@@ -20,7 +20,7 @@
 
 import { centerOf, type CenterRole } from "../../attributes/centers";
 import { clamp, z50 } from "../../attributes/scale";
-import { bearingFromOffset, offsetFromHeading, signedDelta, wrapDeg } from "../../geometry/angles";
+import { bearingFromOffset, offsetFromHeading, signedDelta, wrapDeg, hypot } from "../../geometry/angles";
 import { timeUntilOpen } from "../../geometry/window";
 import { zoneOf } from "../../geometry/zones";
 import { accrueMovement, accrueOrbit, fatigueEffects, recoverBench } from "../../tactics/fatigue";
@@ -473,7 +473,7 @@ const routeTarget = (state: MatchState, p: PlayerLive, target: Vec2): Vec2 => {
 	const lengthSq = dx * dx + dy * dy;
 	if (lengthSq < 1e-9) return end;
 	const along = Math.max(0, Math.min(1, -(p.pos.x * dx + p.pos.y * dy) / lengthSq));
-	const nearest = Math.hypot(p.pos.x + dx * along, p.pos.y + dy * along);
+	const nearest = hypot(p.pos.x + dx * along, p.pos.y + dy * along);
 	if (nearest >= minR + 0.1 || along <= 0) return end;
 	const current = polarOf(p.pos);
 	const delta = signedDelta(current.bearing, polarOf(end).bearing);
@@ -553,7 +553,7 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 			const target = routeTarget(state, p, p.target);
 			const dx = target.x - p.pos.x;
 			const dy = target.y - p.pos.y;
-			const d = Math.hypot(dx, dy);
+			const d = hypot(dx, dy);
 			if (d > ARRIVE_TOL) {
 				const sp = Math.min(vmax, Math.sqrt(2 * amax * Math.max(0, d - ARRIVE_TOL / 2)), d / dt);
 				desired = { x: (dx / d) * sp, y: (dy / d) * sp };
@@ -561,7 +561,7 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 		}
 		// Read the bodies ahead: where each will be at its closest approach, not where it stands now,
 		// and pass on the side it is not going to. Then yield before contact so bodies slow before they meet.
-		const speed = Math.hypot(desired.x, desired.y);
+		const speed = hypot(desired.x, desired.y);
 		const ux = speed > 1e-9 ? desired.x / speed : 0;
 		const uy = speed > 1e-9 ? desired.y / speed : 0;
 		const targetDist = p.target ? dist(p.pos, p.target) : 0;
@@ -571,7 +571,7 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 			if (other.id === p.id) continue;
 			const rx = other.pos.x - p.pos.x;
 			const ry = other.pos.y - p.pos.y;
-			const d = Math.hypot(rx, ry);
+			const d = hypot(rx, ry);
 			if (speed > 0.2 && p.target) {
 				const ahead = rx * ux + ry * uy;
 				const vx = other.vel.x - desired.x;
@@ -582,7 +582,7 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 					const tca = vv > 1e-9 ? Math.max(0, Math.min(AVOID_HORIZON_SEC, -(rx * vx + ry * vy) / vv)) : 0;
 					const cx = rx + vx * tca;
 					const cy = ry + vy * tca;
-					const closest = Math.hypot(cx, cy);
+					const closest = hypot(cx, cy);
 					if (closest < clearance) {
 						// Left-positive offsets across the desired heading: where the closest approach is, and where the other body is going.
 						const lateral = ux * cy - uy * cx;
@@ -631,11 +631,11 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 				}
 			}
 		}
-		const desiredSpeed = Math.hypot(desired.x, desired.y);
+		const desiredSpeed = hypot(desired.x, desired.y);
 		if (desiredSpeed > vmax) desired = { x: desired.x * vmax / desiredSpeed, y: desired.y * vmax / desiredSpeed };
 		const dvx = desired.x - p.vel.x;
 		const dvy = desired.y - p.vel.y;
-		const dv = Math.hypot(dvx, dvy);
+		const dv = hypot(dvx, dvy);
 		const maxDv = amax * dt;
 		if (dv > maxDv) {
 			p.vel = { x: p.vel.x + (dvx / dv) * maxDv, y: p.vel.y + (dvy / dv) * maxDv };

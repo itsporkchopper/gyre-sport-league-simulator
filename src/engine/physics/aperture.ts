@@ -11,7 +11,7 @@
  * the aperture prices and resolves with the same one.
  */
 
-import { toVec } from "../../geometry/angles";
+import { toVec, hypot } from "../../geometry/angles";
 import { KEEP_RADIUS_M, WINDOW_HEIGHT_M, WINDOW_SILL_M } from "../../geometry/constants";
 import type { BallTrajectorySegment } from "../positional/state";
 
@@ -80,7 +80,7 @@ export const windowCrossing = (seg: BallTrajectorySegment, t0: number, t1: numbe
 	}
 	// Lateral acceptance is TDD 8.1: seen along the travel direction the Throat is a slot of width
 	// w cos(alpha) - t sin(alpha) centred on the Throat axis, and the ball must fit inside it.
-	const speed = Math.hypot(vx, vy);
+	const speed = hypot(vx, vy);
 	const ux = vx / speed;
 	const uy = vy / speed;
 	const cosA = -(ux * normal.x + uy * normal.y);

@@ -18,6 +18,7 @@ import { WINDOW_HEIGHT_M, WINDOW_SILL_M } from "../../geometry/constants";
 import { BALL_GRAVITY, RACE_SOFT } from "../positional/constants";
 import type { LaunchError } from "./execution";
 import type { Vec3 } from "./launch";
+import { hypot } from "../../geometry/angles";
 
 const erf = (x: number): number => {
 	// Abramowitz-Stegun 7.1.26.
@@ -61,8 +62,8 @@ const pBand = (h: number, sd: number, bias: number): number => {
  * band less the ball (8.4).
  */
 export const pVertical = (err: LaunchError, distanceM: number, v: Vec3, ballDiameterM: number, gravity: number = BALL_GRAVITY): number => {
-	const horizontal = Math.hypot(v.x, v.y);
-	const speed = Math.hypot(horizontal, v.z);
+	const horizontal = hypot(v.x, v.y);
+	const speed = hypot(horizontal, v.z);
 	if (horizontal < 1e-6 || speed < 1e-6) return 0;
 	const cos = horizontal / speed;
 	const d = distanceM;
@@ -70,7 +71,7 @@ export const pVertical = (err: LaunchError, distanceM: number, v: Vec3, ballDiam
 	const sin = v.z / speed;
 	const dhdphi = d / (cos * cos) - (gravity * d * d * sin) / (speed * speed * cos * cos * cos);
 	const dhdv = (gravity * d * d) / (speed * speed * speed * cos * cos);
-	const sd = Math.hypot(dhdphi * err.pitchSd, dhdv * speed * err.speedSdFrac);
+	const sd = hypot(dhdphi * err.pitchSd, dhdv * speed * err.speedSdFrac);
 	const halfBand = (WINDOW_HEIGHT_M - ballDiameterM) / 2;
 	return pWithin(halfBand, Math.max(0.01, sd));
 };

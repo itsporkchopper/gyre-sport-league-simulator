@@ -14,6 +14,7 @@
 import type { Vec2 } from "../../geometry/angles";
 import type { BallTrajectorySegment } from "../positional/state";
 import { BALL_GRAVITY } from "../positional/constants";
+import { hypot } from "../../geometry/angles";
 
 export interface Vec3 {
 	x: number;
@@ -39,7 +40,7 @@ export interface LaunchErrorSample {
 export const solveLaunch = (from: Vec2, fromZ: number, to: Vec2, toZ: number, speed: number, gravity: number = BALL_GRAVITY): Vec3 | null => {
 	const dx = to.x - from.x;
 	const dy = to.y - from.y;
-	const d = Math.hypot(dx, dy);
+	const d = hypot(dx, dy);
 	if (d < 1e-9 || speed <= 0) return null;
 	const dz = toZ - fromZ;
 	const v2 = speed * speed;
@@ -54,8 +55,8 @@ export const solveLaunch = (from: Vec2, fromZ: number, to: Vec2, toZ: number, sp
 /** Apply an execution error to a launch velocity: yaw about the vertical (clockwise positive, the bearing convention), pitch about the horizontal normal, then the speed scale. A zero error returns the velocity bit for bit. */
 export const perturbLaunch = (v: Vec3, err: LaunchErrorSample): Vec3 => {
 	if (err.yaw === 0 && err.pitch === 0 && err.speedFrac === 0) return { ...v };
-	const horizontal = Math.hypot(v.x, v.y);
-	const speed = Math.hypot(horizontal, v.z);
+	const horizontal = hypot(v.x, v.y);
+	const speed = hypot(horizontal, v.z);
 	if (speed < 1e-12) return { ...v };
 	const heading = Math.atan2(v.x, v.y) + err.yaw;
 	const elevation = Math.atan2(v.z, horizontal) + err.pitch;
@@ -90,7 +91,7 @@ export const timeToHeight = (fromZ: number, vz: number, z: number, gravity: numb
 export const flatThrow = (from: Vec2, to: Vec2, speed: number): Vec3 => {
 	const dx = to.x - from.x;
 	const dy = to.y - from.y;
-	const d = Math.hypot(dx, dy);
+	const d = hypot(dx, dy);
 	if (d < 1e-9) return { x: 0, y: speed, z: 0 };
 	return { x: (dx / d) * speed, y: (dy / d) * speed, z: 0 };
 };
@@ -114,18 +115,18 @@ export const solveWallAim = (
 	gravity: number = BALL_GRAVITY,
 	maxAimZ = 0.8,
 ): { aimZ: number; arriveZ: number; legSec: [number, number] } | null => {
-	const radius = Math.hypot(wall.x, wall.y) || 1;
+	const radius = hypot(wall.x, wall.y) || 1;
 	const normal = { x: -wall.x / radius, y: -wall.y / radius };
-	const leg2 = Math.hypot(receiver.x - wall.x, receiver.y - wall.y);
+	const leg2 = hypot(receiver.x - wall.x, receiver.y - wall.y);
 	const arrivalFor = (aimZ: number): { z: number; legSec: [number, number] } | null => {
 		const v = solveLaunch(from, fromZ, wall, aimZ, speed, gravity);
 		if (!v) return null;
-		const leg1 = Math.hypot(wall.x - from.x, wall.y - from.y);
-		const t1 = leg1 / Math.hypot(v.x, v.y);
+		const leg1 = hypot(wall.x - from.x, wall.y - from.y);
+		const t1 = leg1 / hypot(v.x, v.y);
 		const vz = v.z - gravity * t1;
 		const dot = v.x * normal.x + v.y * normal.y;
 		const out = { x: (v.x - dot * normal.x) * keepTangent - dot * normal.x * corNormal, y: (v.y - dot * normal.y) * keepTangent - dot * normal.y * corNormal, z: vz * keepTangent };
-		const t2 = leg2 / Math.max(1e-6, Math.hypot(out.x, out.y));
+		const t2 = leg2 / Math.max(1e-6, hypot(out.x, out.y));
 		return { z: aimZ + out.z * t2 - gravity * t2 * t2 / 2, legSec: [t1, t2] };
 	};
 	let lo = 0.2;

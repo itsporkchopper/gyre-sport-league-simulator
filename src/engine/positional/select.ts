@@ -14,7 +14,7 @@
 
 import { centerOf } from "../../attributes/centers";
 import { z50 } from "../../attributes/scale";
-import { bearingFromOffset, offsetFromHeading } from "../../geometry/angles";
+import { bearingFromOffset, offsetFromHeading, hypot } from "../../geometry/angles";
 import { wallReflection } from "../../geometry/coping";
 import { BALL_COR } from "../../geometry/constants";
 import { timeUntilOpen } from "../../geometry/window";
@@ -172,7 +172,7 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		const ev = pC * value - pInt * PPR_ANCHOR - (1 - probs.pComplete) * 0.4 * PPR_ANCHOR + bias(kind) + receiverBias(m) - PASS_EV_COST + visionEv + clockEv;
 		cands.push({ decision: { kind: "pass", to: m, wall: null, action: kind }, ev, risk });
 		// Wall pass for a receiver on the move (10.3 Wall and go).
-		const moving = Math.hypot(m.vel.x, m.vel.y) > 2.0;
+		const moving = hypot(m.vel.x, m.vel.y) > 2.0;
 		if (moving && !team.freePassPending) {
 			const refl = wallReflection(cp, polarOf(predicted(m, 1.2)), state.rs.pitchRadiusM, WALL_TANGENT / BALL_COR);
 			if (refl && refl.leg1M + refl.leg2M <= 24 && laneClearsKeep(c.pos, vecOf(refl.point)) && laneClearsKeep(vecOf(refl.point), predicted(m, 1.2))) {

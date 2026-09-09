@@ -15,6 +15,7 @@
 import { pressingDefender } from "./contest";
 import { STRIP_RANGE } from "./constants";
 import { dist, type MatchState, type PlayerLive } from "./state";
+import { hypot } from "../../geometry/angles";
 
 /** A smoothstep over [lo, hi]: 0 below, 1 above. The fade every presentation weight uses. */
 export const ramp = (x: number, lo: number, hi: number): number => {
@@ -54,7 +55,7 @@ export const carrierPlay = (s: MatchState, c: PlayerLive): CarrierPlay => {
 	const pressing = near ? 1 - ramp(dist(c.pos, near.pos), STRIP_RANGE, STRIP_RANGE + PRESS_FADE_M) : 0;
 	const presser = near && pressing > 1e-6 ? near.id : null;
 	const shield = pressing * ramp(s.t - b.heldSinceT, 0, SHIELD_RISE_SEC);
-	const speed = Math.hypot(c.vel.x, c.vel.y);
+	const speed = hypot(c.vel.x, c.vel.y);
 	// A hold the loop decided is a carrier waiting for the Window, set to throw; the
 	// weight rises over the first half second, because the decision takes one tick and
 	// the body does not, and fades with his own speed. A carry decided out of a set keeps
