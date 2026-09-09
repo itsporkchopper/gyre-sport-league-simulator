@@ -12,7 +12,13 @@ interface Intent {
  engage?: { at: { x: number; y: number }; weight: number } | null;
 }
 const TAU = .14;
-const stanceOf = (action?: string) => action === "cut" ? "show" : action;
+/** Words the engine says that are this rig's stance under another name. A cut is a show
+ * made on the move and a turned marker is a mark he is losing: the engine separates them
+ * because the broadcast needs to say which, and the body is the same either way, so the
+ * pair must arrive here as one layer or the crossfade would blend a stance with itself.
+ * The table is exported because `pose.ts` resolves the same aliases on the direct path. */
+const ALIAS: Record<string, Stance> = { cut: "show", turned: "mark" };
+export const stanceOf = (action?: string): string | undefined => action ? ALIAS[action] ?? action : action;
 
 /** Two cascaded exponential filters give a critically damped arrival without
  * overshoot. Exact integration keeps the response independent of capture rate.

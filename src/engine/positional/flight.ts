@@ -73,8 +73,8 @@ const truncateAt = (f: FlightState, t: number): void => {
 		f.trajectory = [...segs.slice(0, i), trajectorySegment(seg.from, at.pos, seg.startT, t, seg.startHeight, at.height, seg.gravity)];
 		f.to = at.pos;
 		f.arriveT = t;
-		delete f.contactSurface;
-		delete f.overCoping;
+		f.contactSurface = undefined;
+		f.overCoping = undefined;
 		return;
 	}
 };
@@ -307,8 +307,8 @@ const relaunch = (s: MatchState, f: FlightState, at: Vec2, height: number, v: Ve
 	f.releaseT = t;
 	f.arriveT = seg.endT;
 	f.trajectory = [seg];
-	delete f.contactSurface;
-	delete f.overCoping;
+	f.contactSurface = undefined;
+	f.overCoping = undefined;
 	constrainFlight(s);
 };
 

@@ -5,7 +5,7 @@ import type { BallState, MatchState, PlayerLive, PlayerMode, Vec2 } from "./posi
 import { dist, leapHeightAt, player, polarOf } from "./positional/state";
 import { offsetFromHeading, signedDelta, toPolar, wrapDeg, hypot } from "../geometry/angles";
 import { sampleBall } from "./positional/ballMotion";
-import { MARK_STANDOFF, PASS_MAX_M, STRIP_RANGE, WARDEN_REST_OFFSET_DEG } from "./positional/constants";
+import { BREAK_SEC, MARK_STANDOFF, PASS_MAX_M, STRIP_RANGE, WARDEN_REST_OFFSET_DEG } from "./positional/constants";
 import { PRESS_FADE_M, carrierPlay, ramp } from "./positional/play";
 
 type FlightState = Extract<BallState, { kind: "flight" }>;
@@ -29,7 +29,7 @@ type FlightState = Extract<BallState, { kind: "flight" }>;
  */
 export type PlayerAction = "idle" | "run" | "carry" | "hold" | "releaseRecover" | "pass" | "wallPass" | "shot" | "block" | "chase" | "procedure" | "off"
 	| "mark" | "close" | "press" | "guard" | "strip"
-	| "shield" | "set" | "show" | "cut";
+	| "shield" | "set" | "show" | "cut" | "turned";
 
 /**
  * What a defensive action is played against: where the man (or the ball) is, and how much
@@ -116,7 +116,11 @@ const SHOW_RISE_SEC = 0.35, SHOW_FADE_SEC = 0.35;
  * stood at is taken over a beat, not on the tick the ball changed hands. */
 const DUTY_RISE_SEC = 0.3;
 /** Past this a receiver is running his route rather than standing on it: the word is `cut`, the engagement the same. */
-const CUT_MPS = 1.2;
+/** How long after his man got away a marker is still the man who was turned by it, s.
+ * The engine rules the instant in one tick (`movement.ts`); the body wears it for a beat,
+ * exactly as the thief's snatch outlives the strip. Asking the gap itself every frame
+ * instead gives a word a third of whose runs are shorter than the renderer's crossfade. */
+const TURNED_SEC = 0.35;
 /** How long after a strip the snatch is still what the thief's body is doing, s. The
  * gather the engine starts at the same instant is a quarter of a second; this outlives
  * it by the pull-in. */
@@ -179,16 +183,18 @@ const dutyOf = (s: MatchState, p: PlayerLive, play: ReturnType<typeof playOf>): 
 	// The hands come up over the first beat of the possession and down over the beat
 	// after the release, read off the possession record and the flight's own release
 	// time, so nothing on a receiver switches on the frame the ball changes hands.
+	// A break he is still making is a cut; one he has made, or never made, is a show.
+	const breaking = p.cut !== null && s.t - p.cut.sinceT < BREAK_SEC;
 	if (s.ball.kind === "held") {
 		const c = player(s, s.ball.by);
 		if (c.side === p.side) {
 			const weight = (1 - ramp(dist(p.pos, c.pos), PASS_MAX_M - SHOW_FADE_M, PASS_MAX_M)) * ramp(s.t - s.ball.heldSinceT, 0, SHOW_RISE_SEC);
-			if (weight > 1e-6) return { action: speed >= CUT_MPS ? "cut" : "show", engage: { at: { ...c.pos }, weight } };
+			if (weight > 1e-6) return { action: breaking ? "cut" : "show", engage: { at: { ...c.pos }, weight } };
 		}
 	} else if (s.ball.kind === "flight" && s.ball.side === p.side && s.ball.by !== p.id && s.ball.purpose !== "rebound") {
 		const time = s.ball.timeBase === "elapsed" ? s.elapsedSec : s.t;
 		const weight = (1 - ramp(dist(p.pos, s.ball.from), PASS_MAX_M - SHOW_FADE_M, PASS_MAX_M)) * (1 - ramp(time - s.ball.releaseT, 0, SHOW_FADE_SEC));
-		if (weight > 1e-6) return { action: speed >= CUT_MPS ? "cut" : "show", engage: { at: { ...s.ball.from }, weight } };
+		if (weight > 1e-6) return { action: breaking ? "cut" : "show", engage: { at: { ...s.ball.from }, weight } };
 	}
 	// The press outranks the duty: whoever is within a stride of the carrier has his
 	// hands at the ball, whatever the coach had him doing.
@@ -212,7 +218,11 @@ const dutyOf = (s: MatchState, p: PlayerLive, play: ReturnType<typeof playOf>): 
 			// at is taken up over it, not on the tick the ball changed hands.
 			weight *= ramp(s.t - s.possession.startT, 0, DUTY_RISE_SEC);
 			if (weight > 1e-6) {
-				const action: PlayerAction = p.duty.kind === "warden" ? "guard" : p.duty.kind === "mark" ? "mark" : "close";
+				// A marker whose man got away from him wears it for a beat: the same man, the same
+				// engagement, so nothing on the body moves when the word changes.
+				const turned = p.duty.kind === "mark" && s.t - p.turnedT < TURNED_SEC;
+				const action: PlayerAction = p.duty.kind === "warden" ? "guard"
+					: p.duty.kind === "mark" ? (turned ? "turned" : "mark") : "close";
 				return { action, engage: { at: { ...on.pos }, weight } };
 			}
 		}

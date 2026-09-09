@@ -5,7 +5,7 @@ import { Rng } from "../src/rng/Rng";
 import { fixtureRequest } from "./fixtures/teams";
 import { snapshotOf } from "../src/engine/live";
 import { resolveRuleset } from "../src/engine/ruleset";
-import { HELP_REACT_SEC, MARK_STANDOFF, STRIP_RANGE } from "../src/engine/positional/constants";
+import { BREAK_SEC, HELP_REACT_SEC, MARK_STANDOFF, STRIP_RANGE, TURNED_M } from "../src/engine/positional/constants";
 import { refreshMarks } from "../src/engine/positional/marks";
 import { assignTargets, placeAt } from "../src/engine/positional/movement";
 import { createMatchState } from "../src/engine/positional/setup";
@@ -153,6 +153,52 @@ describe("the snapshot names the defence", () => {
 		expect(arriving.action).toBe("mark");
 		expect(arriving.engage!.weight).toBeGreaterThan(0.05);
 		expect(arriving.engage!.weight).toBeLessThan(0.95);
+	});
+
+	it("a marker whose man got away is turned, and marks again a beat later", () => {
+		const { state, mark, marker } = marked();
+		assignTargets(state);
+		placeAt(marker, 10 - MARK_STANDOFF, bearingFromOffset(0, 1, -15));
+		const marking = actor(state, marker);
+		expect(marking.action).toBe("mark");
+		marker.turnedT = state.t;
+		const turned = actor(state, marker);
+		expect(turned.action).toBe("turned");
+		// The severity is the word. The engagement is the mark's, exactly, so nothing on the
+		// body moves when the broadcast changes what it calls him.
+		expect(turned.engage).toEqual(marking.engage);
+		state.t += TURNED_SEC * 1.5;
+		expect(actor(state, marker).action, "the window runs out and a mark is a mark").toBe("mark");
+		expect(mark.id).toBe(marker.duty!.on);
+	});
+
+	it("but the press still outranks it", () => {
+		const { state, marker } = marked();
+		assignTargets(state);
+		marker.turnedT = state.t;
+		placeAt(marker, 9 + STRIP_RANGE * 0.8, 0);
+		expect(actor(state, marker).action).toBe("press");
+	});
+
+	it("and the instant is recorded where the mark is decided, off his man's own break", () => {
+		const { state, mark, marker } = marked();
+		assignTargets(state);
+		expect(marker.turnedT, "nobody has broken on him").toBe(Number.NEGATIVE_INFINITY);
+		// A break just committed, and daylight past the stand-off: he has been turned by it.
+		mark.cut = { deg: 0, evalT: state.t, sinceT: state.t };
+		placeAt(marker, 10 + MARK_STANDOFF + TURNED_M + 0.4, bearingFromOffset(0, 1, -15));
+		assignTargets(state);
+		expect(marker.turnedT).toBe(state.t);
+		// The same gap with no break behind it is a marker who has not caught up yet.
+		marker.turnedT = Number.NEGATIVE_INFINITY;
+		mark.cut = { deg: 0, evalT: state.t, sinceT: state.t - BREAK_SEC * 2 };
+		assignTargets(state);
+		expect(marker.turnedT).toBe(Number.NEGATIVE_INFINITY);
+		// And a live break he stayed with is not a turn either.
+		mark.cut = { deg: 0, evalT: state.t, sinceT: state.t };
+		placeAt(marker, 10 - MARK_STANDOFF, bearingFromOffset(0, 1, -15));
+		assignTargets(state);
+		expect(marker.turnedT).toBe(Number.NEGATIVE_INFINITY);
 	});
 
 	it("whoever is within a stride of the carrier presses him, whatever his duty", () => {

@@ -47,6 +47,10 @@ export const ANCHOR_LEAD_DEG = 30;
 /** Standoff a marker keeps from a shelf shooter, m, and how much a hot hand tightens it. */
 export const MARK_STANDOFF = 1.6;
 export const HOT_MARK_TIGHTEN = 0.6;
+/** Daylight past the stand-off before a marker whose man is breaking has been turned by
+ * it, m: a whole body's width. Inside it he is still marking, however fast his man is
+ * going. */
+export const TURNED_M = 0.7;
 /** Sprint speed of a fresh player with speed 100, m/s. */
 export const SPRINT_SPEED = 7.5;
 /** vmax = SPRINT_SPEED * speedCap(fatigue) * (SPEED_FLOOR + (1 - SPEED_FLOOR) * speed/100). */
@@ -209,6 +213,13 @@ export const CUT_EARLY_SEC = 3;
 export const CUT_HYSTERESIS = 0.06;
 /** Value bonus on a cut by the shooter marked by the coach's exploit target. */
 export const EXPLOIT_CUT_BONUS = 0.1;
+/** How long a break lasts, s: the 2.7 m of arc a CUT_DEG cut covers at the shelf radius,
+ * run from a standing start by an athlete of average acceleration, is a shade over a
+ * second. A break still being made is a `cut` and one that has been made is a `show`
+ * (`live.ts`); before this the two were told apart by the athlete's instantaneous speed,
+ * which changes twice a stride. It lands where CUT_EVAL_SEC does by arithmetic rather
+ * than by accident: a break cannot outlive the decision that made it. */
+export const BREAK_SEC = 1.0;
 /** Help defence: the carrier's nearest defender is beyond this, m, before a helper closes; reaction time at the laneReading centre, s. */
 export const HELP_TRIGGER_M = 1.6;
 export const HELP_REACT_SEC = 0.6;

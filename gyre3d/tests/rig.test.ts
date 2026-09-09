@@ -542,12 +542,26 @@ describe("attacking", () => {
   expect(cut.handCurl[0], "open to him").toBeLessThan(.15);
   expect(cut.hands[1]!.distanceTo(run.hands[1]!), "the other arm keeps its swing").toBeLessThan(.06);
  });
- it("shows and cuts the same at the speed the word changes on", () => {
-  // The engine changes the word with the gait; the rig draws one share for both, so
-  // nothing on the athlete switches at the speed it changes on.
-  for (const speed of [.8, 1.2, 1.6]) {
+ it("a cut and a show are one body, at any speed", () => {
+  // The word is an episode now, not a gait: the engine names a break from the instant the
+  // athlete committed to a new point, so it can change under a body standing still and
+  // under one at a sprint. The rig draws one share for both and takes the near hand off
+  // the pace instead, so nothing switches anywhere on the sweep -- which is exactly why
+  // the engine was free to stop reading the speed. Nought is the load-bearing sample: it
+  // was unreachable while the word was a threshold, and it is the first tick of a break.
+  for (const speed of [0, .8, 1.2, 1.6, 4, 7]) {
    const a = solvePose({ id: "player-a", time: 0, speed, distance: .4, action: "show", engage: { at: CARRIER, weight: 1 }, lookAt: CARRIER.clone().setY(1.6) });
    const b = solvePose({ id: "player-a", time: 0, speed, distance: .4, action: "cut", engage: { at: CARRIER, weight: 1 }, lookAt: CARRIER.clone().setY(1.6) });
+   expect(apart(a, b)).toBeLessThan(1e-9);
+  }
+ });
+ it("and a turned marker and a marker are one body, at any speed", () => {
+  // The severity is in the word, not the weight: a marker who has been turned is played
+  // against the same man with the same engagement, so the broadcast can say he was beaten
+  // without the athlete standing up out of his stance to say it.
+  for (const speed of [0, 1.2, 4, 7]) {
+   const a = solvePose({ id: "player-a", time: 0, speed, distance: .4, action: "mark", engage: { at: CARRIER, weight: 1 }, lookAt: CARRIER.clone().setY(1.6) });
+   const b = solvePose({ id: "player-a", time: 0, speed, distance: .4, action: "turned", engage: { at: CARRIER, weight: 1 }, lookAt: CARRIER.clone().setY(1.6) });
    expect(apart(a, b)).toBeLessThan(1e-9);
   }
  });

@@ -5,7 +5,7 @@ import type { Kit } from "../kit";
 import { SpineCurve, solvePose } from "./pose";
 import type { Pose, PoseInput } from "./pose";
 import { COLLAR, JERSEY, numberPanel, SHORTS } from "./trunk";
-import { girth, Skin } from "./skin";
+import { girth, Skin, SkinBatch } from "./skin";
 import { ARM, CUFF, FINGERS, LEG, LimbCurve, PALM, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
 import { BEARD, BEARD_ARC, HAIRCUTS, HAIR_DRAPE, NECK, SKULL, SKULL_LINE } from "./head";
 import { SHOE, SHOE_LINE, SOLE, SOLE_ARC } from "./foot";
@@ -148,6 +148,10 @@ export class PlayerModel {
 		// are one set of lengths for everybody, because the gait is derived from them.
 		const build = 1 + ((number * 9 + 4) % 11 / 10 - .5) * .13;
 		this.root.add(this.head);
+		// One mesh per material on the body and one per material on the head, rather than
+		// a mesh per piece: see `SkinBatch`. The armbands stay their own, because they are
+		// shown and hidden with the Warden's chain.
+		const batch = new SkinBatch(this.root), headBatch = new SkinBatch(this.head);
 		// The kit is rings of one curve rather than three solids hung off one origin: see
 		// `trunk.ts` for what the old waist did the moment the shoulders turned.
 		// A number is a panel, and the two panels are different shapes.
@@ -156,16 +160,16 @@ export class PlayerModel {
 			panel.profile = rings;
 			const across = 2 * rings[0]![1] * Math.sin((panel.to! - panel.from!) / 2);
 			return new Skin(panel, new T.MeshBasicMaterial({
-				map: numberTexture(number, across / (rings.at(-1)![0] - rings[0]![0]), kit.ink), transparent: true }), this.root);
+				map: numberTexture(number, across / (rings.at(-1)![0] - rings[0]![0]), kit.ink), transparent: true }), this.root, batch);
 		};
-		this.trunkSkins.push(new Skin({ profile: girth(SHORTS, build), radial: 26, flatten: .66, soft: { cls: "soft", weight: .35 } }, shorts, this.root));
+		this.trunkSkins.push(new Skin({ profile: girth(SHORTS, build), radial: 26, flatten: .66, soft: { cls: "soft", weight: .35 } }, shorts, this.root, batch));
 		// The jersey hem is loose and the waistband under it is not.
-		this.trunkSkins.push(new Skin({ profile: girth(JERSEY, build), radial: 30, flatten: .66, drape: [.235, .020, .34], soft: { cls: "soft", weight: .35 } }, jersey, this.root));
-		this.trunkSkins.push(new Skin({ profile: girth(COLLAR, build), radial: 26 }, shorts, this.root));
+		this.trunkSkins.push(new Skin({ profile: girth(JERSEY, build), radial: 30, flatten: .66, drape: [.235, .020, .34], soft: { cls: "soft", weight: .35 } }, jersey, this.root, batch));
+		this.trunkSkins.push(new Skin({ profile: girth(COLLAR, build), radial: 26 }, shorts, this.root, batch));
 		this.trunkSkins.push(printed(true), printed(false));
 		// The neck spans collar to skull in world space: a stabilised head no longer
 		// carries its own neck away from the collar it is supposed to sit in.
-		this.neck = new Skin({ profile: girth(NECK, build), radial: 16, caps: false }, skin, this.root);
+		this.neck = new Skin({ profile: girth(NECK, build), radial: 16, caps: false }, skin, this.root, batch);
 		// Crown, chin, jaw and occiput, on a centreline that is not straight: see `head.ts`.
 		// Times SEVEN, not three. There are three haircuts and `number * 3` is a multiple of
 		// three for every number there is, so the whole of one side wore one cut and the
@@ -176,12 +180,12 @@ export class PlayerModel {
 		for (const [profile, mat, options] of [
 			[SKULL, skin, { radial: 26 }],
 			[cut.cap, hair, { radial: 26 }],
-		] as const) new Skin({ profile, caps: true, bounds: .4, ...options }, mat, this.head).update(SKULL_LINE);
+		] as const) new Skin({ profile, caps: true, bounds: .4, ...options }, mat, this.head, headBatch).update(SKULL_LINE);
 		// The back two thirds only, because a hairline is high at the brow and low at the
 		// nape and one stack of level rings can only cut it flat. This is the one piece of
 		// the head that is re-solved every frame: its ends are not attached to anything.
 		this.hair = new Skin({ profile: cut.back, caps: true, bounds: .4, radial: 24,
-			from: -cut.arc, to: cut.arc, drape: HAIR_DRAPE }, hair, this.head);
+			from: -cut.arc, to: cut.arc, drape: HAIR_DRAPE }, hair, this.head, headBatch);
 		// No two skulls are the same shape either, and at courtside range that reads long
 		// before proportion does. Small, and deterministic per athlete, like the kit.
 		const shape = (stride: number, spread: number) => 1 + ((number * stride + 5) % 7 / 6 - .5) * spread;
@@ -189,7 +193,7 @@ export class PlayerModel {
 		// A third of a squad has a beard, and a face that is the same face fourteen times
 		// with the hair changed is still one athlete instanced fourteen times.
 		if ((number * 4 + kit.seed * 2) % 3 === 0)
-			new Skin({ profile: BEARD, radial: 22, bounds: .4, ...BEARD_ARC }, beard, this.head).update(SKULL_LINE);
+			new Skin({ profile: BEARD, radial: 22, bounds: .4, ...BEARD_ARC }, beard, this.head, headBatch).update(SKULL_LINE);
 		// The face, on the skull the rings just built. A brow used to be a pale ball stood
 		// proud of the forehead, which catches the key light and reads as a bandage; what
 		// a brow does is shade the eye under it, so it is the socket that is modelled and
@@ -227,25 +231,25 @@ export class PlayerModel {
 			// neither end wants a lid. A sleeve and the leg of a pair of shorts do: the
 			// cuff is the ring the arm comes out of.
 			this.legSkins.push([
-				new Skin({ profile: girth(LEG, build), radial: 18, caps: false, soft: { cls: "firm", weight: 1 } }, skin, this.root),
+				new Skin({ profile: girth(LEG, build), radial: 18, caps: false, soft: { cls: "firm", weight: 1 } }, skin, this.root, batch),
 				// The hem swings, but not further than it has room to. A hem that takes the whole
 				// drape moves three centimetres, and it stands three from the thigh: a swing leg
 				// put its own thigh out through the front of the shorts, a tongue of skin above
 				// the hem, on every stride of every carry.
-				new Skin({ profile: girth(SHORT_LEG, build), radial: 20, flatten: .90, caps: true, drape: [.230, .438, .70], soft: { cls: "firm", weight: .7 } }, shorts, this.root),
+				new Skin({ profile: girth(SHORT_LEG, build), radial: 20, flatten: .90, caps: true, drape: [.230, .438, .70], soft: { cls: "firm", weight: .7 } }, shorts, this.root, batch),
 			]);
 			this.armSkins.push([
-				new Skin({ profile: girth(ARM, build), radial: 16, caps: false, soft: { cls: "firm", weight: .35 } }, skin, this.root),
+				new Skin({ profile: girth(ARM, build), radial: 16, caps: false, soft: { cls: "firm", weight: .35 } }, skin, this.root, batch),
 				// A cuff that takes the whole drape moves two centimetres and stands one and a
 				// quarter off the arm inside it, so a driving arm came through its own sleeve.
-				new Skin({ profile: girth(SLEEVE, build), radial: 20, flatten: .94, caps: true, drape: [.150, .352, .45], soft: { cls: "firm", weight: .35 } }, jersey, this.root),
-				new Skin({ profile: girth(CUFF, build), radial: 20, flatten: .94, caps: false, drape: [.150, .352, .45] }, shorts, this.root),
+				new Skin({ profile: girth(SLEEVE, build), radial: 20, flatten: .94, caps: true, drape: [.150, .352, .45], soft: { cls: "firm", weight: .35 } }, jersey, this.root, batch),
+				new Skin({ profile: girth(CUFF, build), radial: 20, flatten: .94, caps: false, drape: [.150, .352, .45] }, shorts, this.root, batch),
 			]);
 			this.handSkins.push([
-				new Skin({ profile: girth(PALM, build), radial: 14, caps: true, bounds: .4 }, skin, this.root),
-				new Skin({ profile: girth(FINGERS, build), radial: 10, caps: true, bounds: .4 }, skin, this.root),
-				new Skin({ profile: girth(FINGERS, build), radial: 10, caps: true, bounds: .4 }, skin, this.root),
-				new Skin({ profile: girth(THUMB, build), radial: 10, caps: true, bounds: .4 }, skin, this.root),
+				new Skin({ profile: girth(PALM, build), radial: 14, caps: true, bounds: .4 }, skin, this.root, batch),
+				new Skin({ profile: girth(FINGERS, build), radial: 10, caps: true, bounds: .4 }, skin, this.root, batch),
+				new Skin({ profile: girth(FINGERS, build), radial: 10, caps: true, bounds: .4 }, skin, this.root, batch),
+				new Skin({ profile: girth(THUMB, build), radial: 10, caps: true, bounds: .4 }, skin, this.root, batch),
 			]);
 			// The shoe is rigid in its own frame, so its rings are solved once and never
 			// again -- but they are rings, not a capsule with a box under it: see `foot.ts`.
@@ -270,6 +274,7 @@ export class PlayerModel {
 		}
 		this.blinkEvery = 3.4 + (number * 7 % 11) / 11 * 3.6;
 		this.blinkAt = (number * 5 % 13) / 13 * this.blinkEvery;
+		batch.commit(); headBatch.commit();
 		this.update({ id: String(number), time: 0, speed: 0, distance: 0, action: "idle" });
 	}
 	update(input: PoseInput, warden = false): Pose {

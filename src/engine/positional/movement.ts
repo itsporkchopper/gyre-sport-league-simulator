@@ -20,7 +20,7 @@
 
 import { centerOf, type CenterRole } from "../../attributes/centers";
 import { clamp, z50 } from "../../attributes/scale";
-import { bearingFromOffset, offsetFromHeading, signedDelta, wrapDeg, hypot } from "../../geometry/angles";
+import { bearingFromOffset, offsetFromHeading, signedDelta, wrapDeg, hypot, type Polar } from "../../geometry/angles";
 import { timeUntilOpen } from "../../geometry/window";
 import { zoneOf } from "../../geometry/zones";
 import { accrueMovement, accrueOrbit, fatigueEffects, recoverBench } from "../../tactics/fatigue";
@@ -45,6 +45,7 @@ import {
 	LEAP_ROOT_SEC,
 	ANCHOR_LEAD_DEG,
 	ARRIVE_TOL,
+	BREAK_SEC,
 	CUT_EVAL_SEC,
 	CUT_TRIGGER_M,
 	DT,
@@ -54,6 +55,7 @@ import {
 	HELP_TRIGGER_M,
 	HOT_MARK_TIGHTEN,
 	MARK_STANDOFF,
+	TURNED_M,
 	CARRY_SPEED_MULT,
 	COLLAR_CLEARANCE,
 	RING_SPEED_BASE,
@@ -72,7 +74,7 @@ import {
 } from "./constants";
 import { interceptPoint, reachOf } from "../physics/reach";
 import { believedPosition, chooseCut, markerOf } from "./marks";
-import { chooseSpacing } from "./spacing";
+import { chooseSpacing, type ArcChoice } from "./spacing";
 import { dist, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
 
 const atGate = (state: MatchState, p: PlayerLive): boolean =>
@@ -207,6 +209,45 @@ const helperFor = (state: MatchState, side: Side): PlayerLive | null => {
 	return state.t - team.helpSinceT >= react ? helper : null;
 };
 
+/**
+ * The record of the point an attacker is running, and of when he committed to it.
+ *
+ * A point the hysteresis kept is not a commitment, and neither is a re-pick he is
+ * already standing on: a break is somewhere to go. Nor is the first point he is ever
+ * given -- taking up a formation is not breaking off one, and counting it as a break
+ * had every marker on the pitch turned by the tick the teams were placed. Everything
+ * else about the record is what it was, so the choice itself is untouched: only the
+ * instant beside it is now the instant he broke rather than the instant he last
+ * looked. Read by `live.ts` alone.
+ */
+const commit = (p: PlayerLive, formation: Polar, chosen: ArcChoice, t: number): { deg: number; evalT: number; sinceT: number } => {
+	const deg = signedDelta(formation.bearing, chosen.at.bearing);
+	const at = vecOf({ r: formation.r, bearing: wrapDeg(formation.bearing + deg) });
+	const broke = p.cut !== null && !chosen.held && dist(p.pos, at) > ARRIVE_TOL;
+	return { deg, evalT: t, sinceT: broke ? t : p.cut?.sinceT ?? Number.NEGATIVE_INFINITY };
+};
+
+/**
+ * Whose man got away from him, and when.
+ *
+ * A marker's duty says who he is on; this says the instant his man's break opened past
+ * a body's width of the stand-off. Nothing in the engine decides on it -- like `duty`
+ * and `stripT` it exists so the presentation can hold a word for the span of the thing
+ * it names, instead of re-deciding it every frame off a gap that jitters around the
+ * stand-off by more than the threshold does. It runs after both sides are settled, so
+ * that neither side's answer depends on which of them happens to have the ball.
+ */
+const stampTurns = (state: MatchState): void => {
+	for (const side of ["home", "away"] as const)
+		for (const id of state.teams[side].onPitch) {
+			const d = player(state, id);
+			if (d.duty?.kind !== "mark") continue;
+			const on = player(state, d.duty.on);
+			if (!on.onPitch || !on.cut || state.t - on.cut.sinceT >= BREAK_SEC) continue;
+			if (dist(d.pos, on.pos) > MARK_STANDOFF + TURNED_M) d.turnedT = state.t;
+		}
+};
+
 /** Assign targets to every on-pitch player for this tick. */
 export const assignTargets = (state: MatchState): void => {
 	const possSide = state.possession.side;
@@ -310,7 +351,7 @@ export const assignTargets = (state: MatchState): void => {
 								tolDeg: ft.tolDeg ?? 15,
 								exploitBonus: myMarker && team.exploitSlot !== null && myMarker.slot === team.exploitSlot ? EXPLOIT_CUT_BONUS : 0,
 							});
-							p.cut = { deg: signedDelta(formation.bearing, chosen.bearing), evalT: state.t };
+							p.cut = commit(p, formation, chosen, state.t);
 						}
 						p.target = vecOf({ r: formation.r, bearing: wrapDeg(formation.bearing + p.cut.deg) });
 						continue;
@@ -333,7 +374,7 @@ export const assignTargets = (state: MatchState): void => {
 						vision: p.attrs.vision,
 						role: slot[0] as CenterRole,
 					});
-					p.cut = { deg: signedDelta(formation.bearing, chosen.bearing), evalT: state.t };
+					p.cut = commit(p, formation, chosen, state.t);
 				}
 				p.target = vecOf({ r: formation.r, bearing: wrapDeg(formation.bearing + p.cut.deg) });
 				continue;
@@ -423,50 +464,95 @@ export const assignTargets = (state: MatchState): void => {
 			p.target = targetVec(state, side, ft, team.holdHeading, true);
 		}
 	}
+	stampTurns(state);
 };
 
-const cinderCount = (state: MatchState, side: Side, except: string): number => {
+/**
+ * How many of `side` stand inside the Cinder line, by team.onPitch membership.
+ *
+ * The integrator asks this for nearly every player on nearly every step, and each
+ * ask used to walk the side's roster through the id map and take a length per
+ * body: a quadratic scan inside a loop that is already quadratic. A step now
+ * tallies the line once and keeps the tally current at the three places a
+ * position is written, so the ask is a subtraction. The answer is the same
+ * number the scan gave: the same `radiusOf` on the same positions, counted over
+ * the same membership, which does not change until the step's closing pass.
+ */
+interface CinderTally {
+	inside: Map<PlayerLive, boolean>;
+	count: Record<Side, number>;
+}
+
+const tallyCinder = (state: MatchState): CinderTally => {
+	const inside = new Map<PlayerLive, boolean>();
+	const count: Record<Side, number> = { home: 0, away: 0 };
+	const cinderR = state.rs.cinderRadiusM;
+	for (const side of ["home", "away"] as const) {
+		for (const id of state.teams[side].onPitch) {
+			const p = player(state, id);
+			const inCinder = radiusOf(p.pos) <= cinderR;
+			inside.set(p, inCinder);
+			if (inCinder) count[side] += 1;
+		}
+	}
+	return { inside, count };
+};
+
+/** Write a position and keep the Cinder tally true to it. Positions are replaced, never mutated in place, so this is the only door. */
+const commitPos = (state: MatchState, tally: CinderTally | null, p: PlayerLive, pos: Vec2): void => {
+	p.pos = pos;
+	if (!tally) return;
+	const was = tally.inside.get(p);
+	if (was === undefined) return;
+	const now = radiusOf(pos) <= state.rs.cinderRadiusM;
+	if (now !== was) {
+		tally.inside.set(p, now);
+		tally.count[p.side] += now ? 1 : -1;
+	}
+};
+
+const cinderCount = (state: MatchState, tally: CinderTally | null, p: PlayerLive): number => {
+	if (tally) return tally.count[p.side] - (tally.inside.get(p) === true ? 1 : 0);
 	let n = 0;
-	for (const p of onPitchPlayers(state, side)) if (p.id !== except && radiusOf(p.pos) <= state.rs.cinderRadiusM) n += 1;
+	for (const o of onPitchPlayers(state, p.side)) if (o.id !== p.id && radiusOf(o.pos) <= state.rs.cinderRadiusM) n += 1;
 	return n;
 };
 
-/** Apply the occupancy clamps to a proposed position. Returns the clamped position. */
-export const clampPosition = (state: MatchState, p: PlayerLive, next: Vec2, rushed: boolean): Vec2 => {
-	let r = radiusOf(next);
+/** Apply the occupancy clamps to a proposed position. Returns the clamped position. `curR` is `radiusOf(p.pos)`, passed in where the caller already has it. */
+export const clampPosition = (state: MatchState, p: PlayerLive, next: Vec2, rushed: boolean, tally: CinderTally | null = null, curR: number = radiusOf(p.pos)): Vec2 => {
+	const nr = radiusOf(next);
+	let r = nr;
 	const minR = state.rs.collarRadiusM + COLLAR_CLEARANCE;
 	const gateTravel = p.transition !== undefined;
-	const outside = radiusOf(p.pos) >= state.rs.pitchRadiusM;
-	const maxR = gateTravel && (outside || atGate(state, p)) ? Math.max(state.rs.pitchRadiusM + 1.5, radiusOf(p.pos)) : state.rs.pitchRadiusM - 0.2;
-	const curR = radiusOf(p.pos);
+	const outside = curR >= state.rs.pitchRadiusM;
+	const maxR = gateTravel && (outside || atGate(state, p)) ? Math.max(state.rs.pitchRadiusM + 1.5, curR) : state.rs.pitchRadiusM - 0.2;
 	const suspended = state.t < state.teams[p.side].occupancySuspendedUntilT;
 	if (!p.isWarden && !(p.transition === "leaving" && curR < state.rs.ringRadiusM) && r < state.rs.ringRadiusM + 0.05) r = Math.max(r, state.rs.ringRadiusM + 1e-6, Math.min(curR, state.rs.ringRadiusM + 0.05));
 	if (gateTravel && outside && !atGate(state, p)) r = Math.max(r, state.rs.pitchRadiusM + 0.4);
 	if (!suspended && r <= state.rs.cinderRadiusM && curR > state.rs.cinderRadiusM) {
-		const inside = cinderCount(state, p.side, p.id);
+		const inside = cinderCount(state, tally, p);
 		if (inside >= state.rs.cinderOccupancy && !rushed) r = Math.min(curR, state.rs.cinderRadiusM + 0.05);
 	}
 	if (r < minR) r = minR;
 	if (r > maxR) r = maxR;
-	const nr = radiusOf(next);
 	if (nr < 1e-6) return { x: 0, y: r };
 	return { x: (next.x / nr) * r, y: (next.y / nr) * r };
 };
 
-const innerRadius = (state: MatchState, p: PlayerLive): number =>
-	p.transition && radiusOf(p.pos) >= state.rs.pitchRadiusM && !atGate(state, p) ? state.rs.pitchRadiusM + 0.4
-		: p.isWarden || (p.transition === "leaving" && radiusOf(p.pos) < state.rs.ringRadiusM) ? state.rs.collarRadiusM + COLLAR_CLEARANCE : state.rs.ringRadiusM + 0.05;
+const innerRadius = (state: MatchState, p: PlayerLive, curR: number): number =>
+	p.transition && curR >= state.rs.pitchRadiusM && !atGate(state, p) ? state.rs.pitchRadiusM + 0.4
+		: p.isWarden || (p.transition === "leaving" && curR < state.rs.ringRadiusM) ? state.rs.collarRadiusM + COLLAR_CLEARANCE : state.rs.ringRadiusM + 0.05;
 
 /** True when the Cinder line is a wall to this player right now: full, he is outside it, and he is neither rushing nor the incoming Warden of a band switch (6.3, 10.3). */
-const cinderClosed = (state: MatchState, p: PlayerLive): boolean =>
-	state.teams[p.side].band?.in !== p.id && radiusOf(p.pos) > state.rs.cinderRadiusM && p.mode !== "carry"
-	&& state.t >= state.teams[p.side].occupancySuspendedUntilT && cinderCount(state, p.side, p.id) >= state.rs.cinderOccupancy;
+const cinderClosed = (state: MatchState, p: PlayerLive, curR: number, tally: CinderTally | null): boolean =>
+	state.teams[p.side].band?.in !== p.id && curR > state.rs.cinderRadiusM && p.mode !== "carry"
+	&& state.t >= state.teams[p.side].occupancySuspendedUntilT && cinderCount(state, tally, p) >= state.rs.cinderOccupancy;
 
 /** A local waypoint around the forbidden disk avoids getting stuck against its near side. */
-const routeTarget = (state: MatchState, p: PlayerLive, target: Vec2): Vec2 => {
-	let minR = innerRadius(state, p);
-	if (radiusOf(target) > state.rs.cinderRadiusM && cinderClosed(state, p)) minR = Math.max(minR, state.rs.cinderRadiusM + 0.05);
+const routeTarget = (state: MatchState, p: PlayerLive, target: Vec2, curR: number, tally: CinderTally | null): Vec2 => {
+	let minR = innerRadius(state, p, curR);
 	const endR = radiusOf(target);
+	if (endR > state.rs.cinderRadiusM && cinderClosed(state, p, curR, tally)) minR = Math.max(minR, state.rs.cinderRadiusM + 0.05);
 	const end = endR < minR ? vecOf({ r: minR, bearing: polarOf(endR > 1e-6 ? target : p.pos).bearing }) : target;
 	const dx = end.x - p.pos.x;
 	const dy = end.y - p.pos.y;
@@ -483,7 +569,8 @@ const routeTarget = (state: MatchState, p: PlayerLive, target: Vec2): Vec2 => {
 };
 
 /** Resolve disc contacts symmetrically, removing closing velocity rather than bouncing athletes. */
-const separateBodies = (state: MatchState, active: PlayerLive[]): void => {
+const separateBodies = (state: MatchState, active: PlayerLive[], tally: CinderTally): void => {
+	const contactSq = (BODY_DIAMETER_M - 1e-7) ** 2;
 	for (let iteration = 0; iteration < 8; iteration++) {
 		let changed = false;
 		for (let i = 0; i < active.length; i++) for (let j = i + 1; j < active.length; j++) {
@@ -492,14 +579,14 @@ const separateBodies = (state: MatchState, active: PlayerLive[]): void => {
 			const dx = b.pos.x - a.pos.x;
 			const dy = b.pos.y - a.pos.y;
 			const distanceSq = dx * dx + dy * dy;
-			if (distanceSq >= (BODY_DIAMETER_M - 1e-7) ** 2) continue;
+			if (distanceSq >= contactSq) continue;
 			const distance = Math.sqrt(distanceSq);
 			changed = true;
 			const nx = distance > 1e-9 ? (b.pos.x - a.pos.x) / distance : 1;
 			const ny = distance > 1e-9 ? (b.pos.y - a.pos.y) / distance : 0;
 			const correction = (BODY_DIAMETER_M - distance + 1e-6) / 2;
-			a.pos = clampPosition(state, a, { x: a.pos.x - nx * correction, y: a.pos.y - ny * correction }, a.mode === "carry");
-			b.pos = clampPosition(state, b, { x: b.pos.x + nx * correction, y: b.pos.y + ny * correction }, b.mode === "carry");
+			commitPos(state, tally, a, clampPosition(state, a, { x: a.pos.x - nx * correction, y: a.pos.y - ny * correction }, a.mode === "carry", tally));
+			commitPos(state, tally, b, clampPosition(state, b, { x: b.pos.x + nx * correction, y: b.pos.y + ny * correction }, b.mode === "carry", tally));
 			const closing = (a.vel.x - b.vel.x) * nx + (a.vel.y - b.vel.y) * ny;
 			if (closing > 0) {
 				a.vel = { x: a.vel.x - nx * closing / 2, y: a.vel.y - ny * closing / 2 };
@@ -512,7 +599,10 @@ const separateBodies = (state: MatchState, active: PlayerLive[]): void => {
 
 const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runningClock: boolean): void => {
 	const carrierId = state.ball.kind === "held" ? state.ball.by : null;
-	const starts = active.map(p => ({ ...p.pos }));
+	// Positions are replaced, never mutated in place, so the start of the step is the object itself.
+	const starts = active.map(p => p.pos);
+	const tally = tallyCinder(state);
+	const clearance = BODY_DIAMETER_M + AVOID_MARGIN_M;
 	for (const p of active) {
 		if (p.transition) {
 			const r = p.transition === "entering" && !atGate(state, p) ? state.rs.pitchRadiusM + 0.9
@@ -523,6 +613,7 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 				p.target = band.phase === "handoff" ? p.pos : vecOf({ r: state.rs.ringRadiusM + 0.5, bearing: polarOf(p.pos).bearing });
 			}
 		}
+		const curR = radiusOf(p.pos);
 		// Airborne (6.5). A leap is a commitment: the athlete carries the velocity he
 		// left the floor with, steers nothing, and lands owing a beat. Everything below
 		// this -- the targets, the yielding, the acceleration -- is a body pushing on a
@@ -533,16 +624,16 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 			// a stoppage would hold him there for as long as the stoppage lasted, and a
 			// restart that waits for a player who is never going to land never comes.
 			if (!runningClock || state.t >= p.air.fromT + p.air.durationSec) {
-				delete p.air;
+				p.air = undefined;
 				// Coming down for a whistle is not a landing and is not charged for as one.
 				if (runningClock) p.rootedUntilT = state.t + LEAP_ROOT_SEC;
-				else delete p.rootedUntilT;
+				else p.rootedUntilT = undefined;
 			} else {
-				p.pos = clampPosition(state, p, { x: p.pos.x + p.vel.x * dt, y: p.pos.y + p.vel.y * dt }, p.mode === "carry");
+				commitPos(state, tally, p, clampPosition(state, p, { x: p.pos.x + p.vel.x * dt, y: p.pos.y + p.vel.y * dt }, p.mode === "carry", tally, curR));
 				continue;
 			}
 		}
-		const inRing = radiusOf(p.pos) <= state.rs.ringRadiusM;
+		const inRing = curR <= state.rs.ringRadiusM;
 		let vmax = vmaxOf(p);
 		if (p.isWarden && inRing) vmax = Math.min(vmax, ringCap(p));
 		if (carrierId === p.id) vmax *= CARRY_SPEED_MULT;
@@ -550,7 +641,7 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 		const amax = amaxOf(p) * (runningClock && p.rootedUntilT !== undefined && state.t < p.rootedUntilT ? ROOTED_ACCEL : 1);
 		let desired: Vec2 = { x: 0, y: 0 };
 		if (p.target) {
-			const target = routeTarget(state, p, p.target);
+			const target = routeTarget(state, p, p.target, curR, tally);
 			const dx = target.x - p.pos.x;
 			const dy = target.y - p.pos.y;
 			const d = hypot(dx, dy);
@@ -565,14 +656,14 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 		const ux = speed > 1e-9 ? desired.x / speed : 0;
 		const uy = speed > 1e-9 ? desired.y / speed : 0;
 		const targetDist = p.target ? dist(p.pos, p.target) : 0;
-		const clearance = BODY_DIAMETER_M + AVOID_MARGIN_M;
+		const reading = speed > 0.2 && p.target !== null;
 		let steer = 0;
 		for (const other of active) {
 			if (other.id === p.id) continue;
 			const rx = other.pos.x - p.pos.x;
 			const ry = other.pos.y - p.pos.y;
 			const d = hypot(rx, ry);
-			if (speed > 0.2 && p.target) {
+			if (reading) {
 				const ahead = rx * ux + ry * uy;
 				const vx = other.vel.x - desired.x;
 				const vy = other.vel.y - desired.y;
@@ -610,7 +701,7 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 		desired.y += ux * steer;
 		// Line awareness: a runner brakes into a line he cannot cross instead of hitting the clamp at speed.
 		if (!p.transition) {
-			const r = radiusOf(p.pos);
+			const r = curR;
 			if (r > 1e-6) {
 				const nx = p.pos.x / r;
 				const ny = p.pos.y / r;
@@ -622,7 +713,7 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 						desired.y -= (radial - cap) * ny;
 					}
 				} else if (radial < 0) {
-					const minR = cinderClosed(state, p) ? Math.max(innerRadius(state, p), state.rs.cinderRadiusM + 0.05) : innerRadius(state, p);
+					const minR = cinderClosed(state, p, curR, tally) ? Math.max(innerRadius(state, p, curR), state.rs.cinderRadiusM + 0.05) : innerRadius(state, p, curR);
 					const cap = Math.sqrt(2 * amax * Math.max(0, r - minR));
 					if (-radial > cap) {
 						desired.x += (-radial - cap) * nx;
@@ -644,7 +735,7 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 		// Only a carrier driving in crosses an over-occupied line (the foul is ruled when the ball is played);
 		// chasers wait at the line like everyone else (6.3).
 		const rushed = p.mode === "carry";
-		const clamped = clampPosition(state, p, proposed, rushed);
+		const clamped = clampPosition(state, p, proposed, rushed, tally, curR);
 		const moved = dist(p.pos, clamped);
 		if (moved < dist(p.pos, proposed) - 1e-9) {
 			// Clamped: kill the radial component so the player slides along the line.
@@ -652,21 +743,24 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 			const radial = (p.vel.x * clamped.x + p.vel.y * clamped.y) / r;
 			p.vel = { x: p.vel.x - (radial * clamped.x) / r, y: p.vel.y - (radial * clamped.y) / r };
 		}
-		p.pos = clamped;
+		commitPos(state, tally, p, clamped);
 	}
-	separateBodies(state, active.filter(p => radiusOf(p.pos) <= state.rs.pitchRadiusM));
+	const onFloor: PlayerLive[] = [];
+	for (const p of active) if (radiusOf(p.pos) <= state.rs.pitchRadiusM) onFloor.push(p);
+	separateBodies(state, onFloor, tally);
 	for (let i = 0; i < active.length; i++) {
 		const p = active[i]!;
 		const moved = dist(starts[i]!, p.pos);
 		const speed = moved / dt;
+		const endR = radiusOf(p.pos);
 		p.line.distanceM += moved;
 		if (runningClock && p.onPitch) {
 			p.line.secondsPlayed += dt;
 			p.secsPlayedMatch += dt;
-			p.line.zoneSec[zoneOf(radiusOf(p.pos), state.rs.zones)] += dt;
+			p.line.zoneSec[zoneOf(endR, state.rs.zones)] += dt;
 		}
 		p.fatigue = accrueMovement(p.fatigue, dt, speed, p.attrs);
-		if (runningClock && p.onPitch && p.isWarden && radiusOf(p.pos) <= state.rs.ringRadiusM) {
+		if (runningClock && p.onPitch && p.isWarden && endR <= state.rs.ringRadiusM) {
 			// Orbit load as the TDD defines it (12.2): estimated from the heading log while the Warden is in the Ring.
 			const dh = Math.abs(signedDelta(p.lastHeading, state.heading));
 			p.line.secondsAsWarden += dt;
@@ -677,19 +771,20 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 		}
 		p.lastHeading = state.heading;
 		p.lastBearing = polarOf(p.pos).bearing;
+		if (p.transition === undefined) continue;
 		const team = state.teams[p.side];
-		if (p.transition === "entering" && radiusOf(p.pos) <= state.rs.pitchRadiusM - GATE_CLEARANCE_M) {
+		if (p.transition === "entering" && endR <= state.rs.pitchRadiusM - GATE_CLEARANCE_M) {
 			p.onPitch = true;
 			if (!team.onPitch.includes(p.id)) team.onPitch.push(p.id);
 			team.bench = team.bench.filter(id => id !== p.id);
-			delete p.transition;
+			p.transition = undefined;
 			p.mode = "formation";
 			p.target = null;
-		} else if (p.transition === "leaving" && radiusOf(p.pos) >= state.rs.pitchRadiusM + GATE_CLEARANCE_M) {
+		} else if (p.transition === "leaving" && endR >= state.rs.pitchRadiusM + GATE_CLEARANCE_M) {
 			p.onPitch = false;
 			team.onPitch = team.onPitch.filter(id => id !== p.id);
-			if (radiusOf(p.pos) >= state.rs.pitchRadiusM + 0.7) {
-				delete p.transition;
+			if (endR >= state.rs.pitchRadiusM + 0.7) {
+				p.transition = undefined;
 				p.mode = "off";
 				p.target = null;
 				p.vel = { x: 0, y: 0 };
@@ -701,8 +796,14 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 /** One motion step per simulation tick; a longer dt (none in the loop today) is split into DT-sized steps rather than integrated coarsely. */
 export const integrateMovement = (state: MatchState, dt: number, options: { runningClock?: boolean } = {}): void => {
 	if (!(dt > 0)) return;
-	const active = [...state.players.values()].filter(p => p.onPitch || p.transition !== undefined);
-	const hasTransitions = active.some(p => p.transition !== undefined);
+	const active: PlayerLive[] = [];
+	let hasTransitions = false;
+	for (const p of state.players.values()) {
+		if (p.onPitch || p.transition !== undefined) {
+			active.push(p);
+			if (p.transition !== undefined) hasTransitions = true;
+		}
+	}
 	const count = Math.max(1, Math.ceil(dt / DT - 1e-9));
 	for (let i = 0; i < count; i++) integrateStep(state, dt / count, hasTransitions ? active.filter(p => p.onPitch || p.transition !== undefined) : active, options.runningClock !== false);
 	for (const p of state.players.values()) if (!p.onPitch && !p.transition) p.fatigue = recoverBench(p.fatigue, dt, p.attrs);
@@ -713,8 +814,8 @@ export const placeAt = (p: PlayerLive, r: number, bearing: number): void => {
 	p.pos = vecOf({ r, bearing: wrapDeg(bearing) });
 	p.vel = { x: 0, y: 0 };
 	// A restart puts every athlete on the floor: nobody is left mid-leap across a whistle.
-	delete p.air;
-	delete p.rootedUntilT;
+	p.air = undefined;
+	p.rootedUntilT = undefined;
 	p.target = null;
 	p.lastBearing = wrapDeg(bearing);
 };

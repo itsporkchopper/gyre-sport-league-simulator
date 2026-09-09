@@ -76,9 +76,46 @@ export interface SkinOptions {
 	soft?: { cls: TissueClass; weight: number };
 }
 
+/**
+ * The pieces of one body that share a material, drawn as one mesh.
+ *
+ * Every piece used to be its own mesh: twenty-six on the trunk and limbs alone, each
+ * a draw call in the camera pass and another in the shadow pass, each its own two
+ * buffer uploads and its own matrix, on every athlete on the floor. Nothing about a
+ * forearm and a thigh in the same skin tone needs them drawn separately -- they only
+ * have to write their vertices into different rows of the same buffer. Pieces enrol
+ * as they are built, and `commit` lays them end to end, one mesh per material. A
+ * piece threaded before the commit keeps what it wrote; the commit carries it over.
+ */
+export class SkinBatch {
+	private pending = new Map<T.Material, Skin[]>();
+	readonly meshes: T.Mesh[] = [];
+	constructor(private readonly parent: T.Object3D) {}
+	/** @internal */
+	enrol(skin: Skin, material: T.Material): void {
+		let list = this.pending.get(material);
+		if (!list) this.pending.set(material, list = []);
+		list.push(skin);
+	}
+	commit(): void {
+		for (const [material, skins] of this.pending) this.meshes.push(Skin.build(skins, material, this.parent));
+		this.pending.clear();
+	}
+}
+
 export class Skin {
-	readonly mesh: T.Mesh;
+	/** The mesh this piece is drawn by; shared with the rest of its batch, if it has one. */
+	mesh!: T.Mesh;
 	readonly soft: SkinOptions["soft"];
+	/** Where the vertices go: this piece's own arrays until it is built, then rows of
+	 * its mesh's. `base` is the first float of this piece within them. */
+	private positions: Float32Array;
+	private normals: Float32Array;
+	private base = 0;
+	private geometry: T.BufferGeometry | null = null;
+	private readonly uv: Float32Array | null;
+	private readonly indices: number[];
+	private readonly castShadow: boolean;
 	/** How much of the flesh each ring carries: none at either end, where the piece is
 	 * joined to whatever is next to it, and all of it through the belly of the tube. */
 	private readonly belly: Float32Array;
@@ -93,11 +130,24 @@ export class Skin {
 	private readonly restNormal: Float32Array;
 	/** How loose each ring is, one per profile entry. */
 	private readonly loose: Float32Array;
+	/**
+	 * Where each ring was threaded on the last `update`, three floats per ring, and how
+	 * far its surface reaches from there. `bounds` is the whole athlete, declared once
+	 * for the culler; a finger is not the whole athlete, and the dent pass that culled
+	 * colliders against it tested every vertex of every piece against every capsule of
+	 * every neighbour. The dent pass culls against these instead: the piece as a whole
+	 * first, then ring by ring.
+	 */
+	private readonly ringCentre: Float32Array;
+	private readonly ringReach: Float32Array;
+	/** The widest each ring's profile reaches before any swell, once. */
+	private readonly ringRadius: Float32Array;
+	private readonly tight = new T.Sphere();
 	private readonly point = new T.Vector3();
 	private readonly quat = new T.Quaternion();
 	private readonly scratch = new T.Vector3();
 
-	constructor(options: SkinOptions, material: T.Material, parent: T.Object3D) {
+	constructor(options: SkinOptions, material: T.Material, parent: T.Object3D, batch?: SkinBatch) {
 		const { profile, radial } = options;
 		const from = options.from ?? 0, to = options.to ?? Math.PI * 2;
 		const closed = to - from >= Math.PI * 2 - 1e-6;
@@ -118,6 +168,8 @@ export class Skin {
 		const uv = closed ? null : new Float32Array(side * 2);
 		const flatten = (k: number) => profile[k]![2] ?? options.flatten ?? 1;
 		this.loose = new Float32Array(profile.length);
+		this.ringCentre = new Float32Array(profile.length * 3);
+		this.ringReach = new Float32Array(profile.length);
 		if (options.drape) {
 			const [held, edge, share = 1] = options.drape;
 			for (let k = 0; k < profile.length; k++) {
@@ -125,8 +177,10 @@ export class Skin {
 				this.loose[k] = u * u * (3 - 2 * u) * share;
 			}
 		}
+		this.ringRadius = new Float32Array(profile.length);
 		for (let k = 0; k < profile.length; k++) {
 			const r = profile[k]![1], f = flatten(k);
+			this.ringRadius[k] = r * Math.max(1, f);
 			// Central differences along the profile give the meridian tangent; the ends take
 			// the one-sided difference, so a hem and a cuff are shaded like the rest of it.
 			const below = Math.max(0, k - 1), above = Math.min(profile.length - 1, k + 1);
@@ -154,48 +208,100 @@ export class Skin {
 				indices.push(side, next, j, side + 1, top * across + j, top * across + next);
 			}
 		}
-		const geometry = new T.BufferGeometry();
-		geometry.setAttribute("position", new T.BufferAttribute(new Float32Array(this.rest.length), 3));
-		geometry.setAttribute("normal", new T.BufferAttribute(new Float32Array(this.restNormal.length), 3));
-		if (uv) geometry.setAttribute("uv", new T.BufferAttribute(uv, 2));
-		geometry.setIndex(indices);
-		geometry.boundingSphere = this.bounds = new T.Sphere(new T.Vector3(0, 1, 0), options.bounds ?? 1.6);
-		this.mesh = new T.Mesh(geometry, material);
+		this.positions = new Float32Array(this.rest.length); this.normals = new Float32Array(this.restNormal.length);
+		this.uv = uv; this.indices = indices;
+		this.bounds = new T.Sphere(new T.Vector3(0, 1, 0), options.bounds ?? 1.6);
 		// A printed number is a transparent panel: casting a solid shadow off one is the
 		// number appearing on the floor beside the athlete.
-		this.mesh.castShadow = !material.transparent; this.mesh.receiveShadow = true;
-		this.mesh.frustumCulled = false;
-		parent.add(this.mesh);
+		this.castShadow = !material.transparent;
+		if (batch) batch.enrol(this, material); else Skin.build([this], material, parent);
+	}
+
+	/** @internal One geometry with `skins` laid end to end, and the mesh that draws it. */
+	static build(skins: readonly Skin[], material: T.Material, parent: T.Object3D): T.Mesh {
+		let vertices = 0, textured = false;
+		for (const skin of skins) { vertices += skin.positions.length / 3; textured ||= skin.uv !== null; }
+		const positions = new Float32Array(vertices * 3), normals = new Float32Array(vertices * 3);
+		const uv = textured ? new Float32Array(vertices * 2) : null;
+		const indices: number[] = [];
+		let base = 0, radius = 0;
+		for (const skin of skins) {
+			const count = skin.positions.length / 3;
+			positions.set(skin.positions, base * 3); normals.set(skin.normals, base * 3);
+			if (uv && skin.uv) uv.set(skin.uv, base * 2);
+			for (const index of skin.indices) indices.push(index + base);
+			skin.positions = positions; skin.normals = normals; skin.base = base * 3;
+			radius = Math.max(radius, skin.bounds.radius);
+			base += count;
+		}
+		const geometry = new T.BufferGeometry();
+		geometry.setAttribute("position", new T.BufferAttribute(positions, 3));
+		geometry.setAttribute("normal", new T.BufferAttribute(normals, 3));
+		if (uv) geometry.setAttribute("uv", new T.BufferAttribute(uv, 2));
+		geometry.setIndex(indices);
+		geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 1, 0), radius);
+		const mesh = new T.Mesh(geometry, material);
+		mesh.castShadow = skins[0]!.castShadow; mesh.receiveShadow = true;
+		mesh.frustumCulled = false;
+		for (const skin of skins) { skin.mesh = mesh; skin.geometry = geometry; }
+		parent.add(mesh);
+		return mesh;
+	}
+
+	/** The buffers changed under the mesh; the next frame uploads them. */
+	private touch(): void {
+		if (!this.geometry) return;
+		(this.geometry.attributes.position as T.BufferAttribute).needsUpdate = true;
+		(this.geometry.attributes.normal as T.BufferAttribute).needsUpdate = true;
 	}
 
 	/** `drape` is where the loose edge of this piece is being carried, in the athlete's
 	 * own frame; rings take it in proportion to how loose they are. */
 	update(curve: Curve, drape?: T.Vector3) {
-		const position = this.mesh.geometry.attributes.position as T.BufferAttribute;
-		const normal = this.mesh.geometry.attributes.normal as T.BufferAttribute;
-		const out = position.array as Float32Array, normals = normal.array as Float32Array;
+		const out = this.positions, normals = this.normals, off = this.base;
+		let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity, reach = 0;
 		for (let k = 0; k < this.rings.length; k++) {
 			curve.at(this.rings[k]![0], this.point, this.quat);
 			if (drape && this.loose[k]) this.point.addScaledVector(drape, this.loose[k]!);
 			const swell = curve.swell ? curve.swell(this.rings[k]![0]) : 1;
+			const { x: px, y: py, z: pz } = this.point;
+			this.ringCentre[k * 3] = px; this.ringCentre[k * 3 + 1] = py; this.ringCentre[k * 3 + 2] = pz;
+			const ringReach = this.ringRadius[k]! * swell;
+			this.ringReach[k] = ringReach; if (ringReach > reach) reach = ringReach;
+			if (px < minX) minX = px; if (px > maxX) maxX = px; if (py < minY) minY = py; if (py > maxY) maxY = py; if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+			// The rotation is `Vector3.applyQuaternion`, written out: the same arithmetic in
+			// the same order, so the vertices are the ones it produced, without a method call
+			// and a scratch vector for every one of them. This loop is every vertex of every
+			// piece of every athlete, every frame.
+			const { x: qx, y: qy, z: qz, w: qw } = this.quat;
+			const rest = this.rest, restNormal = this.restNormal, base = k * this.across;
 			for (let j = 0; j < this.across; j++) {
-				const at = (k * this.across + j) * 3;
-				this.scratch.set(this.rest[at]! * swell, 0, this.rest[at + 2]! * swell).applyQuaternion(this.quat);
-				out[at] = this.point.x + this.scratch.x; out[at + 1] = this.point.y + this.scratch.y; out[at + 2] = this.point.z + this.scratch.z;
-				this.scratch.set(this.restNormal[at]!, this.restNormal[at + 1]!, this.restNormal[at + 2]!).applyQuaternion(this.quat);
-				normals[at] = this.scratch.x; normals[at + 1] = this.scratch.y; normals[at + 2] = this.scratch.z;
+				const local = (base + j) * 3, at = off + local;
+				const vx = rest[local]! * swell, vz = rest[local + 2]! * swell;
+				let tx = 2 * (qy * vz), ty = 2 * (qz * vx - qx * vz), tz = 2 * (-qy * vx);
+				out[at] = px + vx + qw * tx + qy * tz - qz * ty;
+				out[at + 1] = py + qw * ty + qz * tx - qx * tz;
+				out[at + 2] = pz + vz + qw * tz + qx * ty - qy * tx;
+				const nx = restNormal[local]!, ny = restNormal[local + 1]!, nz = restNormal[local + 2]!;
+				tx = 2 * (qy * nz - qz * ny); ty = 2 * (qz * nx - qx * nz); tz = 2 * (qx * ny - qy * nx);
+				normals[at] = nx + qw * tx + qy * tz - qz * ty;
+				normals[at + 1] = ny + qw * ty + qz * tx - qx * tz;
+				normals[at + 2] = nz + qw * tz + qx * ty - qy * tx;
 			}
 		}
+		this.tight.center.set((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2);
+		this.tight.radius = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) / 2 + reach;
 		if (this.capped) {
 			const side = this.rings.length * this.across;
 			for (const [index, ring] of [[side, 0], [side + 1, this.rings.length - 1]] as const) {
 				curve.at(this.rings[ring]![0], this.point, this.quat);
-				out[index * 3] = this.point.x; out[index * 3 + 1] = this.point.y; out[index * 3 + 2] = this.point.z;
+				const at = off + index * 3;
+				out[at] = this.point.x; out[at + 1] = this.point.y; out[at + 2] = this.point.z;
 				this.scratch.set(0, index === side ? -1 : 1, 0).applyQuaternion(this.quat);
-				normals[index * 3] = this.scratch.x; normals[index * 3 + 1] = this.scratch.y; normals[index * 3 + 2] = this.scratch.z;
+				normals[at] = this.scratch.x; normals[at + 1] = this.scratch.y; normals[at + 2] = this.scratch.z;
 			}
 		}
-		position.needsUpdate = true; normal.needsUpdate = true;
+		this.touch();
 	}
 
 	/** The soft pass, after `update`: carry the flesh, then press the surface out of
@@ -204,24 +310,49 @@ export class Skin {
 	 * the buffer `update` wrote is the buffer that is drawn. */
 	deform(colliders: readonly Collider[], tissue: T.Vector3 | null): void {
 		const flesh = tissue && tissue.lengthSq() > 0 ? tissue : null;
-		const near: Collider[] = [];
+		// The flesh moves the surface before anything presses on it, so it widens what
+		// a collider has to reach; the band does too.
+		const slack = SKIN_GIVE + (flesh ? flesh.length() : 0);
+		// The piece as a whole first: a collider that cannot reach this piece is dropped
+		// before a single vertex is visited.
+		const near = this.near, nearBounds = this.nearBounds;
+		near.length = 0;
 		for (const collider of colliders) {
-			boundsOf(collider, this.reach);
-			if (this.reach.r === Number.POSITIVE_INFINITY || this.reach.c.distanceTo(this.bounds.center) < this.reach.r + this.bounds.radius) near.push(collider);
+			const b = boundsOf(collider, nearBounds[near.length] ??= { c: new T.Vector3(), r: 0 });
+			if (b.r === Number.POSITIVE_INFINITY || b.c.distanceTo(this.tight.center) < b.r + this.tight.radius + slack) near.push(collider);
 		}
 		if (!flesh && near.length === 0) return;
-		const position = this.mesh.geometry.attributes.position as T.BufferAttribute;
-		const normal = this.mesh.geometry.attributes.normal as T.BufferAttribute;
-		const out = position.array as Float32Array, normals = normal.array as Float32Array;
+		const out = this.positions, normals = this.normals, off = this.base;
 		const side = this.rings.length * this.across;
+		const ringNear = this.ringNear;
 		for (let k = 0; k < this.rings.length; k++) {
 			const carry = flesh ? this.belly[k]! : 0;
-			for (let j = 0; j < this.across; j++) this.vertex((k * this.across + j) * 3, carry, flesh, near, out, normals);
+			// Then ring by ring: only what can reach this ring is tested against its vertices.
+			ringNear.length = 0;
+			if (near.length) {
+				const cx = this.ringCentre[k * 3]!, cy = this.ringCentre[k * 3 + 1]!, cz = this.ringCentre[k * 3 + 2]!, rr = this.ringReach[k]! + slack;
+				for (let i = 0; i < near.length; i++) {
+					const b = nearBounds[i]!;
+					if (b.r === Number.POSITIVE_INFINITY || Math.hypot(b.c.x - cx, b.c.y - cy, b.c.z - cz) < b.r + rr) ringNear.push(near[i]!);
+				}
+			}
+			if (ringNear.length === 0) {
+				// Nothing presses on this ring: the flesh alone, which is a shift of every vertex.
+				if (flesh && carry > 0) for (let j = 0; j < this.across; j++) {
+					const at = off + (k * this.across + j) * 3;
+					out[at] = out[at]! + flesh.x * carry; out[at + 1] = out[at + 1]! + flesh.y * carry; out[at + 2] = out[at + 2]! + flesh.z * carry;
+				}
+				continue;
+			}
+			for (let j = 0; j < this.across; j++) this.vertex(off + (k * this.across + j) * 3, carry, flesh, ringNear, out, normals);
 		}
-		if (this.capped) { this.vertex(side * 3, 0, null, near, out, normals); this.vertex((side + 1) * 3, 0, null, near, out, normals); }
-		position.needsUpdate = true; normal.needsUpdate = true;
+		if (this.capped && near.length) { this.vertex(off + side * 3, 0, null, near, out, normals); this.vertex(off + (side + 1) * 3, 0, null, near, out, normals); }
+		this.touch();
 	}
-	private readonly reach = { c: new T.Vector3(), r: 0 };
+	/** Scratch for `deform`, kept: the pass runs on every piece of every athlete every frame. */
+	private readonly near: Collider[] = [];
+	private readonly nearBounds: { c: T.Vector3; r: number }[] = [];
+	private readonly ringNear: Collider[] = [];
 	private readonly push = new T.Vector3();
 	private vertex(at: number, carry: number, flesh: T.Vector3 | null, near: readonly Collider[], out: Float32Array, normals: Float32Array): void {
 		this.point.set(out[at]!, out[at + 1]!, out[at + 2]!);

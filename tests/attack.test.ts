@@ -4,12 +4,12 @@ import { Rng } from "../src/rng/Rng";
 import { fixtureRequest } from "./fixtures/teams";
 import { snapshotOf } from "../src/engine/live";
 import { resolveRuleset } from "../src/engine/ruleset";
-import { PASS_MAX_M, STRIP_RANGE } from "../src/engine/positional/constants";
+import { BREAK_SEC, PASS_MAX_M, STRIP_RANGE } from "../src/engine/positional/constants";
 import { createLiveMatch } from "../src/engine/engine";
 import { SET_FADE_SEC, SHIELD_RISE_SEC } from "../src/engine/positional/play";
 import { placeAt } from "../src/engine/positional/movement";
 import { createMatchState } from "../src/engine/positional/setup";
-import { player, type MatchState, type PlayerLive } from "../src/engine/positional/state";
+import { player, vecOf, type MatchState, type PlayerLive } from "../src/engine/positional/state";
 
 // The attacking vocabulary the presentation reads, the mirror of `defence.test.ts`.
 // Before it a carrier being pressed, a carrier set and reading the Window and every
@@ -44,6 +44,14 @@ const hold = (state: MatchState, c: PlayerLive): void => {
 };
 
 const actor = (state: MatchState, p: PlayerLive) => snapshotOf(state).players.find((x) => x.id === p.id)!;
+
+/** A receiver on a route: the point he is running, and when he committed to it. `snapshotOf`
+ * never calls `assignTargets`, so the scene owns both outright. */
+const routed = (p: PlayerLive, state: MatchState, r: number, bearing: number, sinceT: number): void => {
+	p.mode = "formation";
+	p.target = vecOf({ r, bearing });
+	p.cut = { deg: 0, evalT: state.t, sinceT };
+};
 
 /** Away's Runner carries at 9 m on the axis, everyone else well away from him. */
 const carrying = () => {
@@ -122,19 +130,59 @@ describe("the carrier", () => {
 });
 
 describe("the carrier's teammates", () => {
-	it("show for the ball on their points, and cut for it on the move", () => {
+	it("shows for the ball on the point he chose, however fast he is going", () => {
+		// The word used to be the gait: this receiver at three metres a second published
+		// `cut` and the same receiver a frame later, having stopped, published `show`.
 		const { state, carrier } = carrying();
 		const receiver = slotOf(state, "away", "S1");
 		placeAt(receiver, 10, 30);
-		receiver.mode = "formation";
+		routed(receiver, state, 10, 30, state.t - BREAK_SEC * 2);
 		const show = actor(state, receiver);
 		expect(show.action).toBe("show");
 		expect(show.engage?.at).toEqual(carrier.pos);
 		expect(show.engage!.weight).toBe(1);
 		receiver.vel = { x: 3, y: 1 };
+		expect(actor(state, receiver).action, "moving is not breaking").toBe("show");
+		expect(actor(state, receiver).engage).toEqual(show.engage);
+	});
+
+	it("and cuts for the length of a break he has just committed to, standing or running", () => {
+		const { state, carrier } = carrying();
+		const receiver = slotOf(state, "away", "S1");
+		placeAt(receiver, 10, 30);
+		routed(receiver, state, 10, 42, state.t);
 		const cut = actor(state, receiver);
 		expect(cut.action).toBe("cut");
-		expect(cut.engage).toEqual(show.engage);
+		expect(cut.engage, "the same engagement either way").toEqual({ at: { ...carrier.pos }, weight: 1 });
+		receiver.vel = { x: 4, y: 0 };
+		expect(actor(state, receiver).action, "standing at the start of one is still a break").toBe("cut");
+	});
+
+	it("and shows again once the break is made, whether or not he got there", () => {
+		const { state } = carrying();
+		const receiver = slotOf(state, "away", "S1");
+		placeAt(receiver, 10, 30);
+		receiver.vel = { x: 4, y: 0 };
+		routed(receiver, state, 10, 42, state.t - BREAK_SEC * 1.5);
+		expect(actor(state, receiver).action).toBe("show");
+		// And exactly at the edge, so nothing hangs on the tick the window closes on.
+		receiver.cut = { deg: 0, evalT: state.t, sinceT: state.t - BREAK_SEC };
+		expect(actor(state, receiver).action).toBe("show");
+	});
+
+	it("a formation running to meet the Window is not a formation of cuts", () => {
+		// The accordion (10.2): the rush moves every point at once, so every attacker is
+		// metres from his target on the same frame. None of them chose anything, so none of
+		// them is cutting -- which is the whole reason the word is keyed on the commitment
+		// and not on the gap.
+		const { state } = carrying();
+		const slots = ["S1", "S2", "P1", "P2", "A"] as const;
+		for (const slot of slots) {
+			const p = slotOf(state, "away", slot);
+			routed(p, state, 13, 200, state.t - BREAK_SEC * 3);
+			p.vel = { x: 5, y: 1 };
+		}
+		for (const slot of slots) expect(actor(state, slotOf(state, "away", slot)).action, slot).not.toBe("cut");
 	});
 
 	it("does not show beyond a pass, and fades in over the last metres of range", () => {

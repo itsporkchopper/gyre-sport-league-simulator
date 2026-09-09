@@ -40,6 +40,12 @@ const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: S
 			vel: { x: 0, y: 0 },
 			target: null,
 			mode: "off",
+			// The optional keys are present from birth and cleared by assignment, never
+			// deleted: a delete drops the object into V8's dictionary mode and every
+			// property read on that athlete for the rest of the match pays for it.
+			transition: undefined,
+			air: undefined,
+			rootedUntilT: undefined,
 			attrs: a,
 			fatigue: 0,
 			orbitLoadRevs: 0,
@@ -59,6 +65,7 @@ const buildTeam = (state: Pick<MatchState, "players">, input: TeamInput, side: S
 			cut: null,
 			duty: null,
 			stripT: -Infinity,
+			turnedT: -Infinity,
 		};
 		state.players.set(p.playerId, live);
 	}

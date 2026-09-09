@@ -26,12 +26,13 @@ const actions: Record<PlayerAction, Clip> = {
  mark: { label: "Mark", action: "mark", speed: 0, duration: 4, description: "A shelf marker arriving on his man, two metres ahead. The engagement rises over the first second and holds: the hips sink, the base widens, the trunk comes over the feet and the hands come up where they can play a ball. Before it, this athlete stood like a bystander." },
  close: { label: "Close out", action: "close", speed: 0, duration: 4, description: "The Pivot closing the carrier, a stride and a half ahead and to the right. The set arms go up and wide, the arm on the ball's side higher: a hand between the ball and the Keep." },
  press: { label: "Press", action: "press", speed: 0, duration: 4, description: "Inside a stride of the carrier, where the engine charges the strip hazard. The near hand keeps going for the ball at the carrier's chest and coming back, short of it; the other holds the guard." },
+ turned: { label: "Turned", action: "turned", speed: 3, duration: 4, description: "A marker whose man has broken past him and got away: he is recovering, so the clip runs at a jog. The body is the mark's exactly -- the same stand-off, the same stance, the same eyes on the man -- because the engine changed only what it calls him, and it calls him this for a beat after the gap opened rather than for as long as the gap is open. Sweep the speed: nothing switches." },
  guard: { label: "Warden set", action: "guard", speed: 0, duration: 4, description: "The Warden set on the axis with the shooter in the cone: the deepest crouch and the widest base in the rig, both arms up and wide, palms open, where the shot comes at the chest." },
  strip: { label: "Strip", action: "strip", speed: 0, duration: .35, description: "The ball taken off a carrier at arm's length. The engine's own gather brings it into the hands; this is the body that went and got it -- the lunge into the carrier's space, and the pull-in. Both ends are the carry." },
  shield: { label: "Shield", action: "shield", speed: 0, duration: 4, description: "The carrier with a presser inside a stride of him, ahead and to the right. The ball goes to the far hip, the back turns to the presser so the body is between him and the ball, the base widens and sinks, and the free arm is a bent guard across the front -- a straight arm would be a foul (7.3). The eyes are past the presser, on the pass." },
  set: { label: "Set", action: "set", speed: 0, duration: 4, description: "A carrier the engine has decided to hold: he is waiting for the Window, nine metres ahead. The ball comes up cocked at the throwing shoulder with both hands on it, the feet stagger toward the Keep with the weight on the back foot, the throwing shoulder closes, and the eyes leave the hands for the Window." },
  show: { label: "Show", action: "show", speed: 0, duration: 4, description: "A receiver on his point while a teammate carries, four metres ahead and to the left. Both hands come up open in front of the chest to the carrier, the trunk squares up to him and the eyes are on him: a target, which is what a receiver is. Before this he stood exactly as a bystander stands." },
- cut: { label: "Cut", action: "cut", speed: 4, duration: 4, description: "The same receiver running his route. The stride is the stride; the hand on the carrier's side goes up over it, open, and the other arm keeps the gait. The engine changes the word with the pace and the rig reads neither, so sweep the speed: nothing switches." },
+ cut: { label: "Cut", action: "cut", speed: 4, duration: 4, description: "The same receiver running his route. The stride is the stride; the hand on the carrier's side goes up over it, open, and the other arm keeps the gait. The engine changes the word when he breaks for a new point, not when he crosses a speed, and the rig reads the pace rather than the word -- which is why sweeping the speed still switches nothing." },
 };
 /** A slide is not a run: past about a metre and a half a second an athlete stops
  * sliding and turns to run, so the slide clips are shown at speeds a slide has. */
@@ -111,12 +112,12 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
  // stance and the stance itself are both on the sheet. The man is where the engine
  // would put him: a mark at the stand-off, a carrier a stride and a half off for the
  // close, inside a stride for the press, the shooter well out on the axis for the Warden.
- if (["mark", "close", "press", "guard"].includes(clip.action)) {
+ if (["mark", "close", "press", "guard", "turned"].includes(clip.action)) {
   const at = clip.action === "mark" ? new Vector3(0, 0, -2.2) : clip.action === "close" ? new Vector3(.6, 0, -2.0)
-   : clip.action === "press" ? new Vector3(.25, 0, -.95) : new Vector3(0, 0, -6);
+   : clip.action === "press" ? new Vector3(.25, 0, -.95) : clip.action === "turned" ? new Vector3(0, 0, -2.9) : new Vector3(0, 0, -6);
   input.engage = { at, weight: M.smoothstep(time, 0, 1.0) };
-  // The ball is on the man for all but the mark, where it is with a carrier off to the side.
-  ball = clip.action === "mark" ? new Vector3(-3, 1.7, -1.5) : at.clone().setY(1.7);
+  // The ball is on the man for all but the mark and the turn, where it is with a carrier off to the side.
+  ball = clip.action === "mark" || clip.action === "turned" ? new Vector3(-3, 1.7, -1.5) : at.clone().setY(1.7);
   input.lookAt = ball;
  }
  // The attack the engine names. The shield and the set hold the ball; the show and the
@@ -191,7 +192,7 @@ export function keyframes(id:string,speed:number,player=""):{label:string;time:n
  if(["pass","wallPass","shot","jab","lob","releaseRecover"].includes(id)) return [{label:"Release",time:0},{label:"Follow-through",time:.12},{label:"Recover",time:.25},{label:"Ready",time:.35}];
  if(id==="block") return [{label:"Contact",time:0},{label:"Recoil",time:.1},{label:"Ready",time:.25}];
  if(id==="strip") return [{label:"Taken",time:0},{label:"Lunge",time:.10},{label:"Pull-in",time:.22},{label:"Carry",time:.35}];
- if(["mark","close","press","guard","shield","set","show"].includes(id)) return [{label:"Arriving",time:.4},{label:"Set",time:1.2},{label:"Holding",time:3}];
+ if(["mark","close","press","guard","turned","shield","set","show"].includes(id)) return [{label:"Arriving",time:.4},{label:"Set",time:1.2},{label:"Holding",time:3}];
  if(id==="contest"||id==="contestRun") return [{label:"Reads it",time:.26},{label:"Reaching",time:.40},{label:"At the ball",time:.50},{label:"Gone",time:.62},{label:"Ready",time:.75}];
  if(speed<.01) return [{label:"Neutral",time:0}];
  const {stride,duty,run}=gaitProfile(speed), period=stride/speed;

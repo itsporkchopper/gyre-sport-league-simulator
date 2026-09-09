@@ -32,6 +32,7 @@ import {
 	MARK_MISMATCH_COST,
 	MARK_STANDOFF,
 } from "./constants";
+import type { ArcChoice } from "./spacing";
 import { dist, otherSide, player, polarOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
 import { openness } from "./values";
 
@@ -77,10 +78,12 @@ const separation = (marker: Vec2 | null, at: Vec2): number => {
 /**
  * The target a marked shooter runs to: the formation target or a cut of
  * CUT_DEG either way along the arc, valued by points, openness at the time
- * he believes the cone arrives, and separation from his marker.
+ * he believes the cone arrives, and separation from his marker. The answer
+ * carries whether the hysteresis kept the point he was already running, which
+ * is the difference between a break and a stride.
  */
-export const chooseCut = (i: CutInput): Polar => {
-	if (!i.marker) return i.formation;
+export const chooseCut = (i: CutInput): ArcChoice => {
+	if (!i.marker) return { at: i.formation, held: false };
 	const timingError = (CUT_EARLY_SEC * (centerOf("windowTiming", "S") - i.windowTiming)) / 100;
 	const pts = i.formation.r > i.rs.cinderRadiusM ? 2 : 1;
 	const value = (p: Polar, bonus: number): number => {
@@ -105,9 +108,9 @@ export const chooseCut = (i: CutInput): Polar => {
 	}
 	if (i.current) {
 		const held = candidates.find((c) => Math.abs(c.bearing - i.current!.bearing) < 1e-6 && Math.abs(c.r - i.current!.r) < 1e-6);
-		if (held && bestValue - value(held, held === candidates[0] ? 0 : i.exploitBonus) <= CUT_HYSTERESIS) return held;
+		if (held && bestValue - value(held, held === candidates[0] ? 0 : i.exploitBonus) <= CUT_HYSTERESIS) return { at: held, held: true };
 	}
-	return best;
+	return { at: best, held: false };
 };
 
 /** Defensive slots that mark a man, and the attacking slots they choose among. */

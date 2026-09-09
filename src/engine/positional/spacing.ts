@@ -31,6 +31,19 @@ import {
 import { dist, vecOf, type Vec2 } from "./state";
 import { laneClearsKeep } from "./values";
 
+/**
+ * A chosen point along the arc, and whether it is the one the athlete was already
+ * running. The hysteresis below is the only thing that knows, and it used to throw the
+ * answer away: `movement.ts` then stamped a fresh instant on every evaluation, so the
+ * record said when a point was last reconsidered and not when it was last committed to,
+ * and the presentation had nothing to tell a break from a stride (`live.ts`).
+ */
+export interface ArcChoice {
+	at: Polar;
+	/** True when the hysteresis kept the current point: nothing was committed here. */
+	held: boolean;
+}
+
 export interface SpacingInput {
 	formation: Polar;
 	/** The point currently being run, if any: kept unless another is clearly better. */
@@ -98,7 +111,7 @@ export const spacingCandidates = (formation: Polar, tolDeg: number, dir: Rotatio
 	}));
 
 /** The point an off-ball attacker runs to; ties fall to the formation point, then the earlier candidate. */
-export const chooseSpacing = (i: SpacingInput): Polar => {
+export const chooseSpacing = (i: SpacingInput): ArcChoice => {
 	const candidates = spacingCandidates(i.formation, clamp(i.tolDeg, 0, 90), i.dir);
 	let best = candidates[0]!;
 	let bestValue = spacingScore(i, best.p, best.delta);
@@ -112,7 +125,7 @@ export const chooseSpacing = (i: SpacingInput): Polar => {
 	}
 	if (i.current) {
 		const held = candidates.find((c) => Math.abs(c.p.bearing - i.current!.bearing) < 1e-6 && Math.abs(c.p.r - i.current!.r) < 1e-6);
-		if (held && bestValue - spacingScore(i, held.p, held.delta) <= SPACING_HYSTERESIS) return held.p;
+		if (held && bestValue - spacingScore(i, held.p, held.delta) <= SPACING_HYSTERESIS) return { at: held.p, held: true };
 	}
-	return best.p;
+	return { at: best.p, held: false };
 };

@@ -132,7 +132,7 @@ export const constrainFlight = (s: MatchState): void => {
 		b.arriveT = hit.t;
 		b.contactSurface = hit.kind;
 		if (hit.overCoping) b.overCoping = true;
-		else delete b.overCoping;
+		else b.overCoping = undefined;
 		b.trajectory = [...b.trajectory.slice(0, i), trajectorySegment(seg.from, hit.pos, seg.startT, hit.t, seg.startHeight, hit.height, seg.gravity)];
 		return;
 	}

@@ -4,7 +4,7 @@ import { gaitProfile, leapFoot, phaseOffset, postureOf, sampleFoot, separationOf
 import { carryFrame, carrySide } from "./carry";
 export { phaseOffset } from "./gait";
 import type { PlayerAction } from "../../../src/engine/live";
-import type { Stance, StanceLayer } from "./stance";
+import { stanceOf, type Stance, type StanceLayer } from "./stance";
 import { isRelease, type ActionLayers } from "./actions";
 
 /** The skeletal solve for one athlete, in athlete-local space.
@@ -617,7 +617,7 @@ export function solvePose(input: PoseInput): Pose {
 	const engaged = input.engage?.weight ?? 0;
 	const layer = (action: Stance) => input.stances
 		? input.stances.find(s => s.action === action)
-		: (input.action === action || action === "show" && input.action === "cut") && input.engage
+		: stanceOf(input.action) === action && input.engage
 			? { action, weight: engaged, at: input.engage.at } : undefined;
 	const weight = (action: Stance) => layer(action)?.weight ?? 0;
 	const stanceTarget = (action: Stance) => layer(action)?.at;

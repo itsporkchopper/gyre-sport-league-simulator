@@ -102,6 +102,19 @@ export class RenderPipeline {
 	private fxaa: ShaderPass | null = null;
 	private grade: ShaderPass | null = null;
 	private output = new OutputPass();
+	/**
+	 * The inset's own target and its blit. The inset used to be drawn straight to the
+	 * canvas so that it came out tone-mapped like the composited picture behind it,
+	 * and Three does suspend tone mapping inside a render target: so every material in
+	 * the scene alternated between the two states each frame the inset was on air,
+	 * had its program parameters re-derived twice a frame, and on the first replay
+	 * package of the match linked a second variant of every program at once, which
+	 * was a stall of a fifth of a second in the middle of the replay it was opening.
+	 * The inset is drawn into a target of its own like the main picture, and tone
+	 * mapped by the same OutputPass on its way to the canvas.
+	 */
+	private insetTarget: T.WebGLRenderTarget | null = null;
+	private insetOutput = new OutputPass();
 	private width = 1;
 	private height = 1;
 	private slowFrames = 0;
@@ -214,12 +227,25 @@ export class RenderPipeline {
 		const width = Math.max(1, Math.round(rect.width)), height = Math.max(1, Math.round(rect.height));
 		const x = Math.round(rect.x), y = Math.round(rect.y);
 		if (x + width <= 0 || y + height <= 0 || x >= this.width || y >= this.height) return;
-		// WebGL counts from the bottom of the canvas; the layout counts from the top.
 		const bottom = this.height - y - height;
+		const composited = this.current !== "plain" && !!this.composer;
+		if (composited) {
+			// Into a target, so the materials stay in the state the main chain left them in.
+			const ratio = this.renderer.getPixelRatio();
+			const bufferWidth = Math.max(1, Math.round(width * ratio)), bufferHeight = Math.max(1, Math.round(height * ratio));
+			const target = this.insetTarget ??= new T.WebGLRenderTarget(bufferWidth, bufferHeight, { type: T.HalfFloatType, colorSpace: T.LinearSRGBColorSpace, samples: 0 });
+			if (target.width !== bufferWidth || target.height !== bufferHeight) target.setSize(bufferWidth, bufferHeight);
+			this.renderer.setRenderTarget(target);
+			this.renderer.render(this.scene, camera);
+			this.renderer.setRenderTarget(null);
+		}
 		this.renderer.setViewport(x, bottom, width, height);
 		this.renderer.setScissor(x, bottom, width, height);
 		this.renderer.setScissorTest(true);
-		this.renderer.render(this.scene, camera);
+		if (composited) {
+			this.insetOutput.renderToScreen = true;
+			this.insetOutput.render(this.renderer, null as unknown as T.WebGLRenderTarget, this.insetTarget!, 0, false);
+		} else this.renderer.render(this.scene, camera);
 		this.renderer.setScissorTest(false);
 		this.renderer.setViewport(0, 0, this.width, this.height);
 		this.renderer.setScissor(0, 0, this.width, this.height);
@@ -247,6 +273,7 @@ export class RenderPipeline {
 	dispose() {
 		this.bloom?.dispose(); this.fxaa?.dispose(); this.grade?.dispose();
 		this.output.dispose(); this.renderPass.dispose(); this.composer?.dispose();
+		this.insetOutput.dispose(); this.insetTarget?.dispose(); this.insetTarget = null;
 		this.composer = null;
 	}
 }

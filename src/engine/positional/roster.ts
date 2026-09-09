@@ -100,7 +100,7 @@ const advanceSub = (state: MatchState, sink: EventSink, side: Side, rng: Rng, ho
 	if (sub.phase === "walking") {
 		const holding = (state.ball.kind === "held" && state.ball.by === out.id) || (state.ball.kind === "flight" && state.ball.intended === out.id);
 		if (holding || out.mode === "carry") {
-			if (out.mode === "gate") { out.mode = "formation"; delete out.transition; }
+			if (out.mode === "gate") { out.mode = "formation"; out.transition = undefined; }
 			return;
 		}
 		if (!out.transition && out.onPitch) startGateTransition(state, out, "leaving");

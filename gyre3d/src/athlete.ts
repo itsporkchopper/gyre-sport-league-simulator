@@ -35,6 +35,13 @@ export class Athlete implements SoftBody {
  }
  update(p: MatchSnapshot["players"][number], snapshot: MatchSnapshot & { motion?: MotionSample }, selected: boolean, numbers: boolean, crowd?: CrowdInput) {
   this.root.visible = p.visible;
+  // A hidden subtree still has every matrix in it recomputed by the scene each render;
+  // forty pieces of an athlete nobody can see, twice a frame with the inset open.
+  this.root.matrixWorldAutoUpdate = p.visible;
+  // An athlete on the bench is not drawn, so nothing is solved for one: the pose is a
+  // closed-form reading of the frame and the soft pass skips hidden bodies, so the
+  // first frame back on the floor is solved whole, with nothing to catch up on.
+  if (!p.visible) { this.ballShift = null; return; }
   const motion = snapshot.motion?.[p.id];
   const facing = motion?.facing ?? p.facing;
   this.root.position.set(...toWorld(p.pos, 0)); this.root.rotation.y = -facing * Math.PI / 180;
