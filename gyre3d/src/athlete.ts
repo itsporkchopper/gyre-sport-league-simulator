@@ -7,9 +7,18 @@ import type { MotionSample } from "./rig/motion";
 import { localStances } from "./rig/stance";
 import { localActions } from "./rig/actions";
 import { PlayerModel } from "./rig/model";
+import type { Squad } from "./rig/squad";
 import type { Kit } from "./kit";
 import type { CrowdInput } from "./soft/crowd";
 import type { SoftBody, SoftFrame } from "./soft/world";
+
+/**
+ * The layer the athletes' picking proxies live on. The body itself is drawn by the
+ * squad's shared meshes, which hang off the scene and not off the athlete, so a click
+ * has nothing under the athlete's root to hit; the proxy is a capsule the camera never
+ * renders -- no camera looks at this layer -- and the raycaster looks only at it.
+ */
+export const PICK_LAYER = 1;
 
 export class Athlete implements SoftBody {
  root = new T.Group();
@@ -25,8 +34,10 @@ export class Athlete implements SoftBody {
  get visible(): boolean { return this.root.visible; }
  get pose() { return this.model.pose; }
  deform(soft: SoftFrame) { this.model.deform(soft); }
- constructor(readonly id: string, kit: Kit, number: number) {
-  this.model = new PlayerModel(kit, number); this.root.add(this.model.root);
+ constructor(readonly id: string, kit: Kit, number: number, squad?: Squad) {
+  this.model = new PlayerModel(kit, number, squad); this.root.add(this.model.root);
+  const proxy = new T.Mesh(new T.CylinderGeometry(.42, .42, 2.0, 8), new T.MeshBasicMaterial());
+  proxy.position.y = 1; proxy.layers.set(PICK_LAYER); this.root.add(proxy);
   // The floating number is the club's, not the side's: two salmon-and-blue sprites
   // told a viewer which end the athlete defended and nothing about who they play for.
   this.number = label(String(number), kit.label, .95); this.number.position.y = 2.22; this.root.add(this.number);
@@ -41,7 +52,7 @@ export class Athlete implements SoftBody {
   // An athlete on the bench is not drawn, so nothing is solved for one: the pose is a
   // closed-form reading of the frame and the soft pass skips hidden bodies, so the
   // first frame back on the floor is solved whole, with nothing to catch up on.
-  if (!p.visible) { this.ballShift = null; return; }
+  if (!p.visible) { this.ballShift = null; this.model.collapse(); return; }
   const motion = snapshot.motion?.[p.id];
   const facing = motion?.facing ?? p.facing;
   this.root.position.set(...toWorld(p.pos, 0)); this.root.rotation.y = -facing * Math.PI / 180;

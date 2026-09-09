@@ -46,10 +46,19 @@ const stanceSpan = (run: number, posture: Posture) => {
  return Math.min(STEP_REACH / Math.max(.05, lead), stepLimit(run) / Math.max(.05, 1 - lead));
 };
 
-export const phaseOffset = (id: string) => {
+const hashOf = (id: string) => {
  let hash = 2166136261;
  for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
  return (hash >>> 0) / 4294967296;
+};
+/** The hashes, once per string. A pose solve asks for a dozen traits of the same
+ * athlete on every frame, and hashing the id character by character each time was a
+ * measurable slice of the frame for a value that never changes. */
+const hashes = new Map<string, number>();
+export const phaseOffset = (id: string) => {
+ let hash = hashes.get(id);
+ if (hash === undefined) { hash = hashOf(id); hashes.set(id, hash); }
+ return hash;
 };
 /** A second, independent hash of the same id. `phaseOffset` is spoken for by the gait,
  * and reusing it would tie how an athlete is built to where they happen to be in a
@@ -95,8 +104,19 @@ const FOOT_CLEARANCE = .11;
  * that far, and the gait degrades into a very fast shuffle instead of into a split. */
 const SLIDE_STEP = .52;
 
-/** Full strides, not steps. Values are authoring choices guided by locomotion references. */
+/** The last profile asked for, by its inputs. A pose solve asks for the same
+ * athlete's profile many times over -- every foot sample recomputes it -- and the
+ * inputs hold for the whole solve, so the second and later asks are answered from the
+ * first. Callers read the profile and never write to it. */
+let lastSpeed = Number.NaN, lastSideways = Number.NaN, lastBackward = Number.NaN;
+let lastProfile: ReturnType<typeof computeGaitProfile> | null = null;
 export function gaitProfile(speed: number, posture: Posture = ALIGNED) {
+ if (lastProfile && speed === lastSpeed && posture.sideways === lastSideways && posture.backward === lastBackward) return lastProfile;
+ lastSpeed = speed; lastSideways = posture.sideways; lastBackward = posture.backward;
+ return lastProfile = computeGaitProfile(speed, posture);
+}
+/** Full strides, not steps. Values are authoring choices guided by locomotion references. */
+function computeGaitProfile(speed: number, posture: Posture) {
  const run = M.smoothstep(speed, 1.8, 2.8);
  const sprint = M.smoothstep(speed, 4, 8);
  // Below a walk the stride goes as the ROOT of the speed, not as the speed. Linear

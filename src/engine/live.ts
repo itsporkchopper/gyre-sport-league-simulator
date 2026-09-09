@@ -5,7 +5,7 @@ import type { BallState, MatchState, PlayerLive, PlayerMode, Vec2 } from "./posi
 import { dist, leapHeightAt, player, polarOf } from "./positional/state";
 import { offsetFromHeading, signedDelta, toPolar, wrapDeg, hypot } from "../geometry/angles";
 import { sampleBall } from "./positional/ballMotion";
-import { BREAK_SEC, MARK_STANDOFF, PASS_MAX_M, STRIP_RANGE, WARDEN_REST_OFFSET_DEG } from "./positional/constants";
+import { ARRIVE_TOL, MARK_STANDOFF, PASS_MAX_M, STEP_LENGTH, STRIP_RANGE, WARDEN_REST_OFFSET_DEG } from "./positional/constants";
 import { PRESS_FADE_M, carrierPlay, ramp } from "./positional/play";
 
 type FlightState = Extract<BallState, { kind: "flight" }>;
@@ -116,17 +116,51 @@ const SHOW_RISE_SEC = 0.35, SHOW_FADE_SEC = 0.35;
  * stood at is taken over a beat, not on the tick the ball changed hands. */
 const DUTY_RISE_SEC = 0.3;
 /** Past this a receiver is running his route rather than standing on it: the word is `cut`, the engagement the same. */
-/** How long after his man got away a marker is still the man who was turned by it, s.
- * The engine rules the instant in one tick (`movement.ts`); the body wears it for a beat,
- * exactly as the thief's snatch outlives the strip. Asking the gap itself every frame
- * instead gives a word a third of whose runs are shorter than the renderer's crossfade. */
-const TURNED_SEC = 0.35;
+/**
+ * How far off the point he is running an athlete has to be to be running to it, m.
+ *
+ * This is the whole of the difference between `show` and `cut`, and between `mark` and
+ * `turned`, and it is deliberately a distance rather than a decision. Neither word names
+ * something the engine chose: an athlete is not told to cut, he is somewhere other than
+ * where he is going, and a marker is not told he has been beaten, his man is going
+ * somewhere and he is not with him. Both fall out of positions the tick already
+ * resolved, which is why they last exactly as long as the thing they describe and stop
+ * when it stops -- where the speed threshold they replace changed twice a stride and
+ * meant nothing either time.
+ *
+ * A stride past the tolerance the integrator stops inside (ARRIVE_TOL): nearer than
+ * this he is on his point, and shuffling along the arc under the Keep's rotation is not
+ * a break.
+ */
+const BREAK_M = ARRIVE_TOL + STEP_LENGTH;
+/** Daylight past the stand-off before a marker whose man is breaking, and losing ground to
+ * him, is a marker who has been turned by it, m: a whole body's width. Inside it he is
+ * still marking, however fast his man is going. */
+const TURNED_M = 0.7;
 /** How long after a strip the snatch is still what the thief's body is doing, s. The
  * gather the engine starts at the same instant is a quarter of a second; this outlives
  * it by the pull-in. */
 const STRIP_WINDOW_SEC = 0.35;
 
 /** The carrier's play this tick, if the ball is held (`play.ts`): resolved state, read once per snapshot. */
+/** Whether an athlete is somewhere other than the point he is running to. */
+const offPoint = (p: PlayerLive): boolean => p.target !== null && dist(p.pos, p.target) > BREAK_M;
+
+/**
+ * How fast the gap between two athletes is opening, m/s: negative while it closes.
+ *
+ * This is what separates a marker who has been turned from one who has not arrived yet.
+ * By position alone the two are the same picture -- a body a stride too far from his man
+ * -- and the difference between them is not a fact anybody recorded, it is which way the
+ * distance is going. A defender closing is still marking however far out he is; a
+ * defender being left is not, however close he started.
+ */
+const rangeRate = (a: PlayerLive, b: PlayerLive): number => {
+	const dx = b.pos.x - a.pos.x, dy = b.pos.y - a.pos.y;
+	const d = hypot(dx, dy);
+	return d < 1e-6 ? 0 : ((b.vel.x - a.vel.x) * dx + (b.vel.y - a.vel.y) * dy) / d;
+};
+
 const playOf = (s: MatchState): ReturnType<typeof carrierPlay> | null =>
 	s.ball.kind === "held" ? carrierPlay(s, player(s, s.ball.by)) : null;
 
@@ -183,8 +217,9 @@ const dutyOf = (s: MatchState, p: PlayerLive, play: ReturnType<typeof playOf>): 
 	// The hands come up over the first beat of the possession and down over the beat
 	// after the release, read off the possession record and the flight's own release
 	// time, so nothing on a receiver switches on the frame the ball changes hands.
-	// A break he is still making is a cut; one he has made, or never made, is a show.
-	const breaking = p.cut !== null && s.t - p.cut.sinceT < BREAK_SEC;
+	// Off the point he is running: a receiver getting somewhere is cutting, and one who is
+	// there is showing. Nothing here is a decision the engine took -- only where he is.
+	const breaking = offPoint(p);
 	if (s.ball.kind === "held") {
 		const c = player(s, s.ball.by);
 		if (c.side === p.side) {
@@ -218,9 +253,9 @@ const dutyOf = (s: MatchState, p: PlayerLive, play: ReturnType<typeof playOf>): 
 			// at is taken up over it, not on the tick the ball changed hands.
 			weight *= ramp(s.t - s.possession.startT, 0, DUTY_RISE_SEC);
 			if (weight > 1e-6) {
-				// A marker whose man got away from him wears it for a beat: the same man, the same
+				// His man is going somewhere and he is not with him: the same man, the same
 				// engagement, so nothing on the body moves when the word changes.
-				const turned = p.duty.kind === "mark" && s.t - p.turnedT < TURNED_SEC;
+				const turned = p.duty.kind === "mark" && offPoint(on) && d > MARK_STANDOFF + TURNED_M && rangeRate(p, on) > 0;
 				const action: PlayerAction = p.duty.kind === "warden" ? "guard"
 					: p.duty.kind === "mark" ? (turned ? "turned" : "mark") : "close";
 				return { action, engage: { at: { ...on.pos }, weight } };

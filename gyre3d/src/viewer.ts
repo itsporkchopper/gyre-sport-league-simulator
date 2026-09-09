@@ -2,7 +2,8 @@
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createArena, material, mesh, palette } from "./arena";
-import { Athlete } from "./athlete";
+import { Athlete, PICK_LAYER } from "./athlete";
+import { Squad } from "./rig/squad";
 import { kitFor } from "./kit";
 import { toWorld } from "./playback";
 import { BALL_DIAMETER_M, KEEP_RADIUS_M, KEEP_ROOF_HEIGHT_M } from "../../src/geometry/constants";
@@ -23,6 +24,12 @@ export type { CameraMode, DirectorStyle, ReplayRequest, Shot };
 export type { InsetRect, RenderTier };
 export { RENDER_TIERS, RENDER_TIER_LABELS } from "./render/pipeline";
 const ZERO = new T.Vector3();
+/**
+ * The least wall-clock time between two drawings of the replay inset, ms. Just under a
+ * sixtieth of a second: a sixty-hertz display redraws it every frame, and a faster one
+ * every other frame, which for a package at half speed is still every source frame.
+ */
+const INSET_REDRAW_MS = 15;
 /** Which pass of the frame the scene is being bound for: the live feed, or the replay inset. */
 type BindPass = "live" | "inset";
 /** What the director needs beyond the snapshot: the event history, the replay state and what the host can do. */
@@ -42,6 +49,8 @@ export class Viewer {
 	private arenaId: ArenaId = "foundry";
 	private arenaStatus: HTMLDivElement;
 	private athletes = new Map<string, Athlete>();
+	/** The athletes' shared meshes and skeleton; one per match. See `rig/squad.ts`. */
+	private squad: Squad | null = null;
 	private ball: T.Mesh;
 	private ballMarker: T.Mesh;
 	private trail: T.Line;
@@ -73,6 +82,8 @@ export class Viewer {
 	private insetChase = { heading: Number.NaN };
 	/** Wall-clock seconds since the last live frame, so the inset eases on the same beat. */
 	private frameDt = 0;
+	/** Wall-clock ms at which the inset's picture was last drawn, for its own rate. */
+	private insetDrawnAt = Number.NEGATIVE_INFINITY;
 	/** The replay package on air in the picture-in-picture window; null whenever it is closed. */
 	private inset: (ReplayRequest & { cut: boolean }) | null = null;
 	private insetCamera = new T.PerspectiveCamera(40, 16 / 9, 0.1, 160);
@@ -102,7 +113,12 @@ export class Viewer {
 		// would allocate one that is only ever cleared. FXAA in the chain does the work.
 		this.renderer = new T.WebGLRenderer({ antialias: false, powerPreference: "high-performance", stencil: false });
 		this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
-		this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = T.PCFSoftShadowMap;
+		this.renderer.shadowMap.enabled = true;
+		// PCF, not PCFSoft: in this Three the soft type is deprecated and silently rewritten
+		// to PCF at the first shadow render, so asking for it means every program compiled
+		// before that render -- the warm-up included -- is keyed on a shadow type the frame
+		// never draws with, and is linked a second time, mid-match, when the frame does.
+		this.renderer.shadowMap.type = T.PCFShadowMap;
 		this.renderer.toneMapping = T.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.16;
 		this.renderer.domElement.setAttribute("aria-label", "Live three-dimensional Gyre arena. Select a player using the match center, or drag in orbit camera.");
 		this.renderer.domElement.setAttribute("role", "img");
@@ -136,6 +152,7 @@ export class Viewer {
 			const rect = this.element.getBoundingClientRect();
 			this.ray.setFromCamera(new T.Vector2((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1), this.camera);
 			const roots = [...this.athletes.values()].map(a => a.root).filter(r => r.visible);
+			this.ray.layers.set(PICK_LAYER);
 			const hit = this.ray.intersectObjects(roots, true)[0]; let node = hit?.object;
 			while (node && !node.userData.playerId) node = node.parent ?? undefined;
 			if (node) this.onSelect(node.userData.playerId);
@@ -183,6 +200,7 @@ export class Viewer {
 		this.setArena(normalizeArena(spec.arena));
 		for (const athlete of this.athletes.values()) { this.scene.remove(athlete.root); disposeObject(athlete.root); }
 		this.athletes.clear(); this.trails.live = { points: [], last: -1 }; this.trails.inset = { points: [], last: -1 }; this.trailPass = null; this.selected = null;
+		this.squad?.dispose(); const squad = this.squad = new Squad();
 		this.world.reset("live"); this.world.reset("inset");
 		this.director = new Director(this.director.style); this.pendingCut = true;
 		this.arena.setOccasion(spec.occasion ?? "regular");
@@ -194,9 +212,28 @@ export class Viewer {
 		for (const side of ["home", "away"] as const) {
 			const kit = kitFor(spec.request[side], side);
 			spec.request[side].roster.forEach((p, i) => {
-				const athlete = new Athlete(p.playerId, kit, p.number ?? i + 1); this.athletes.set(p.playerId, athlete); this.scene.add(athlete.root);
+				const athlete = new Athlete(p.playerId, kit, p.number ?? i + 1, squad); this.athletes.set(p.playerId, athlete); this.scene.add(athlete.root);
 			});
 		}
+		squad.commit(); this.scene.add(squad.root);
+		this.warm();
+	}
+	/**
+	 * Link every program the match can ask for before the first frame. The renderer
+	 * compiles a shader the first time something wearing it is drawn, and two things
+	 * are not drawn until the match is under way: the ball trail, which needs a ball in
+	 * flight, and an athlete's number, which needs a selection. Each cost a frame of
+	 * thirty milliseconds when it arrived -- a visible hitch, mid-play, on every match.
+	 * `compile` only sees what is visible, so the trail is shown for the call with a
+	 * stand-in pair of points; a fresh athlete's number and marker are visible until
+	 * their first update, which is why this runs before any frame is bound.
+	 */
+	private warm() {
+		this.trail.geometry.dispose(); this.trail.geometry = new T.BufferGeometry().setFromPoints([new T.Vector3(0, 1, 0), new T.Vector3(0, 1.1, 0)]);
+		this.trail.visible = true;
+		this.pipeline.compile();
+		this.trail.visible = false;
+		this.trailPass = null;
 	}
 	setCamera(mode: CameraMode) {
 		if (mode !== this.mode) this.pendingCut = true;
@@ -334,6 +371,13 @@ export class Viewer {
 	renderInset(snapshot: MatchSnapshot, rect: InsetRect) {
 		const inset = this.inset;
 		if (this.disposed || !inset || rect.width < 1 || rect.height < 1) return;
+		// A replay pass is a second whole frame: every athlete posed and threaded again
+		// and the scene drawn again, shadows included. On a fast display that was the
+		// slow-motion window costing more than the live match at a rate slow motion
+		// cannot use, so the picture is redrawn at no more than about sixty a second
+		// and merely laid over the frame in between. A cut always draws.
+		if (!inset.cut && this.lastTime - this.insetDrawnAt < INSET_REDRAW_MS && this.pipeline.canBlitInset) { this.pipeline.blitInset(rect); return; }
+		this.insetDrawnAt = this.lastTime;
 		this.bind(snapshot, "inset");
 		this.insetCamera.aspect = rect.width / rect.height;
 		this.insetCamera.near = this.camera.near; this.insetCamera.far = this.camera.far;
@@ -343,7 +387,7 @@ export class Viewer {
 	}
 	dispose() {
 		this.disposed = true; this.resize.disconnect(); this.controls.dispose();
-		this.arena.dispose(); this.arenaStatus.remove();
+		this.arena.dispose(); this.arenaStatus.remove(); this.squad?.dispose();
 		this.pipeline.dispose(); this.environment.dispose();
 		disposeObject(this.scene); this.renderer.dispose(); this.renderer.domElement.remove();
 	}

@@ -20,7 +20,7 @@
 
 import { centerOf, type CenterRole } from "../../attributes/centers";
 import { clamp, z50 } from "../../attributes/scale";
-import { bearingFromOffset, offsetFromHeading, signedDelta, wrapDeg, hypot, type Polar } from "../../geometry/angles";
+import { bearingFromOffset, offsetFromHeading, signedDelta, wrapDeg, hypot } from "../../geometry/angles";
 import { timeUntilOpen } from "../../geometry/window";
 import { zoneOf } from "../../geometry/zones";
 import { accrueMovement, accrueOrbit, fatigueEffects, recoverBench } from "../../tactics/fatigue";
@@ -45,7 +45,6 @@ import {
 	LEAP_ROOT_SEC,
 	ANCHOR_LEAD_DEG,
 	ARRIVE_TOL,
-	BREAK_SEC,
 	CUT_EVAL_SEC,
 	CUT_TRIGGER_M,
 	DT,
@@ -55,7 +54,6 @@ import {
 	HELP_TRIGGER_M,
 	HOT_MARK_TIGHTEN,
 	MARK_STANDOFF,
-	TURNED_M,
 	CARRY_SPEED_MULT,
 	COLLAR_CLEARANCE,
 	RING_SPEED_BASE,
@@ -74,7 +72,7 @@ import {
 } from "./constants";
 import { interceptPoint, reachOf } from "../physics/reach";
 import { believedPosition, chooseCut, markerOf } from "./marks";
-import { chooseSpacing, type ArcChoice } from "./spacing";
+import { chooseSpacing } from "./spacing";
 import { dist, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
 
 const atGate = (state: MatchState, p: PlayerLive): boolean =>
@@ -209,45 +207,6 @@ const helperFor = (state: MatchState, side: Side): PlayerLive | null => {
 	return state.t - team.helpSinceT >= react ? helper : null;
 };
 
-/**
- * The record of the point an attacker is running, and of when he committed to it.
- *
- * A point the hysteresis kept is not a commitment, and neither is a re-pick he is
- * already standing on: a break is somewhere to go. Nor is the first point he is ever
- * given -- taking up a formation is not breaking off one, and counting it as a break
- * had every marker on the pitch turned by the tick the teams were placed. Everything
- * else about the record is what it was, so the choice itself is untouched: only the
- * instant beside it is now the instant he broke rather than the instant he last
- * looked. Read by `live.ts` alone.
- */
-const commit = (p: PlayerLive, formation: Polar, chosen: ArcChoice, t: number): { deg: number; evalT: number; sinceT: number } => {
-	const deg = signedDelta(formation.bearing, chosen.at.bearing);
-	const at = vecOf({ r: formation.r, bearing: wrapDeg(formation.bearing + deg) });
-	const broke = p.cut !== null && !chosen.held && dist(p.pos, at) > ARRIVE_TOL;
-	return { deg, evalT: t, sinceT: broke ? t : p.cut?.sinceT ?? Number.NEGATIVE_INFINITY };
-};
-
-/**
- * Whose man got away from him, and when.
- *
- * A marker's duty says who he is on; this says the instant his man's break opened past
- * a body's width of the stand-off. Nothing in the engine decides on it -- like `duty`
- * and `stripT` it exists so the presentation can hold a word for the span of the thing
- * it names, instead of re-deciding it every frame off a gap that jitters around the
- * stand-off by more than the threshold does. It runs after both sides are settled, so
- * that neither side's answer depends on which of them happens to have the ball.
- */
-const stampTurns = (state: MatchState): void => {
-	for (const side of ["home", "away"] as const)
-		for (const id of state.teams[side].onPitch) {
-			const d = player(state, id);
-			if (d.duty?.kind !== "mark") continue;
-			const on = player(state, d.duty.on);
-			if (!on.onPitch || !on.cut || state.t - on.cut.sinceT >= BREAK_SEC) continue;
-			if (dist(d.pos, on.pos) > MARK_STANDOFF + TURNED_M) d.turnedT = state.t;
-		}
-};
-
 /** Assign targets to every on-pitch player for this tick. */
 export const assignTargets = (state: MatchState): void => {
 	const possSide = state.possession.side;
@@ -351,7 +310,7 @@ export const assignTargets = (state: MatchState): void => {
 								tolDeg: ft.tolDeg ?? 15,
 								exploitBonus: myMarker && team.exploitSlot !== null && myMarker.slot === team.exploitSlot ? EXPLOIT_CUT_BONUS : 0,
 							});
-							p.cut = commit(p, formation, chosen, state.t);
+							p.cut = { deg: signedDelta(formation.bearing, chosen.bearing), evalT: state.t };
 						}
 						p.target = vecOf({ r: formation.r, bearing: wrapDeg(formation.bearing + p.cut.deg) });
 						continue;
@@ -374,7 +333,7 @@ export const assignTargets = (state: MatchState): void => {
 						vision: p.attrs.vision,
 						role: slot[0] as CenterRole,
 					});
-					p.cut = commit(p, formation, chosen, state.t);
+					p.cut = { deg: signedDelta(formation.bearing, chosen.bearing), evalT: state.t };
 				}
 				p.target = vecOf({ r: formation.r, bearing: wrapDeg(formation.bearing + p.cut.deg) });
 				continue;
@@ -464,7 +423,6 @@ export const assignTargets = (state: MatchState): void => {
 			p.target = targetVec(state, side, ft, team.holdHeading, true);
 		}
 	}
-	stampTurns(state);
 };
 
 /**

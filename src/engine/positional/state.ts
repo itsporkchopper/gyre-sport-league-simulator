@@ -65,13 +65,8 @@ export interface PlayerLive {
 	secsPlayedMatch: number;
 	/** A defending Warden reacquiring after the attack switched bands (10.3) blocks worse until this instant. */
 	reacquireUntilT: number;
-	/** The point along his arc an attacker is running, as a signed offset from his formation
-	 * target: a marked shooter's cut on the rush, everyone else's spacing. `evalT` is when the
-	 * offset was last re-evaluated, which is every cadence beat whether or not anything moved;
-	 * `sinceT` is when he last committed to a new one, which is when he broke for it. The two
-	 * were one number, and the presentation had to read a break off the athlete's instantaneous
-	 * speed for want of the second. Read by `live.ts` alone; nothing in the engine decides on it. */
-	cut: { deg: number; evalT: number; sinceT: number } | null;
+	/** The point along his arc an attacker is running, as a signed offset from his formation target, and when it was last re-evaluated: a marked shooter's cut on the rush, everyone else's spacing. */
+	cut: { deg: number; evalT: number } | null;
 	/** What this defender is doing off the ball this tick and to whom, as `assignTargets`
 	 * resolved it: shadowing a mark, closing the carrier, helping onto him, or the Warden
 	 * on the axis. Null for an attacker, a chaser, a carrier and anyone the tick gave no
@@ -83,14 +78,6 @@ export interface PlayerLive {
 	 * The engine rules a strip in one tick; the body that made it is drawn over the
 	 * window after. Minus infinity until it happens. */
 	stripT: number;
-	/** When this marker's man last got away from him: the instant a live break opened the
-	 * gap past a body's width of the stand-off. Minus infinity until it happens, and read
-	 * over a window after it exactly as `stripT` is, because the alternative -- asking the
-	 * gap itself, every frame -- gives a word that dies inside the renderer's own crossfade
-	 * a third of the time. Nothing in the engine decides on it. Distinct from
-	 * `MatchIntel.beaten`, which counts outcomes the coach acts on; this is a body, for a
-	 * beat. */
-	turnedT: number;
 }
 
 /** A defender's off-ball duty: what, and the id of the man it is on. */

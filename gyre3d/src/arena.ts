@@ -17,6 +17,19 @@ export function floorRing(parent: T.Object3D, inner: number, outer: number, mat:
 	const node = mesh(new T.RingGeometry(inner, outer, 160, 1, start, length), mat, parent, [0, y, 0]);
 	node.rotation.x = -Math.PI / 2; node.castShadow = false; return node;
 }
+/**
+ * Several flat rings in one material as one mesh. The court's markings were a mesh
+ * apiece -- the Verge alone is seventy-two dashes -- and every one of them was a
+ * draw call in the camera pass, a matrix and a set of uniforms, for paint that never
+ * moves. Each ring is laid flat at its own height and they are merged where they lie.
+ */
+export function floorRings(parent: T.Object3D, rings: readonly { inner: number; outer: number; y?: number; start?: number; length?: number }[], mat: T.Material) {
+	const pieces = rings.map(({ inner, outer, y = 0.015, start = 0, length = Math.PI * 2 }) =>
+		new T.RingGeometry(inner, outer, 160, 1, start, length).rotateX(-Math.PI / 2).translate(0, y, 0));
+	const merged = mergeGeometries(pieces)!;
+	for (const piece of pieces) piece.dispose();
+	const node = mesh(merged, mat, parent); node.castShadow = false; return node;
+}
 export function textTexture(text: string, color: string, size = 128) {
 	const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = 256;
 	const ctx = canvas.getContext("2d")!;
@@ -98,15 +111,21 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full", arenaI
 	mesh(new T.CylinderGeometry(G.PITCH_RADIUS_M, G.PITCH_RADIUS_M, 0.12, 160), material(city ? 0x203c50 : cosmic ? 0x505965 : 0x29515a, {
 		roughness: 0.5, roughnessMap: courtRoughness(), bumpMap: courtBump(), bumpScale: 0.06, envMapIntensity: 0.9,
 	}), arena, [0, -0.065, 0]);
-	if (!outdoor) for (let r = 3; r < 18; r += 3) floorRing(arena, r, r + 1.5, material(0x2b545c, { roughness: 0.52, roughnessMap: courtRoughness(), envMapIntensity: 0.9 }));
+	if (!outdoor) floorRings(arena, [3, 6, 9, 12, 15].map(r => ({ inner: r, outer: r + 1.5 })), material(0x2b545c, { roughness: 0.52, roughnessMap: courtRoughness(), envMapIntensity: 0.9 }));
 	floorRing(arena, 0, G.COLLAR_RADIUS_M, material(0x864d47), 0.024);
 	// Crosshatching is confined to the forbidden Collar, not the playable Ring.
+	const stripes: T.BufferGeometry[] = [];
 	for (let x = -1.2; x <= 1.2; x += 0.3) {
 		const half = Math.sqrt(G.COLLAR_RADIUS_M ** 2 - x * x);
-		const stripe = mesh(new T.PlaneGeometry(0.028, half * 2), material(0xc58776), arena, [x, 0.028, 0]); stripe.rotation.x = -Math.PI / 2;
+		stripes.push(new T.PlaneGeometry(0.028, half * 2).rotateX(-Math.PI / 2).translate(x, 0.028, 0));
 	}
-	for (const r of [G.COLLAR_RADIUS_M, G.RING_RADIUS_M, G.CINDER_RADIUS_M]) floorRing(arena, r - 0.04, r + 0.04, chalk, 0.032);
-	for (let i = 0; i < 72; i++) floorRing(arena, G.VERGE_RADIUS_M - 0.04, G.VERGE_RADIUS_M + 0.04, chalk, 0.032, i * Math.PI / 36, Math.PI / 60);
+	mesh(mergeGeometries(stripes)!, material(0xc58776), arena).castShadow = false;
+	for (const stripe of stripes) stripe.dispose();
+	// The chalk is one mesh: the three circles and the seventy-two dashes of the Verge.
+	floorRings(arena, [
+		...[G.COLLAR_RADIUS_M, G.RING_RADIUS_M, G.CINDER_RADIUS_M].map(r => ({ inner: r - 0.04, outer: r + 0.04, y: 0.032 })),
+		...Array.from({ length: 72 }, (_, i) => ({ inner: G.VERGE_RADIUS_M - 0.04, outer: G.VERGE_RADIUS_M + 0.04, y: 0.032, start: i * Math.PI / 36, length: Math.PI / 60 })),
+	], chalk);
 	// Coping is continuous; gates are colored arcs, never holes in the wall.
 	const wall = mesh(new T.CylinderGeometry(18.16, 18.16, G.COPING_HEIGHT_M, 160, 1, true), material(outdoor ? 0x274361 : 0x46636a, { side: T.DoubleSide }), arena, [0, G.COPING_HEIGHT_M / 2, 0]);
 	wall.castShadow = false;
@@ -143,11 +162,12 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full", arenaI
 		{ rows: 7, radius: 20, step: 1.15, rise: 0.65, base: 0.2 },
 		...(full ? [{ rows: 9, radius: 29.4, step: 1.35, rise: 0.92, base: 8.4 }] : []),
 	];
+	// Two materials, so two meshes: the alternating rows are one ring each of them.
 	const riser = (odd: boolean) => material(odd ? 0x2b3f49 : 0x354a53, { roughnessMap: concreteRoughness(), roughness: 0.94 });
-	for (const tier of TIERS) for (let row = 0; row < tier.rows; row++) {
+	for (const odd of [false, true]) floorRings(arena, TIERS.flatMap(tier => Array.from({ length: tier.rows }, (_, row) => row).filter(row => (row % 2 === 1) === odd).map(row => {
 		const r = tier.radius + row * tier.step;
-		floorRing(arena, r - tier.step + 0.45, r + 0.45, riser(row % 2 === 1), tier.base + row * tier.rise);
-	}
+		return { inner: r - tier.step + 0.45, outer: r + 0.45, y: tier.base + row * tier.rise };
+	})), riser(odd));
 	// Stadium seating is instanced: thousands of seats share one draw call.
 	const seatCapacity = TIERS.reduce((total, tier) => total + tier.rows * 240, 0);
 	const seats = new T.InstancedMesh(new T.BoxGeometry(0.48, 0.35, 0.5), material(0x809297, { roughness: 0.85 }), seatCapacity);
@@ -335,6 +355,17 @@ export function createArena(scene: T.Scene, detail: ArenaDetail = "full", arenaI
 		mesh(shell, brass, keep);
 	}
 	for (const geometry of geometries) geometry.dispose();
+	// The building stands still. Three recomposes every object's matrices on every
+	// render unless told otherwise, and the venue is a few hundred objects that never
+	// move; only the Keep turns and the guide's cone turns with it. Anything hung on the
+	// arena later -- the postseason decal, loaded scenery -- arrives with the default
+	// and keeps it, so this freezes exactly what was built above and nothing else.
+	arena.updateMatrixWorld(true);
+	for (const child of arena.children) {
+		if (child === keep || child === guide) continue;
+		child.traverse(node => { node.matrixAutoUpdate = false; });
+		child.matrixWorldAutoUpdate = false;
+	}
 	return {
 		root: arena, keep, guide, cone, haloLit, setOccasion,
 		ready: scenery?.ready ?? Promise.resolve(),

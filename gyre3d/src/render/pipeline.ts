@@ -51,18 +51,19 @@ interface TierSpec {
 	/** Device pixel ratio ceiling. Post-processing costs scale with the square of this. */
 	pixelRatio: number;
 	/**
-	 * Shadow map edge, and whether the soft (multi-tap) filter is affordable. A
-	 * machine on a low tier is already struggling, and the shadow pass is a whole
-	 * second rasterisation of the scene: it has to come down with everything else.
+	 * Shadow map edge. A machine on a low tier is already struggling, and the shadow
+	 * pass is a whole second rasterisation of the scene: it has to come down with
+	 * everything else. The filter itself is PCF at every tier: this Three has retired
+	 * the separate soft type and rewrites it to PCF at the first shadow render, and a
+	 * type that changes under the renderer re-keys every program it has compiled.
 	 */
 	shadow: number;
-	softShadows: boolean;
 }
 const TIERS: Record<RenderTier, TierSpec> = {
-	cinematic: { bloom: true, grade: 1, pixelRatio: 2, shadow: 2048, softShadows: true },
-	broadcast: { bloom: true, grade: 1, pixelRatio: 1.5, shadow: 1536, softShadows: true },
-	clean: { bloom: false, grade: 0.75, pixelRatio: 1.25, shadow: 1024, softShadows: false },
-	plain: { bloom: false, grade: 0, pixelRatio: 1, shadow: 512, softShadows: false },
+	cinematic: { bloom: true, grade: 1, pixelRatio: 2, shadow: 2048 },
+	broadcast: { bloom: true, grade: 1, pixelRatio: 1.5, shadow: 1536 },
+	clean: { bloom: false, grade: 0.75, pixelRatio: 1.25, shadow: 1024 },
+	plain: { bloom: false, grade: 0, pixelRatio: 1, shadow: 512 },
 };
 
 /** Frames slower than this count against the current tier. 60 Hz leaves 16.7 ms. */
@@ -164,7 +165,7 @@ export class RenderPipeline {
 		this.current = tier;
 		const spec = TIERS[tier];
 		this.renderer.setPixelRatio(Math.min(devicePixelRatio, spec.pixelRatio));
-		this.renderer.shadowMap.type = spec.softShadows ? T.PCFSoftShadowMap : T.PCFShadowMap;
+		this.renderer.shadowMap.type = T.PCFShadowMap;
 		this.onShadowScale?.(spec.shadow);
 		const composer = this.composer;
 		if (!composer) return;
@@ -198,6 +199,22 @@ export class RenderPipeline {
 		if (this.grade) this.grade.uniforms.uAspect!.value = this.width / this.height;
 	}
 
+	/**
+	 * Link the programs a frame at this tier will use, for everything visible in the
+	 * scene. A material's program is not one program: Three keys it on whether the
+	 * draw lands in a render target -- tone mapping and the output colour space move
+	 * out of the material and into the OutputPass when it does -- so a compile against
+	 * the bare canvas links variants the composited tiers never draw with, and the
+	 * first frame that needs the real ones still stalls to link them. The compile is
+	 * made with the chain's own target bound, which is where every scene draw goes.
+	 */
+	compile() {
+		const composited = this.current !== "plain" && !!this.composer;
+		this.renderer.setRenderTarget(composited ? this.composer!.renderTarget1 : null);
+		this.renderer.compile(this.scene, this.camera);
+		this.renderer.setRenderTarget(null);
+	}
+
 	/** One frame, plus the health bookkeeping that decides the next tier. */
 	render(elapsedSec: number) {
 		if (this.grade && this.animateGrain) this.grade.uniforms.uTime!.value = elapsedSec;
@@ -224,31 +241,62 @@ export class RenderPipeline {
 	 * seconds at a time, and a tier demotion triggered by it would outlast it.
 	 */
 	renderInset(camera: T.PerspectiveCamera, rect: InsetRect) {
-		const width = Math.max(1, Math.round(rect.width)), height = Math.max(1, Math.round(rect.height));
-		const x = Math.round(rect.x), y = Math.round(rect.y);
-		if (x + width <= 0 || y + height <= 0 || x >= this.width || y >= this.height) return;
-		const bottom = this.height - y - height;
+		const box = this.insetBox(rect);
+		if (!box) return;
 		const composited = this.current !== "plain" && !!this.composer;
 		if (composited) {
 			// Into a target, so the materials stay in the state the main chain left them in.
 			const ratio = this.renderer.getPixelRatio();
-			const bufferWidth = Math.max(1, Math.round(width * ratio)), bufferHeight = Math.max(1, Math.round(height * ratio));
+			const bufferWidth = Math.max(1, Math.round(box.width * ratio)), bufferHeight = Math.max(1, Math.round(box.height * ratio));
 			const target = this.insetTarget ??= new T.WebGLRenderTarget(bufferWidth, bufferHeight, { type: T.HalfFloatType, colorSpace: T.LinearSRGBColorSpace, samples: 0 });
 			if (target.width !== bufferWidth || target.height !== bufferHeight) target.setSize(bufferWidth, bufferHeight);
 			this.renderer.setRenderTarget(target);
 			this.renderer.render(this.scene, camera);
 			this.renderer.setRenderTarget(null);
 		}
-		this.renderer.setViewport(x, bottom, width, height);
-		this.renderer.setScissor(x, bottom, width, height);
+		this.clip(box);
+		if (composited) this.blit(); else this.renderer.render(this.scene, camera);
+		this.unclip();
+	}
+
+	/**
+	 * Whether the inset's last picture can be put back on the canvas without drawing
+	 * the scene again. The composited frame repaints the whole canvas every frame, so
+	 * the window has to be laid over it every frame; but the picture in it is a render
+	 * target that outlives the frame, and a replay at half speed has no use for a new
+	 * one at a hundred and twenty a second. The plain tier draws straight to the canvas
+	 * and keeps nothing, so it has nothing to put back and draws every time.
+	 */
+	get canBlitInset(): boolean { return this.current !== "plain" && !!this.composer && !!this.insetTarget; }
+
+	/** Lay the inset's last picture over the frame again, at `rect`, without rendering the scene. */
+	blitInset(rect: InsetRect) {
+		if (!this.canBlitInset) return;
+		const box = this.insetBox(rect);
+		if (!box) return;
+		this.clip(box); this.blit(); this.unclip();
+	}
+
+	/** The inset in GL terms: whole pixels, measured from the bottom, or null when it is entirely off the canvas. */
+	private insetBox(rect: InsetRect): { x: number; bottom: number; width: number; height: number } | null {
+		const width = Math.max(1, Math.round(rect.width)), height = Math.max(1, Math.round(rect.height));
+		const x = Math.round(rect.x), y = Math.round(rect.y);
+		if (x + width <= 0 || y + height <= 0 || x >= this.width || y >= this.height) return null;
+		return { x, bottom: this.height - y - height, width, height };
+	}
+	private clip(box: { x: number; bottom: number; width: number; height: number }) {
+		this.renderer.setViewport(box.x, box.bottom, box.width, box.height);
+		this.renderer.setScissor(box.x, box.bottom, box.width, box.height);
 		this.renderer.setScissorTest(true);
-		if (composited) {
-			this.insetOutput.renderToScreen = true;
-			this.insetOutput.render(this.renderer, null as unknown as T.WebGLRenderTarget, this.insetTarget!, 0, false);
-		} else this.renderer.render(this.scene, camera);
+	}
+	private unclip() {
 		this.renderer.setScissorTest(false);
 		this.renderer.setViewport(0, 0, this.width, this.height);
 		this.renderer.setScissor(0, 0, this.width, this.height);
+	}
+	private blit() {
+		this.insetOutput.renderToScreen = true;
+		this.insetOutput.render(this.renderer, null as unknown as T.WebGLRenderTarget, this.insetTarget!, 0, false);
 	}
 
 	private adapt(frameMs: number) {

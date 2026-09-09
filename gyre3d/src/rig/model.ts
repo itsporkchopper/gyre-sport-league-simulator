@@ -1,11 +1,12 @@
 import { RIG, soleLift } from "./dimensions";
 import * as T from "three";
-import { material, mesh } from "../arena";
+import { material } from "../arena";
 import type { Kit } from "../kit";
 import { SpineCurve, solvePose } from "./pose";
 import type { Pose, PoseInput } from "./pose";
 import { COLLAR, JERSEY, numberPanel, SHORTS } from "./trunk";
-import { girth, Skin, SkinBatch } from "./skin";
+import { girth, Skin } from "./skin";
+import { Squad } from "./squad";
 import { ARM, CUFF, FINGERS, LEG, LimbCurve, PALM, SHORT_LEG, SLEEVE, THUMB, splitOf } from "./limb";
 import { BEARD, BEARD_ARC, HAIRCUTS, HAIR_DRAPE, NECK, SKULL, SKULL_LINE } from "./head";
 import { SHOE, SHOE_LINE, SOLE, SOLE_ARC } from "./foot";
@@ -54,46 +55,10 @@ const complexion = (seed: number, number: number) => {
 /** A bone's share of its own limb, so the rings are spaced evenly across the joint. */
 const LEG_SPLIT = splitOf(RIG.thigh, RIG.shin), ARM_SPLIT = splitOf(RIG.upperArm, RIG.forearm);
 
-/** A shirt number fills the panel it is printed on.
- *
- * The shared text texture draws into a canvas twice as wide as it is tall, so a single
- * digit occupied about a fifth of its width and the panel stretched the empty rest of it
- * across the athlete's back: a third of the size a shirt number is, and a smudge at any
- * distance. And a panel is not square either -- the back one is a third wider than it is
- * tall -- so a square canvas stretched onto it came out with the digits a third too wide
- * and the tracking to match. The glyph is measured and drawn pre-compressed by the
- * panel's own aspect, so what lands on the shirt is the shape the typeface has.
- */
-function numberTexture(number: number, aspect: number, ink: string) {
-	const canvas = document.createElement("canvas");
-	canvas.width = canvas.height = 256;
-	const ctx = canvas.getContext("2d")!;
-	const text = String(number).padStart(2, "0");
-	const face = (size: number) => `600 ${size}px "Avenir Next", sans-serif`;
-	ctx.font = face(200);
-	// Fit the DIGITS to the panel, not the font's em box. A font at 200px draws a figure
-	// about 145 tall and reserves 256 for it, so a number sized against the box came out
-	// three fifths of the panel it was printed on -- a seven-centimetre number on a shirt
-	// whose wearer is a twentieth of the frame, which at any angle off square is a ghost.
-	// Measured, it fills the panel: twelve centimetres, and legible from the far touchline.
-	const box = ctx.measureText(text);
-	const tall = box.actualBoundingBoxAscent + box.actualBoundingBoxDescent;
-	const size = Math.min(200 * .94 * 256 / tall, 200 * (.90 * 256 * aspect) / box.width);
-	ctx.font = face(size);
-	const fitted = ctx.measureText(text);
-	// The ink is the kit's, not a fixed off-white: an away shirt is washed nearly to
-	// chalk, and a pale number on it is a number nobody can read at any distance.
-	ctx.fillStyle = ink; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-	ctx.translate(128, 128 + (fitted.actualBoundingBoxAscent - fitted.actualBoundingBoxDescent) / 2);
-	ctx.scale(1 / aspect, 1);
-	ctx.fillText(text, 0, 0);
-	const texture = new T.CanvasTexture(canvas);
-	texture.colorSpace = T.SRGBColorSpace; texture.anisotropy = 4;
-	return texture;
-}
-
 export class PlayerModel {
-	readonly root = new T.Group();
+	/** A bone, not a group: it is the frame every piece of the body is threaded in, and
+	 * the squad's skeleton carries it into the world. See `squad.ts`. */
+	readonly root = new T.Bone();
 	pose!: Pose;
 	private spine = new SpineCurve();
 	/** One curve per limb, re-solved every frame and shared by everything worn on it. */
@@ -106,10 +71,10 @@ export class PlayerModel {
 	private trunkSkins: Skin[] = [];
 	private legSkins: Skin[][] = [];
 	private armSkins: Skin[][] = [];
-	private head = new T.Group();
+	private head = new T.Bone();
 	private neck: Skin;
 	private throat = new LimbCurve();
-	private shoes: T.Group[] = [];
+	private shoes: T.Bone[] = [];
 	private handSkins: Skin[][] = [];
 	private bands: Skin[] = [];
 	/** Every piece the soft pass can press on, in athlete space, with which foot's
@@ -120,56 +85,67 @@ export class PlayerModel {
 	private legDrive: TissueDrive = { accel: new T.Vector3(), feet: [] };
 	private scratch = new T.Vector3();
 	private scratchQuat = new T.Quaternion();
-	/** Eyes and irises, for the one thing on a body that moves while the body does not. */
-	private eyes: T.Mesh[] = [];
+	/** The eyes' frames, for the one thing on a body that moves while the body does not. */
+	private eyes: T.Bone[] = [];
+	/** Every frame the squad draws this body in, for `collapse`. */
+	private frames: T.Bone[] = [];
+	/** The squad this body is drawn by, and whether it is this body's own. */
+	private readonly squad: Squad;
+	private readonly own: Squad | null;
 	/** The fall of hair, which is the one part of the head that is not rigid on it. */
 	private hair!: Skin;
 	private hairDrape = new T.Vector3();
 	private blinkAt = 0;
 	private blinkEvery = 4;
-	constructor(readonly kit: Kit, readonly number: number) {
+	constructor(readonly kit: Kit, readonly number: number, squad?: Squad) {
 		// Four surfaces, four roughnesses. Skin catches a highlight, a jersey is knitted
 		// cloth and catches almost none, a shoe upper is coated and catches more than
 		// either, and hair is somewhere between skin and cloth. One value for all of them
 		// is one material pretending to be four, and it is most of why a procedural body
-		// reads as plastic however good its silhouette is.
-		const jersey = material(kit.jersey, { roughness: .93 });
-		const shorts = material(kit.shorts, { roughness: .90 });
+		// reads as plastic however good its silhouette is. The materials are the squad's,
+		// shared by every body it draws; what is this body's own -- its tone, its club's
+		// colours -- is a tint on its vertices.
+		this.own = squad ? null : new Squad();
+		const team = this.squad = squad ?? this.own!;
+		const mats = team.materials;
 		const [tone, hairTone] = complexion(kit.seed, number);
-		const skin = material(tone, { roughness: .63 });
-		const sole = material(0xb7bcb9, { roughness: .86 }), shoe = material(0xf1f0e8, { roughness: .52 });
-		const hair = material(hairTone, { roughness: .74 });
 		// A beard is not the hair on the head: it grows in lighter and warmer, and on a
 		// pale athlete with near-black hair the same tone reads as a mask rather than as
 		// a beard. Lifted a fifth of the way to the skin it is growing out of.
-		const beard = material(new T.Color(hairTone).lerp(new T.Color(tone), .22).getHex(), { roughness: .78 });
+		const beardTone = new T.Color(hairTone).lerp(new T.Color(tone), .22);
 		const armband = material(kit.trim, { roughness: .70 });
 		// How heavily this athlete is built. Only the flesh and the kit on it: the bones
 		// are one set of lengths for everybody, because the gait is derived from them.
 		const build = 1 + ((number * 9 + 4) % 11 / 10 - .5) * .13;
 		this.root.add(this.head);
-		// One mesh per material on the body and one per material on the head, rather than
-		// a mesh per piece: see `SkinBatch`. The armbands stay their own, because they are
+		// Every piece goes into the squad's batch, bound to the frame it is threaded in:
+		// the body's for the trunk and limbs, the head's for the skull and the face, a
+		// foot's for each shoe. The armbands stay their own meshes, because they are
 		// shown and hidden with the Warden's chain.
-		const batch = new SkinBatch(this.root), headBatch = new SkinBatch(this.head);
+		const batch = team.batch;
+		const body = team.bone(this.root), skull = team.bone(this.head);
+		this.frames.push(this.root, this.head);
 		// The kit is rings of one curve rather than three solids hung off one origin: see
 		// `trunk.ts` for what the old waist did the moment the shoulders turned.
 		// A number is a panel, and the two panels are different shapes.
+		// The squad prints it: the glyph is drawn to the panel's own aspect, on the squad's one sheet.
 		const printed = (back: boolean) => {
 			const panel = numberPanel(back), rings = girth(panel.profile, build);
-			panel.profile = rings;
+			panel.profile = rings; panel.bone = body;
 			const across = 2 * rings[0]![1] * Math.sin((panel.to! - panel.from!) / 2);
-			return new Skin(panel, new T.MeshBasicMaterial({
-				map: numberTexture(number, across / (rings.at(-1)![0] - rings[0]![0]), kit.ink), transparent: true }), this.root, batch);
+			const skin = new Skin(panel, mats.print, this.root, batch);
+			team.print(skin, number, across / (rings.at(-1)![0] - rings[0]![0]), kit.ink);
+			return skin;
 		};
-		this.trunkSkins.push(new Skin({ profile: girth(SHORTS, build), radial: 26, flatten: .66, soft: { cls: "soft", weight: .35 } }, shorts, this.root, batch));
+		const jersey = kit.jersey, shorts = kit.shorts, skin = tone, hair = hairTone;
+		this.trunkSkins.push(new Skin({ profile: girth(SHORTS, build), radial: 26, flatten: .66, soft: { cls: "soft", weight: .35 }, tint: shorts, bone: body }, mats.shorts, this.root, batch));
 		// The jersey hem is loose and the waistband under it is not.
-		this.trunkSkins.push(new Skin({ profile: girth(JERSEY, build), radial: 30, flatten: .66, drape: [.235, .020, .34], soft: { cls: "soft", weight: .35 } }, jersey, this.root, batch));
-		this.trunkSkins.push(new Skin({ profile: girth(COLLAR, build), radial: 26 }, shorts, this.root, batch));
+		this.trunkSkins.push(new Skin({ profile: girth(JERSEY, build), radial: 30, flatten: .66, drape: [.235, .020, .34], soft: { cls: "soft", weight: .35 }, tint: jersey, bone: body }, mats.jersey, this.root, batch));
+		this.trunkSkins.push(new Skin({ profile: girth(COLLAR, build), radial: 26, tint: shorts, bone: body }, mats.shorts, this.root, batch));
 		this.trunkSkins.push(printed(true), printed(false));
 		// The neck spans collar to skull in world space: a stabilised head no longer
 		// carries its own neck away from the collar it is supposed to sit in.
-		this.neck = new Skin({ profile: girth(NECK, build), radial: 16, caps: false }, skin, this.root, batch);
+		this.neck = new Skin({ profile: girth(NECK, build), radial: 16, caps: false, tint: skin, bone: body }, mats.skin, this.root, batch);
 		// Crown, chin, jaw and occiput, on a centreline that is not straight: see `head.ts`.
 		// Times SEVEN, not three. There are three haircuts and `number * 3` is a multiple of
 		// three for every number there is, so the whole of one side wore one cut and the
@@ -177,15 +153,15 @@ export class PlayerModel {
 		// with one haircut in it is the same athlete instanced fourteen times, which is the
 		// thing every trait here exists to avoid.
 		const cut = HAIRCUTS[(number * 7 + kit.seed) % HAIRCUTS.length]!;
-		for (const [profile, mat, options] of [
-			[SKULL, skin, { radial: 26 }],
-			[cut.cap, hair, { radial: 26 }],
-		] as const) new Skin({ profile, caps: true, bounds: .4, ...options }, mat, this.head, headBatch).update(SKULL_LINE);
+		for (const [profile, mat, tint] of [
+			[SKULL, mats.skin, skin],
+			[cut.cap, mats.hair, hair],
+		] as const) new Skin({ profile, caps: true, bounds: .4, radial: 26, tint, bone: skull }, mat, this.head, batch).update(SKULL_LINE);
 		// The back two thirds only, because a hairline is high at the brow and low at the
 		// nape and one stack of level rings can only cut it flat. This is the one piece of
 		// the head that is re-solved every frame: its ends are not attached to anything.
 		this.hair = new Skin({ profile: cut.back, caps: true, bounds: .4, radial: 24,
-			from: -cut.arc, to: cut.arc, drape: HAIR_DRAPE }, hair, this.head, headBatch);
+			from: -cut.arc, to: cut.arc, drape: HAIR_DRAPE, tint: hair, bone: skull }, mats.hair, this.head, batch);
 		// No two skulls are the same shape either, and at courtside range that reads long
 		// before proportion does. Small, and deterministic per athlete, like the kit.
 		const shape = (stride: number, spread: number) => 1 + ((number * stride + 5) % 7 / 6 - .5) * spread;
@@ -193,7 +169,7 @@ export class PlayerModel {
 		// A third of a squad has a beard, and a face that is the same face fourteen times
 		// with the hair changed is still one athlete instanced fourteen times.
 		if ((number * 4 + kit.seed * 2) % 3 === 0)
-			new Skin({ profile: BEARD, radial: 22, bounds: .4, ...BEARD_ARC }, beard, this.head, headBatch).update(SKULL_LINE);
+			new Skin({ profile: BEARD, radial: 22, bounds: .4, ...BEARD_ARC, tint: beardTone, bone: skull }, mats.beard, this.head, batch).update(SKULL_LINE);
 		// The face, on the skull the rings just built. A brow used to be a pale ball stood
 		// proud of the forehead, which catches the key light and reads as a bandage; what
 		// a brow does is shade the eye under it, so it is the socket that is modelled and
@@ -207,55 +183,59 @@ export class PlayerModel {
 		// names: the brow rose exactly when the nose did, on every athlete, because 29 and
 		// 11 are the same number here. Ten strides, all distinct and none of them zero.
 		const trait = (stride: number, spread: number) => 1 + ((number * stride + 3) % 13 / 12 - .5) * spread;
-		const nose = mesh(new T.SphereGeometry(.0227, 14, 12), skin, this.head, [0, -.0112, -.0951 * trait(2, .10)]);
-		nose.scale.set(.62 * trait(3, .26), 1.15 * trait(4, .22), .92 * trait(5, .30));
-		const lip = mesh(new T.SphereGeometry(.0181, 14, 10), material(0x8d5f52), this.head, [0, -.0464, -.0812]);
-		lip.scale.set(.86 * trait(6, .22), .21, .34);
-		const sclera = material(0xe9e2d6, { roughness: .42 }), iris = material(0x2a211c, { roughness: .30 });
+		/** A feature is placed once, in the frame of the bone it rides on -- the head's,
+		 * or an eye's own -- and drawn in that material's shared draw. The features are a
+		 * centimetre or two across; on a shadow map whose texel is three centimetres of
+		 * court they draw nothing, and they were ten shadow-pass draws per athlete on the
+		 * floor, more than the whole rest of the body, so none of them casts one. */
+		const fixed = (geometry: T.BufferGeometry, mat: T.Material, at: [number, number, number], scale: [number, number, number], rotation: [number, number, number] = [0, 0, 0], bone = skull, tint?: T.ColorRepresentation) =>
+			batch.attach(geometry.applyMatrix4(new T.Matrix4().compose(new T.Vector3(...at), new T.Quaternion().setFromEuler(new T.Euler(...rotation)), new T.Vector3(...scale))), mat, { bone, tint, castShadow: false });
+		fixed(new T.SphereGeometry(.0227, 14, 12), mats.skin, [0, -.0112, -.0951 * trait(2, .10)], [.62 * trait(3, .26), 1.15 * trait(4, .22), .92 * trait(5, .30)], undefined, skull, skin);
+		fixed(new T.SphereGeometry(.0181, 14, 10), mats.lip, [0, -.0464, -.0812], [.86 * trait(6, .22), .21, .34]);
 		for (const sign of [-1, 1]) {
 			// The ear sits on the widest part of the head, which is above and behind the eye,
 			// and stands off it: an ear flush with the skull is a mark drawn on one.
-			const ear = mesh(new T.SphereGeometry(.0272, 12, 10), skin, this.head, [sign * .0895, .0032, .0030]);
-			ear.scale.set(.38, 1.00, .56); ear.rotation.set(.10, 0, -sign * .17);
+			fixed(new T.SphereGeometry(.0272, 12, 10), mats.skin, [sign * .0895, .0032, .0030], [.38, 1.00, .56], [.10, 0, -sign * .17], skull, skin);
 			const set = trait(7, .14);
-			const eye = mesh(new T.SphereGeometry(.0100, 12, 10), sclera, this.head, [sign * .0291 * set, .0100, -.0865]);
-			eye.scale.set(1.12, .74, .52);
-			const pupil = mesh(new T.SphereGeometry(.0054, 10, 8), iris, this.head, [sign * .0296 * set, .0094, -.0917]);
-			pupil.scale.set(1, 1, .6);
-			this.eyes.push(eye, pupil);
-			const brow = mesh(new T.SphereGeometry(.0196, 10, 8), hair, this.head, [sign * .0310 * set, .0262 * trait(8, .30), -.0847]);
-			brow.scale.set(1.00 * trait(9, .20), .22, .30); brow.rotation.z = -sign * .12 * trait(10, .70);
+			// The eye has a frame of its own so that it can blink: the lid is the ball
+			// squashed about its own centre, which a bone at that centre does for free.
+			const eye = new T.Bone(); eye.position.set(sign * .0291 * set, .0100, -.0865); this.head.add(eye);
+			this.eyes.push(eye); this.frames.push(eye);
+			fixed(new T.SphereGeometry(.0100, 12, 10), mats.sclera, [0, 0, 0], [1.12, .74, .52], undefined, team.bone(eye));
+			fixed(new T.SphereGeometry(.0054, 10, 8), mats.iris, [sign * .0296 * set, .0094, -.0917], [1, 1, .6]);
+			fixed(new T.SphereGeometry(.0196, 10, 8), mats.hair, [sign * .0310 * set, .0262 * trait(8, .30), -.0847], [1.00 * trait(9, .20), .22, .30], [0, 0, -sign * .12 * trait(10, .70)], skull, hair);
 		}
 		for (const sign of [-1, 1]) {
 			// A limb runs into a hip or a hand at one end and a shoe at the other, so
 			// neither end wants a lid. A sleeve and the leg of a pair of shorts do: the
 			// cuff is the ring the arm comes out of.
 			this.legSkins.push([
-				new Skin({ profile: girth(LEG, build), radial: 18, caps: false, soft: { cls: "firm", weight: 1 } }, skin, this.root, batch),
+				new Skin({ profile: girth(LEG, build), radial: 18, caps: false, soft: { cls: "firm", weight: 1 }, tint: skin, bone: body }, mats.skin, this.root, batch),
 				// The hem swings, but not further than it has room to. A hem that takes the whole
 				// drape moves three centimetres, and it stands three from the thigh: a swing leg
 				// put its own thigh out through the front of the shorts, a tongue of skin above
 				// the hem, on every stride of every carry.
-				new Skin({ profile: girth(SHORT_LEG, build), radial: 20, flatten: .90, caps: true, drape: [.230, .438, .70], soft: { cls: "firm", weight: .7 } }, shorts, this.root, batch),
+				new Skin({ profile: girth(SHORT_LEG, build), radial: 20, flatten: .90, caps: true, drape: [.230, .438, .70], soft: { cls: "firm", weight: .7 }, tint: shorts, bone: body }, mats.shorts, this.root, batch),
 			]);
 			this.armSkins.push([
-				new Skin({ profile: girth(ARM, build), radial: 16, caps: false, soft: { cls: "firm", weight: .35 } }, skin, this.root, batch),
+				new Skin({ profile: girth(ARM, build), radial: 16, caps: false, soft: { cls: "firm", weight: .35 }, tint: skin, bone: body }, mats.skin, this.root, batch),
 				// A cuff that takes the whole drape moves two centimetres and stands one and a
 				// quarter off the arm inside it, so a driving arm came through its own sleeve.
-				new Skin({ profile: girth(SLEEVE, build), radial: 20, flatten: .94, caps: true, drape: [.150, .352, .45], soft: { cls: "firm", weight: .35 } }, jersey, this.root, batch),
-				new Skin({ profile: girth(CUFF, build), radial: 20, flatten: .94, caps: false, drape: [.150, .352, .45] }, shorts, this.root, batch),
+				new Skin({ profile: girth(SLEEVE, build), radial: 20, flatten: .94, caps: true, drape: [.150, .352, .45], soft: { cls: "firm", weight: .35 }, tint: jersey, bone: body }, mats.jersey, this.root, batch),
+				new Skin({ profile: girth(CUFF, build), radial: 20, flatten: .94, caps: false, drape: [.150, .352, .45], tint: shorts, bone: body }, mats.shorts, this.root, batch),
 			]);
 			this.handSkins.push([
-				new Skin({ profile: girth(PALM, build), radial: 14, caps: true, bounds: .4 }, skin, this.root, batch),
-				new Skin({ profile: girth(FINGERS, build), radial: 10, caps: true, bounds: .4 }, skin, this.root, batch),
-				new Skin({ profile: girth(FINGERS, build), radial: 10, caps: true, bounds: .4 }, skin, this.root, batch),
-				new Skin({ profile: girth(THUMB, build), radial: 10, caps: true, bounds: .4 }, skin, this.root, batch),
+				new Skin({ profile: girth(PALM, build), radial: 14, caps: true, bounds: .4, tint: skin, bone: body }, mats.skin, this.root, batch),
+				new Skin({ profile: girth(FINGERS, build), radial: 10, caps: true, bounds: .4, tint: skin, bone: body }, mats.skin, this.root, batch),
+				new Skin({ profile: girth(FINGERS, build), radial: 10, caps: true, bounds: .4, tint: skin, bone: body }, mats.skin, this.root, batch),
+				new Skin({ profile: girth(THUMB, build), radial: 10, caps: true, bounds: .4, tint: skin, bone: body }, mats.skin, this.root, batch),
 			]);
 			// The shoe is rigid in its own frame, so its rings are solved once and never
 			// again -- but they are rings, not a capsule with a box under it: see `foot.ts`.
-			const foot = new T.Group(); this.root.add(foot); this.shoes.push(foot);
-			new Skin({ profile: SHOE, radial: 20, caps: true, bounds: .32 }, shoe, foot).update(SHOE_LINE);
-			new Skin({ profile: SOLE, radial: 16, bounds: .32, ...SOLE_ARC }, sole, foot).update(SHOE_LINE);
+			const foot = new T.Bone(); this.root.add(foot); this.shoes.push(foot); this.frames.push(foot);
+			const sole = team.bone(foot);
+			new Skin({ profile: SHOE, radial: 20, caps: true, bounds: .32, bone: sole }, mats.shoe, foot, batch).update(SHOE_LINE);
+			new Skin({ profile: SOLE, radial: 16, bounds: .32, ...SOLE_ARC, bone: sole }, mats.sole, foot, batch).update(SHOE_LINE);
 			// The armband sits on the forearm, below the cuff: worn on the humerus it would
 			// be under the sleeve, which is a band nobody can see.
 			this.bands.push(new Skin({ profile: [[.560, .0524], [.575, .0538], [.625, .0532], [.640, .0512]], radial: 16, caps: false }, armband, this.root));
@@ -274,9 +254,19 @@ export class PlayerModel {
 		}
 		this.blinkEvery = 3.4 + (number * 7 % 11) / 11 * 3.6;
 		this.blinkAt = (number * 5 % 13) / 13 * this.blinkEvery;
-		batch.commit(); headBatch.commit();
 		this.update({ id: String(number), time: 0, speed: 0, distance: 0, action: "idle" });
+		// A body with a squad of its own is the whole squad: build it and hang it here. A
+		// body in a shared squad is built when the squad is, once every body is in it.
+		if (this.own) { this.own.commit(); this.root.add(this.own.root); }
 	}
+	/**
+	 * Take this body out of the picture without taking its rows out of the squad's
+	 * buffers: every frame it is drawn in is flattened to nothing, so its triangles have
+	 * no area and rasterise nothing, in the camera pass and the shadow pass alike. The
+	 * scene stops updating a hidden athlete's matrices, so the flattening holds until
+	 * the athlete is shown again and the next update recomposes them.
+	 */
+	collapse(): void { for (const frame of this.frames) frame.matrixWorld.makeScale(0, 0, 0); }
 	update(input: PoseInput, warden = false): Pose {
 		const p = this.pose = solvePose(input);
 		const up = new T.Vector3(0, 1, 0);
@@ -286,7 +276,7 @@ export class PlayerModel {
 		// 120 ms, closing faster than it opens, and nothing at all for the rest of it.
 		const since = ((input.time - this.blinkAt) % this.blinkEvery + this.blinkEvery) % this.blinkEvery;
 		const shut = since < .12 ? Math.sin(Math.PI * since / .12) ** .55 : 0;
-		for (const [i, eye] of this.eyes.entries()) eye.scale.y = (i % 2 ? 1 : .74) * (1 - .94 * shut);
+		for (const eye of this.eyes) eye.scale.y = 1 - .94 * shut;
 		// Hair lags what the body is doing, and it does it in the head's own frame, which
 		// is not the athlete's: the head is stabilised against the trunk, so a drape read
 		// in body axes would swing the ends the wrong way through every lean.
@@ -384,10 +374,14 @@ export class PlayerModel {
 	}
 	/** The body as capsules, in athlete space, for `soft/bodies.ts`. */
 	capsules(out: BodyCapsule[]): BodyCapsule[] { return capsulesOf(this.pose, out); }
+	/** The whole squad's, since the body's surfaces are drawn with everyone else's. */
 	setWireframe(enabled: boolean) {
+		this.squad.setWireframe(enabled);
 		this.root.traverse(o => { if (o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial) o.material.wireframe = enabled; });
 	}
+	/** What is this body's alone: the armbands, and a squad of its own if it has one. A shared squad is its owner's to dispose. */
 	dispose() {
+		this.own?.dispose();
 		const materials = new Set<T.Material>();
 		this.root.traverse(o => { if (o instanceof T.Mesh) { o.geometry.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m); } });
 		for (const m of materials) { if ("map" in m && m.map instanceof T.Texture) m.map.dispose(); m.dispose(); }

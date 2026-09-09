@@ -48,24 +48,21 @@ describe("getting open", () => {
 	const base = { formation, current: null, marker: null, heading, dir, rs, windowTiming: centerOf("windowTiming", "S"), tolDeg: 15, exploitBonus: 0 };
 
 	it("stays on the formation target when unmarked", () => {
-		expect(chooseCut(base)).toEqual({ at: formation, held: false });
+		expect(chooseCut(base)).toEqual(formation);
 	});
 
 	it("cuts away from a marker sitting on the formation target", () => {
 		const marker = toVec({ r: 9, bearing: formation.bearing });
 		const cut = chooseCut({ ...base, marker });
-		expect(cut.at.bearing).not.toBe(formation.bearing);
-		expect(cut.at.r).toBe(formation.r);
-		expect(cut.held, "there was nothing to hold").toBe(false);
+		expect(cut.bearing).not.toBe(formation.bearing);
+		expect(cut.r).toBe(formation.r);
 	});
 
 	it("keeps the current cut unless another is clearly better", () => {
 		const marker = toVec({ r: 9, bearing: formation.bearing });
 		const first = chooseCut({ ...base, marker });
-		const again = chooseCut({ ...base, marker, current: first.at });
-		expect(again.at).toEqual(first.at);
-		// And says so: the hysteresis is the only thing that knows a stride from a break.
-		expect(again.held).toBe(true);
+		const again = chooseCut({ ...base, marker, current: first });
+		expect(again).toEqual(first);
 	});
 });
 

@@ -19,6 +19,9 @@ import type { Collider } from "../soft/collide";
 import { SKIN_GIVE } from "../soft/constants";
 import type { TissueClass } from "../soft/constants";
 
+/** Where every skin's declared bounds are centred (`SkinOptions.bounds`). */
+const ORIGIN_UP = new T.Vector3(0, 1, 0);
+
 /** Anything a skin can be threaded on: fill `point` and `quat` for the parameter `t`.
  * The ring's own plane is the local xz plane, and local +y runs along the curve. */
 export interface Curve {
@@ -74,7 +77,17 @@ export interface SkinOptions {
 	 * and how much of a footfall reaches it. Absent is a rigid piece, which is what
 	 * every piece was before there was any flesh. */
 	soft?: { cls: TissueClass; weight: number };
+	/** The piece's colour, per vertex, when its material is shared and white: see
+	 * `squad.ts`. Absent leaves the material's own colour alone. */
+	tint?: T.ColorRepresentation;
+	/** Which rigid frame of the batch's skeleton this piece is threaded in, when the
+	 * batch is drawn skinned. Absent is the first. */
+	bone?: number;
 }
+
+/** A rigid piece riding in a batch: geometry already placed in its frame, and how it is drawn. */
+interface Fixed { geometry: T.BufferGeometry; bone: number; tint: T.Color | null; castShadow: boolean }
+export interface FixedOptions { bone?: number; tint?: T.ColorRepresentation; castShadow?: boolean }
 
 /**
  * The pieces of one body that share a material, drawn as one mesh.
@@ -89,6 +102,7 @@ export interface SkinOptions {
  */
 export class SkinBatch {
 	private pending = new Map<T.Material, Skin[]>();
+	private fixed = new Map<T.Material, Fixed[]>();
 	readonly meshes: T.Mesh[] = [];
 	constructor(private readonly parent: T.Object3D) {}
 	/** @internal */
@@ -97,9 +111,28 @@ export class SkinBatch {
 		if (!list) this.pending.set(material, list = []);
 		list.push(skin);
 	}
-	commit(): void {
-		for (const [material, skins] of this.pending) this.meshes.push(Skin.build(skins, material, this.parent));
-		this.pending.clear();
+	/**
+	 * A rigid piece in the same material as some skin here -- a nose, an ear, a brow --
+	 * already placed in the parent's frame. It rides in the batch's buffers behind the
+	 * skins and is never written again, so it costs the draw it shares and nothing per
+	 * frame; as its own mesh it was a draw call and a matrix of its own on every
+	 * athlete on the floor. The geometry is consumed: folded in on `commit` and disposed.
+	 */
+	attach(geometry: T.BufferGeometry, material: T.Material, options: FixedOptions = {}): void {
+		let list = this.fixed.get(material);
+		if (!list) this.fixed.set(material, list = []);
+		list.push({ geometry, bone: options.bone ?? 0, tint: options.tint === undefined ? null : new T.Color(options.tint), castShadow: options.castShadow ?? !material.transparent });
+	}
+	/**
+	 * Build the meshes, one per material. With a `skeleton` they are skinned: every
+	 * vertex is bound wholly to the bone its piece named, so pieces threaded in
+	 * different frames -- different athletes, a head, a foot -- share one draw. See
+	 * `squad.ts`. Without one the batch is plain meshes under `parent`, in its frame.
+	 */
+	commit(skeleton?: T.Skeleton): void {
+		const materials = new Set([...this.pending.keys(), ...this.fixed.keys()]);
+		for (const material of materials) this.meshes.push(Skin.build(this.pending.get(material) ?? [], material, this.parent, this.fixed.get(material) ?? [], skeleton));
+		this.pending.clear(); this.fixed.clear();
 	}
 }
 
@@ -116,6 +149,8 @@ export class Skin {
 	private readonly uv: Float32Array | null;
 	private readonly indices: number[];
 	private readonly castShadow: boolean;
+	private readonly tint: T.Color | null;
+	private readonly bone: number;
 	/** How much of the flesh each ring carries: none at either end, where the piece is
 	 * joined to whatever is next to it, and all of it through the belly of the tube. */
 	private readonly belly: Float32Array;
@@ -214,38 +249,91 @@ export class Skin {
 		// A printed number is a transparent panel: casting a solid shadow off one is the
 		// number appearing on the floor beside the athlete.
 		this.castShadow = !material.transparent;
+		this.tint = options.tint === undefined ? null : new T.Color(options.tint);
+		this.bone = options.bone ?? 0;
 		if (batch) batch.enrol(this, material); else Skin.build([this], material, parent);
 	}
 
-	/** @internal One geometry with `skins` laid end to end, and the mesh that draws it. */
-	static build(skins: readonly Skin[], material: T.Material, parent: T.Object3D): T.Mesh {
-		let vertices = 0, textured = false;
-		for (const skin of skins) { vertices += skin.positions.length / 3; textured ||= skin.uv !== null; }
+	/**
+	 * @internal One geometry with `skins` laid end to end, then any `fixed` pieces, and
+	 * the mesh that draws it -- a skinned mesh bound to `skeleton` when there is one,
+	 * every vertex weighted wholly to its piece's bone.
+	 */
+	static build(skins: readonly Skin[], material: T.Material, parent: T.Object3D, fixed: readonly Fixed[] = [], skeleton?: T.Skeleton): T.Mesh {
+		let vertices = 0, textured = false, tinted = false, castShadow = false;
+		for (const skin of skins) { vertices += skin.positions.length / 3; textured ||= skin.uv !== null; tinted ||= skin.tint !== null; castShadow ||= skin.castShadow; }
+		for (const piece of fixed) { vertices += piece.geometry.attributes.position!.count; tinted ||= piece.tint !== null; castShadow ||= piece.castShadow; }
 		const positions = new Float32Array(vertices * 3), normals = new Float32Array(vertices * 3);
 		const uv = textured ? new Float32Array(vertices * 2) : null;
+		// Untinted vertices in a tinted batch are white, which leaves the material's colour as it is.
+		const colors = tinted ? new Float32Array(vertices * 3).fill(1) : null;
+		const bones = skeleton ? new Uint16Array(vertices * 4) : null;
 		const indices: number[] = [];
 		let base = 0, radius = 0;
+		const paint = (from: number, count: number, tint: T.Color | null, bone: number) => {
+			if (colors && tint) for (let i = from; i < from + count; i++) { colors[i * 3] = tint.r; colors[i * 3 + 1] = tint.g; colors[i * 3 + 2] = tint.b; }
+			if (bones) for (let i = from; i < from + count; i++) bones[i * 4] = bone;
+		};
 		for (const skin of skins) {
 			const count = skin.positions.length / 3;
 			positions.set(skin.positions, base * 3); normals.set(skin.normals, base * 3);
 			if (uv && skin.uv) uv.set(skin.uv, base * 2);
 			for (const index of skin.indices) indices.push(index + base);
+			paint(base, count, skin.tint, skin.bone);
 			skin.positions = positions; skin.normals = normals; skin.base = base * 3;
 			radius = Math.max(radius, skin.bounds.radius);
 			base += count;
+		}
+		for (const { geometry: piece, tint, bone } of fixed) {
+			const position = piece.attributes.position as T.BufferAttribute, normal = piece.attributes.normal as T.BufferAttribute | undefined;
+			const count = position.count;
+			if (!normal) piece.computeVertexNormals();
+			positions.set(position.array as Float32Array, base * 3);
+			normals.set((piece.attributes.normal as T.BufferAttribute).array as Float32Array, base * 3);
+			if (uv && piece.attributes.uv) uv.set((piece.attributes.uv as T.BufferAttribute).array as Float32Array, base * 2);
+			const index = piece.index;
+			if (index) for (let i = 0; i < index.count; i++) indices.push(index.getX(i) + base);
+			else for (let i = 0; i < count; i++) indices.push(i + base);
+			paint(base, count, tint, bone);
+			piece.computeBoundingSphere();
+			radius = Math.max(radius, piece.boundingSphere!.center.distanceTo(ORIGIN_UP) + piece.boundingSphere!.radius);
+			base += count;
+			piece.dispose();
 		}
 		const geometry = new T.BufferGeometry();
 		geometry.setAttribute("position", new T.BufferAttribute(positions, 3));
 		geometry.setAttribute("normal", new T.BufferAttribute(normals, 3));
 		if (uv) geometry.setAttribute("uv", new T.BufferAttribute(uv, 2));
+		if (colors) geometry.setAttribute("color", new T.BufferAttribute(colors, 3));
 		geometry.setIndex(indices);
 		geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 1, 0), radius);
-		const mesh = new T.Mesh(geometry, material);
-		mesh.castShadow = skins[0]!.castShadow; mesh.receiveShadow = true;
+		let mesh: T.Mesh;
+		if (skeleton && bones) {
+			// One bone per vertex, whole weight: the second to fourth influences are zero.
+			geometry.setAttribute("skinIndex", new T.BufferAttribute(bones, 4));
+			const weights = new Float32Array(vertices * 4);
+			for (let i = 0; i < vertices; i++) weights[i * 4] = 1;
+			geometry.setAttribute("skinWeight", new T.BufferAttribute(weights, 4));
+			const skinned = new T.SkinnedMesh(geometry, material);
+			skinned.bind(skeleton, new T.Matrix4());
+			mesh = skinned;
+		} else mesh = new T.Mesh(geometry, material);
+		mesh.castShadow = castShadow; mesh.receiveShadow = true;
 		mesh.frustumCulled = false;
 		for (const skin of skins) { skin.mesh = mesh; skin.geometry = geometry; }
 		parent.add(mesh);
 		return mesh;
+	}
+
+	/**
+	 * Put this piece's texture coordinates inside one cell of a shared texture, before
+	 * it is built: `x`, `y`, `w` and `h` are the cell in texture space. A panel that had
+	 * a texture to itself becomes one tile of many, and its draw becomes one draw.
+	 */
+	atlas(x: number, y: number, w: number, h: number): void {
+		if (!this.uv) throw new Error("A closed tube has no texture coordinates to place.");
+		if (this.geometry) throw new Error("A piece's texture cell is fixed once it is built.");
+		for (let i = 0; i < this.uv.length; i += 2) { this.uv[i] = x + this.uv[i]! * w; this.uv[i + 1] = y + this.uv[i + 1]! * h; }
 	}
 
 	/** The buffers changed under the mesh; the next frame uploads them. */
