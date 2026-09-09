@@ -20,6 +20,7 @@
 		"probe:fingerprint": "tsx --no-cache src/calibrate/probeFingerprint.ts",
 		"probe:motion": "tsx --no-cache src/calibrate/probeMotion.ts",
 		"probe:physics": "tsx --no-cache src/calibrate/probePhysics.ts",
+		"probe:catching": "tsx --no-cache src/calibrate/probeCatching.ts",
 		"gm": "tsx --no-cache src/cli/gm.ts",
 		"web": "npm --prefix gyre3d run dev --",
 		"web:build": "npm --prefix gyre3d run build",

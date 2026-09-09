@@ -277,11 +277,13 @@ describe("nothing on an attacker switches on the frame the ball changes hands", 
 		// Through the real loop: a match in which at least one throw leaves a set carrier.
 		const live = createLiveMatch(fixtureRequest("release-play"), new Rng("release-play"));
 		let fromSet = 0, stamped = 0;
-		for (let t = 0; t < 120; t += 0.1) {
+		// The whole match rather than its first two minutes: whether a set carrier throws in
+		// any given window is the stream's business, and the stream moves.
+		for (let t = 0; t < 2000; t += 0.1) {
 			const frame = live.advanceTo(t);
 			const flight = frame.snapshot.ball.flight;
 			if (flight?.releasePlay) { stamped++; fromSet = Math.max(fromSet, flight.releasePlay.set); }
-			if (frame.result) break;
+			if (frame.result || fromSet > 0.5) break;
 		}
 		expect(stamped).toBeGreaterThan(0);
 		expect(fromSet, "some throw left a set carrier").toBeGreaterThan(0.5);

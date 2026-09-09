@@ -48,8 +48,9 @@ describe("execution errors at the centres", () => {
 		expect(handPlacementSd(centred(), 0)).toBeGreaterThan(HAND_SD);
 	});
 	it("catch quality at the centre, still, at hand height, unmarked, is the base logit", () => {
-		expect(catchQuality(centred(), 0, 0, 1.4, false, null)).toBeCloseTo(1 / (1 + Math.exp(-CATCH_BASE)), 9);
-		expect(catchQuality(centred(), 0, 12, 1.4, false, null)).toBeLessThan(catchQuality(centred(), 0, 0, 1.4, false, null));
+		const easy = { relSpeed: 0, height: 1.4, speed: 0, traffic: 0, blind: 0, extension: 0 };
+		expect(catchQuality(centred(), 0, easy).hold).toBeCloseTo(1 / (1 + Math.exp(-CATCH_BASE)), 9);
+		expect(catchQuality(centred(), 0, { ...easy, relSpeed: 12 }).hold).toBeLessThan(catchQuality(centred(), 0, easy).hold);
 	});
 });
 

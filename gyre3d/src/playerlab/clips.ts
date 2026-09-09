@@ -2,9 +2,9 @@ import { labFatigue, SCENARIOS, sampleScenario } from "./scenarios";
 import { Vector3 } from "three";
 import type { PlayerAction } from "../../../src/engine/live";
 import { gaitProfile, phaseOffset } from "../rig/gait";
-import { BALL_GATHER_SECONDS, BALL_HAND_HEIGHT } from "../../../src/engine/positional/constants";
+import { BALL_GATHER_SECONDS, BALL_HAND_HEIGHT, CATCH_BOBBLE_GATHER } from "../../../src/engine/positional/constants";
 import { sampleGather, sampleTrajectory, trajectorySegment } from "../../../src/engine/positional/ballMotion";
-import { contestOf } from "../rig/contest";
+import { catchRead, contestOf } from "../rig/contest";
 import { MathUtils as M } from "three";
 import type { PoseInput } from "../rig/pose";
 
@@ -68,6 +68,16 @@ export const CLIPS: Record<string, Clip> = {
   description: "A ball crossing the athlete at head height, half a metre to one side, arriving at .5 s. The hands go up to meet it and come down after it, read off the published trajectory rather than off the engine's ruling -- which is the only anticipation the engine makes possible, and the reason nobody on the floor used to react to a ball in the air at all." },
  contestRun: { label: "Contest on the move", action: "run", speed: 4, duration: 1,
   description: "The same ball, taken by an athlete already running. The reach has to arrive over the arm swing rather than replace it." },
+ bobble: { label: "Bobble", action: "hold", speed: 0, duration: 1.3,
+  description: "A catch the engine graded a bobble: the ball pops out of the hands over the gather and comes back, the hands chase it from beneath, open, and close on it as it drops; the eyes go with it and the trunk checks. The gather is the engine's own, longer than a clean one, and the secure that follows is heavier for it." },
+ blindCatch: { label: "Over the shoulder", action: "run", speed: 4, duration: 1.4,
+  description: "A ball arriving from behind a running receiver, which the engine prices as blind. The trunk opens onto it further than a front catch and the head turns to the neck's limit; then the gather, and the secure of a ball that came in hard." },
+ oneHandCatch: { label: "One hand", action: "idle", speed: 0, duration: 1.3,
+  description: "A ball wide of the shoulders at the stretch: one hand's. The far arm stays out where it was, for balance, and comes to the ball over the gather once the near hand has it. The engine's posture record says which hand, and the gather is longer for the distance the ball has to be brought in." },
+ snatch: { label: "Snatch", action: "idle", speed: 0, duration: 1,
+  description: "An interceptor's hand into a lane: the same ball as the contest, taken by the other side. The reach rises in two thirds of the time, the fingers spread and the body sits lower into it -- a lunge at a ball just read, not a receiver's take of one watched all the way." },
+ drop: { label: "Drop", action: "idle", speed: 0, duration: 1,
+  description: "The contest, and then the engine rules a fumble at the ball: it comes off the hands and falls, and for a third of a second the athlete grabs after it -- hands down after the ball, eyes on it, the trunk a half step over it -- before the ready stance comes back." },
 };
 /** The lab's own ball for a contest: a pass crossing the athlete at head height and
  * arriving at half a second, in the engine's own frame and read with the engine's own
@@ -76,6 +86,23 @@ export const CLIPS: Record<string, Clip> = {
 // behind their back -- and the rig, which had no idea where a shoulder stops, reached
 // straight through the trunk for it.
 const CONTEST_LANE = [trajectorySegment({ x: 3, y: .55 }, { x: -3, y: .55 }, 0, 1, 1.75, 1.55, 0)];
+/** The lanes the catch clips are taken on, and the catch the engine ruled on each: a
+ * bobbled chest ball from ahead; a ball from behind a receiver running +y, arriving over
+ * the shoulder; a ball wide of the right shoulder at the stretch. */
+const CATCH_LANE: Record<string, ReturnType<typeof trajectorySegment>[]> = {
+ // Each lane ends at the catch, a little ahead of the body: a lane through the athlete's
+ // own axis puts the closest approach ON it, where a look has no bearing to hold.
+ bobble: [trajectorySegment({ x: .08, y: 6.3 }, { x: .08, y: .35 }, 0, .5, 1.75, 1.42, 0)],
+ blindCatch: [trajectorySegment({ x: .12, y: -5.94 }, { x: .12, y: .06 }, 0, .5, 1.9, 1.62, 0)],
+ oneHandCatch: [trajectorySegment({ x: 4, y: .72 }, { x: -3.2, y: .72 }, 0, .9, 1.9, 1.62, 0)],
+};
+const CATCH_RECORD: Record<string, { grade: "clean" | "bobble"; extension: number; side: number; blind: number; hands: 1 | 2; relSpeed: number }> = {
+ bobble: { grade: "bobble", extension: .12, side: 0, blind: 0, hands: 2, relSpeed: 12.5 },
+ blindCatch: { grade: "clean", extension: .25, side: .15, blind: 1, hands: 2, relSpeed: 9 },
+ oneHandCatch: { grade: "clean", extension: .92, side: .9, hands: 1, blind: 0, relSpeed: 8 },
+};
+/** The ball off the hands after the fumble: launched from the contact, forward and down. */
+const SPILL_LANE = [trajectorySegment({ x: 0, y: .55 }, { x: -1.4, y: .95 }, .5, 1.0, 1.65, .09, 9.81)];
 export function sampleClip(clipId: string, time: number, speed: number, id: string): { input: PoseInput; ball?: Vector3; held: boolean; position?: Vector3; heading?: number } {
  if(clipId in SCENARIOS)return sampleScenario(clipId,time,speed,id);
  const clip = CLIPS[clipId] ?? CLIPS.idle!;
@@ -90,13 +117,64 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
   // arrives with the gather rather than snatching the ball out of it. See rig/carry.ts.
   input.gather=Math.min(1,time/BALL_GATHER_SECONDS);
  }
- if (clipId === "contest" || clipId === "contestRun") {
+ if (clipId === "contest" || clipId === "contestRun" || clipId === "snatch") {
   // Read exactly as the broadcast reads it: `contestOf` off the published trajectory,
   // with the athlete at the origin of the engine's own frame.
-  const found = contestOf(CONTEST_LANE, time, { x: 0, y: 0 });
+  const found = contestOf(CONTEST_LANE, time, { x: 0, y: 0 }, { snatch: clipId === "snatch" });
   const at = sampleTrajectory(CONTEST_LANE, Math.min(1, Math.max(0, time)));
   ball = new Vector3(at.pos.x, at.height, -at.pos.y);
-  if (found) { input.contest = found.reach; input.contact = new Vector3(found.at.x, found.height, -found.at.y); }
+  if (found) { input.contest = found.reach; input.contact = new Vector3(found.at.x, found.height, -found.at.y); input.catch = { ...catchRead(found, { pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } }), snatch: clipId === "snatch" }; }
+  input.lookAt = ball;
+ }
+ if (clipId === "bobble" || clipId === "blindCatch" || clipId === "oneHandCatch") {
+  // The catch the engine ruled, and its gather. The lane before it is read as the
+  // broadcast reads one; the gather after it is the engine's own, with the posture the
+  // resolver recorded on it, and the ball the engine's own sampler puts in the hands.
+  const lane = CATCH_LANE[clipId]!, caughtAt = .5;
+  const contact = sampleTrajectory(lane, caughtAt);
+  const vel = clipId === "blindCatch" ? { x: 0, y: speed } : { x: 0, y: 0 };
+  if (time < caughtAt) {
+   held = false;
+   const found = contestOf(lane, time, { x: 0, y: 0 });
+   const at = sampleTrajectory(lane, Math.max(0, time));
+   ball = new Vector3(at.pos.x, at.height, -at.pos.y);
+   if (found) { input.contest = found.reach; input.contact = new Vector3(found.at.x, found.height, -found.at.y); input.catch = catchRead(found, { pos: { x: 0, y: 0 }, vel }); }
+   input.lookAt = ball;
+  } else {
+   const record = CATCH_RECORD[clipId]!;
+   const durationSec = (record.grade === "bobble" ? CATCH_BOBBLE_GATHER : BALL_GATHER_SECONDS) + .12 * record.extension;
+   const sampled = sampleGather({ from: contact.pos, height: contact.height, startedT: caughtAt, durationSec, catch: record }, { pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } }, time);
+   ball = new Vector3(sampled.pos!.x, sampled.height, -sampled.pos!.y);
+   input.ball = ball; held = true;
+   input.gather = (time - caughtAt) / durationSec;
+   input.catch = record;
+   input.contact = ball;
+   // The reach hands over to the gather on the mirror of the curve that brings the carry in.
+   const progress = Math.min(1, input.gather);
+   const ease = (x: number) => x * x * (3 - 2 * x);
+   input.contest = ease(Math.max(0, 1 - progress / .46)) || undefined;
+  }
+ }
+ if (clipId === "drop") {
+  // The contest, then the fumble: the engine rules it at the ball and launches the loose
+  // flight off the hands, stamped with the spill; the reach after it is read off that
+  // flight exactly as a reach is read off any other.
+  const spiltAt = .5;
+  if (time < spiltAt) {
+   const found = contestOf(CONTEST_LANE, time, { x: 0, y: 0 });
+   const at = sampleTrajectory(CONTEST_LANE, Math.max(0, time));
+   ball = new Vector3(at.pos.x, at.height, -at.pos.y);
+   if (found) { input.contest = found.reach; input.contact = new Vector3(found.at.x, found.height, -found.at.y); input.catch = catchRead(found, { pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } }); }
+  } else {
+   const found = contestOf(SPILL_LANE, time, { x: 0, y: 0 });
+   const at = sampleTrajectory(SPILL_LANE, Math.min(SPILL_LANE[0]!.endT, time));
+   ball = new Vector3(at.pos.x, at.height, -at.pos.y);
+   // The reach after it is read off the spilled ball exactly as the broadcast reads
+   // one, posture and all: the eyes stay on the ball that got away.
+   if (found) { input.contest = found.reach; input.catch = catchRead(found, { pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } }); }
+   input.contact = ball;
+   input.spill = time - spiltAt;
+  }
   input.lookAt = ball;
  }
  if (clip.action === "block") {
@@ -186,7 +264,7 @@ export function sampleClip(clipId: string, time: number, speed: number, id: stri
  return { input, ball, held };
 }
 
-export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","jab","lob","setShot","releaseRecover","block","strip","lowGather","wideGather","highGather"].includes(id);
+export const loops = (id:string) => !(id in SCENARIOS) && !["pass","wallPass","shot","jab","lob","setShot","releaseRecover","block","strip","lowGather","wideGather","highGather","bobble","blindCatch","oneHandCatch","snatch","drop"].includes(id);
 export const clipDuration = (id:string,speed:number) => {
  if (id === "show" || id === "cut") {
   // Leave room for the gesture at any pace, and wrap on a complete stride.
@@ -206,7 +284,10 @@ export function keyframes(id:string,speed:number,player=""):{label:string;time:n
  if(id==="block") return [{label:"Contact",time:0},{label:"Recoil",time:.1},{label:"Ready",time:.25}];
  if(id==="strip") return [{label:"Taken",time:0},{label:"Lunge",time:.10},{label:"Pull-in",time:.22},{label:"Carry",time:.35}];
  if(["mark","close","press","guard","turned","shield","set","show"].includes(id)) return [{label:"Arriving",time:.4},{label:"Set",time:1.2},{label:"Holding",time:3}];
- if(id==="contest"||id==="contestRun") return [{label:"Reads it",time:.26},{label:"Reaching",time:.40},{label:"At the ball",time:.50},{label:"Gone",time:.62},{label:"Ready",time:.75}];
+ if(id==="contest"||id==="contestRun"||id==="snatch") return [{label:"Reads it",time:.26},{label:"Reaching",time:.40},{label:"At the ball",time:.50},{label:"Gone",time:.62},{label:"Ready",time:.75}];
+ if(id==="bobble") return [{label:"Reaching",time:.35},{label:"Contact",time:.5},{label:"Popped",time:.5+CATCH_BOBBLE_GATHER*.5},{label:"Back in",time:.5+CATCH_BOBBLE_GATHER},{label:"Secured",time:.5+CATCH_BOBBLE_GATHER*1.6}];
+ if(id==="blindCatch"||id==="oneHandCatch") return [{label:"Reads it",time:.28},{label:"Reaching",time:.42},{label:"Contact",time:.5},{label:"Gathered",time:.5+BALL_GATHER_SECONDS},{label:"Secured",time:.5+BALL_GATHER_SECONDS*1.6}];
+ if(id==="drop") return [{label:"Reaching",time:.40},{label:"At the ball",time:.50},{label:"Spilled",time:.58},{label:"Grabbing",time:.70},{label:"Ready",time:.95}];
  if(speed<.01) return [{label:"Neutral",time:0}];
  const {stride,duty,run}=gaitProfile(speed), period=stride/speed;
  const marks=run>.5 ? [["Left contact",0],["Compression",duty/2],["Toe-off",duty],["Flight",(duty+.5)/2],["Right contact",.5]] as const : [["Left contact",0],["Loading",.08],["Passing",.3],["Right contact",.5],["Toe-off",duty]] as const;

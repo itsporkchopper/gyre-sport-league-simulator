@@ -40,6 +40,8 @@ const SHEET = [
 	["show", "front", 2.00, 0], ["show", "quarter", 2.00, 0], ["cut", "quarter", 1.20, 4],
 	["jab", "quarter", 0.18, 0], ["lob", "side", 0.20, 0], ["releaseRecover", "side", 0.20, 0],
 	["mark", "quarter", 0.45, 0], ["setShot", "side", 1.0, 0], ["setShot", "side", 1.24, 0], ["setShot", "quarter", 1.36, 0],
+	["bobble", "quarter", 0.78, 0], ["bobble", "side", 0.78, 0], ["blindCatch", "quarter", 0.46, 4], ["blindCatch", "side", 0.62, 4],
+	["oneHandCatch", "front", 0.50, 0], ["oneHandCatch", "quarter", 0.66, 0], ["snatch", "quarter", 0.46, 0], ["drop", "quarter", 0.68, 0],
 	["idle", "quarter", 2.00, 0], ["idle", "front", 5.00, 0],
 	["turnLeft", "quarter", 3.20, 4], ["brake", "side", 3.10, 5],
 ];

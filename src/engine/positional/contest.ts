@@ -46,8 +46,9 @@ export const pressingDefender = (state: MatchState, c: PlayerLive, range = STRIP
 	return nearest;
 };
 
-/** One tick of strip pressure on the carrier from the nearest defender in range. */
-export const stripHazard = (state: MatchState, c: PlayerLive, dt: number, rng: Rng, foulDiscipline: number): StripResult => {
+/** One tick of strip pressure on the carrier from the nearest defender in range.
+ * `exposure` scales the rate: a carrier still bobbling the ball is more of a target than one who has it. */
+export const stripHazard = (state: MatchState, c: PlayerLive, dt: number, rng: Rng, foulDiscipline: number, exposure = 1): StripResult => {
 	const nearest = pressingDefender(state, c);
 	if (!nearest) return { kind: "none" };
 	const fx = fatigueEffects(c.fatigue);
@@ -55,7 +56,7 @@ export const stripHazard = (state: MatchState, c: PlayerLive, dt: number, rng: R
 	// Don't foul in the cone (10.4): defenders pull their hands back where a foul is a major.
 	const coneDamp = inCone ? 0.15 * (1 - 0.5 * foulDiscipline) : 1;
 	const rate =
-		STRIP_RATE * sigmoid(STRIP_SKILL * (nearest.attrs.stripping - c.attrs.security)) * (0.3 + 1.4 * (nearest.attrs.aggression / 100)) * fx.mistakeGain * (1 - 0.5 * foulDiscipline) * coneDamp * contestDamp(nearest, foulDiscipline);
+		STRIP_RATE * exposure * sigmoid(STRIP_SKILL * (nearest.attrs.stripping - c.attrs.security)) * (0.3 + 1.4 * (nearest.attrs.aggression / 100)) * fx.mistakeGain * (1 - 0.5 * foulDiscipline) * coneDamp * contestDamp(nearest, foulDiscipline);
 	if (!rng.chance(Math.min(0.95, rate * dt))) return { kind: "none" };
 	if (rng.chance(HIGH_CONTACT_P)) return { kind: "foul", defender: nearest, type: "highContact" };
 	if (rng.chance(contestFoulP(STRIP_FOUL_P, nearest) * (inCone ? 0.5 : 1))) return { kind: "foul", defender: nearest, type: rng.chance(0.6) ? "holding" : "pushing" };

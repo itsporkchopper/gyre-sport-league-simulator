@@ -265,6 +265,39 @@ not the clock. A receiver draws `catchQuality`; a lane defender draws
 `interceptQuality` (a clean take, else `INTERCEPT_KNOCK` of the failures knock
 it down); Plugging is drawn at the Warden's contact (§7.8, B.7).
 
+**The catch (`physics/catch.ts`).** A receiver is ruled at the closest approach
+of the ball to his body inside his reach, not at the first touch of his
+fingertips (an interceptor or a scavenger still takes the first touch: he wants
+it now), so a pass thrown at the chest is caught at the chest and a defender's
+hand between the entry and the body is resolved first, which is what a
+deflection is. The instant is turned into a posture -- `extension` (0 at the
+body, 1 at the fingertips), `side`, `blind` (0 into the face, 1 from behind the
+eyes; the front is the run past 1 m/s and the ball's own approach below it),
+`hands` (two inside `CATCH_TWO_HAND` and a shoulder's width of the axis, else
+one), the closing speed, the receiver's own speed, and `traffic` (every marker
+inside `MARKED_RANGE` by closeness, capped at `CATCH_TRAFFIC_CAP`) -- and
+`catchQuality` prices it on one logit: `CATCH_BASE + CATCH_SKILL·(catching −
+centre) − CATCH_SPEED·max(0, rel − CATCH_EASY_SPEED) − CATCH_HEIGHT·(band) −
+CATCH_MOVING·clamp(speed/CATCH_STRIDE_SPEED) − CATCH_MARKED·traffic −
+CATCH_BLIND·blind − CATCH_STRETCH·(extension past the two-hand band) −
+CATCH_LOOSE (a ball nobody threw to him)`. `hold = sigmoid(logit)` is the
+number the old model drew; `clean = sigmoid(logit − CATCH_CLEAN_MARGIN)`, and
+one uniform draw grades the contact clean, bobble or fumble. The grade sets the
+gather (`CATCH_BOBBLE_GATHER` for a bobble, plus `CATCH_STRETCH_GATHER` per unit
+of extension), the gather sets `reactUntilT` and multiplies the strip hazard by
+`CATCH_BOBBLE_STRIP` while a bobble lasts, and `sampleGather` pops a bobbled ball
+`CATCH_BOBBLE_POP` on a half sine so the picture draws the juggle. A loose
+flight (a rebound, a knock-down, a bobble, a blocked shot; not a recover or a
+Still Shot) carries a `hands` map of everyone who has read it after his lane
+reaction, the man it came off after `CATCH_JUGGLE_REACT`; `roleOf` names them
+scavengers and a scavenged ball is the ground pickup's bookkeeping in the air
+(the `catch` with `loose` and `air`, the turnover when a dropped ball changes
+sides, a blocked or missed shot's waiting `shot` event). The `catch` event
+carries `grade` and `hands`, an incomplete pass `brokenBy`, and the gather
+carries the whole posture (`CatchRecord`) for the presentation.
+`probe:catching` reads completion, drops, break-ups, bobbles, one-handed
+catches and aerial loose catches off the stream.
+
 **The price.** `actions/shot.ts` and `actions/pass.ts` no longer resolve
 anything; they are adapters that price the same model with the closed forms of
 `estimate.ts`, so `select.ts` and `values.ts` read the shapes they always did.
@@ -272,7 +305,9 @@ anything; they are adapters that price the same model with the closed forms of
 uncompensated lead as a bias; `pVertical` puts pitch and speed sd through the
 ballistic partials against the sill and head band; `pHandRace` and
 `pReachInTime` are the reach race, softened by `RACE_SOFT` because the physics
-is a step and the price is a logistic. `probe:physics` Monte Carlos the
+is a step and the price is a logistic. `passProbabilities` builds the posture
+the passer expects -- the ball at the hands, `blind` from the receiver's run
+against the lane, `traffic` from the defenders standing at the target now. `probe:physics` Monte Carlos the
 resolver on a grid of postures and prints it beside these forms
 (`probePhysics.test.ts` pins cells): the estimator is a different code path,
 and nothing but that probe keeps the two honest.

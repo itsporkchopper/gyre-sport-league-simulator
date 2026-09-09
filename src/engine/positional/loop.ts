@@ -47,6 +47,9 @@ import {
 	ADVANTAGE_SEC,
 	BALL_GROUND_HZ,
 	BALL_GATHER_SECONDS,
+	CATCH_BOBBLE_GATHER,
+	CATCH_BOBBLE_STRIP,
+	CATCH_STRETCH_GATHER,
 	BLOCK_OTHER_RANGE,
 	CLUTCH_MARGIN,
 	CLUTCH_SECONDS,
@@ -106,6 +109,7 @@ import {
 	wardenOf,
 	type BallState,
 	type BallTrajectorySegment,
+	type CatchRecord,
 	type FlightResolution,
 	type MatchState,
 	type PlayerLive,
@@ -668,7 +672,9 @@ export class MatchLoop {
 		}
 		// Strip pressure over the tick.
 		if (heldSec > 0.15) {
-			const r = stripHazard(s, c, dt, this.rng, s.teams[otherSide(c.side)].defenceCall.foulDiscipline);
+			// A carrier still bobbling the ball is a presser's chance: the hazard is multiplied until the gather is done.
+			const bobbling = b.gather?.catch?.grade === "bobble" && s.t < b.gather.startedT + b.gather.durationSec;
+			const r = stripHazard(s, c, dt, this.rng, s.teams[otherSide(c.side)].defenceCall.foulDiscipline, bobbling ? CATCH_BOBBLE_STRIP : 1);
 			if (r.kind === "strip") {
 				this.sink.emit({ kind: "turnover", side: c.side, player: c.id, cause: "strip", by: r.defender.id });
 				observePossessionEnd(this.tel, s, "turnover");
@@ -906,12 +912,13 @@ export class MatchLoop {
 		if (step.outcome) this.onFlightOutcome(step.outcome, ctx, rng);
 	}
 
-	private emitPass(ctx: { by: string; side: Side; intended: string | null; copingBearing: number | null; resolution: FlightResolution }, complete: boolean): void {
+	private emitPass(ctx: { by: string; side: Side; intended: string | null; copingBearing: number | null; resolution: FlightResolution }, complete: boolean, brokenBy?: string): void {
 		const distanceM = ctx.resolution.kind === "pass" ? ctx.resolution.distanceM : 0;
+		const broken = brokenBy ? { brokenBy } : {};
 		if (ctx.copingBearing !== null) {
-			this.sink.emit({ kind: "wallPass", side: ctx.side, from: ctx.by, to: ctx.intended ?? ctx.by, distanceM, complete, copingBearing: ctx.copingBearing });
+			this.sink.emit({ kind: "wallPass", side: ctx.side, from: ctx.by, to: ctx.intended ?? ctx.by, distanceM, complete, copingBearing: ctx.copingBearing, ...broken });
 			if (this.tel && complete) this.tel.wallPassComplete += 1;
-		} else this.sink.emit({ kind: "pass", side: ctx.side, from: ctx.by, to: ctx.intended ?? ctx.by, distanceM, complete });
+		} else this.sink.emit({ kind: "pass", side: ctx.side, from: ctx.by, to: ctx.intended ?? ctx.by, distanceM, complete, ...broken });
 	}
 
 	private attemptFields(attempt: ShotAttempt) {
@@ -993,12 +1000,37 @@ export class MatchLoop {
 			}
 			case "caught": {
 				const r = player(s, o.by);
-				this.emitPass(ctx, true);
 				const rp = polarOf(r.pos);
-				this.sink.emit({ kind: "catch", side: r.side, player: r.id, radiusM: rp.r, bearing: rp.bearing });
+				const graded = { ...(o.catch.grade === "bobble" ? { grade: "bobble" as const } : {}), ...(o.catch.hands === 1 ? { hands: 1 as const } : {}) };
+				if (o.loose) {
+					// A ball nobody threw to him, taken out of the air: the ground pickup's
+					// bookkeeping, a beat sooner. A blocked or missed shot that was waiting on
+					// the rebound's fate has it now.
+					if (o.loose.shot) {
+						const attempt = o.loose.shot.attempt;
+						const shooter = player(s, attempt.shooter);
+						const oppTeam = s.teams[otherSide(shooter.side)];
+						if (oppTeam.intel) recordOppShot(oppTeam.intel, attempt.offsetDeg, attempt.releaseRadiusM, shooter.id);
+						this.sink.emit({ kind: "shot", ...this.attemptFields(attempt), outcome: o.loose.shot.outcome, ...(o.loose.shot.blocker ? { blocker: o.loose.shot.blocker } : {}) });
+						const team = s.teams[shooter.side];
+						if (team.intel) recordShotResult(team.intel, shooter.id, false);
+						if (oppTeam.intel) recordShotResult(oppTeam.intel, shooter.id, false);
+					}
+					this.sink.emit({ kind: "catch", side: r.side, player: r.id, radiusM: rp.r, bearing: rp.bearing, loose: true, air: true, ...graded });
+					if (this.tel) this.tel.looseBalls += 1;
+					if (o.loose.origin === "drop" && ctx.by !== "" && ctx.side !== r.side) {
+						const loser = player(s, ctx.by);
+						this.sink.emit({ kind: "turnover", side: loser.side, player: loser.id, cause: "intercept", by: r.id });
+						observePossessionEnd(this.tel, s, "turnover");
+					}
+					this.takePossession(r, "ground", o.catch);
+					return;
+				}
+				this.emitPass(ctx, true);
+				this.sink.emit({ kind: "catch", side: r.side, player: r.id, radiusM: rp.r, bearing: rp.bearing, ...graded });
 				if (Math.abs(offsetFromHeading(rp.bearing, s.heading, s.dir)) <= s.rs.practicalHalfAngleDeg) this.noteBeaten(r);
 				s.lastPasser = { id: ctx.by, t: s.t, wall: ctx.copingBearing !== null };
-				this.hold(r);
+				this.hold(r, o.catch);
 				this.occupancyOnPlay(r, false);
 				return;
 			}
@@ -1015,7 +1047,7 @@ export class MatchLoop {
 				this.sink.emit({ kind: "drop", side: ctx.side, player: o.by });
 				return;
 			case "knocked":
-				this.emitPass(ctx, false);
+				this.emitPass(ctx, false, o.by);
 				return;
 			case "passEnded":
 				this.emitPass(ctx, false);
@@ -1138,21 +1170,25 @@ export class MatchLoop {
 
 	// --- possession bookkeeping ---------------------------------------------------
 
-	private hold(p: PlayerLive): void {
+	/** Take the ball into the hands. `caught` is the catch that brought it there, when there was one:
+	 * a bobble gathers longer, a one-handed ball has further to come in, and the beat before the next
+	 * decision is the gather's. */
+	private hold(p: PlayerLive, caught?: CatchRecord): void {
 		const s = this.state;
 		const contact = sampleBall(s);
+		const durationSec = (caught?.grade === "bobble" ? CATCH_BOBBLE_GATHER : BALL_GATHER_SECONDS) + (caught ? CATCH_STRETCH_GATHER * caught.extension : 0);
 		s.ball = { kind: "held", by: p.id, heldSinceT: s.t, steps: 0, releaseUsed: false, actionEndT: null, action: null,
-			...(contact.pos ? { gather: { from: contact.pos, height: contact.height, startedT: s.t, durationSec: BALL_GATHER_SECONDS } } : {}) };
-		p.reactUntilT = s.t + Math.max(BALL_GATHER_SECONDS, reactionSec(p));
+			...(contact.pos ? { gather: { from: contact.pos, height: contact.height, startedT: s.t, durationSec, ...(caught ? { catch: caught } : {}) } } : {}) };
+		p.reactUntilT = s.t + Math.max(durationSec, reactionSec(p));
 		p.mode = "formation";
 		p.target = null;
 		if (s.possession.side !== p.side) this.startPossession(p.side);
 	}
 
-	private takePossession(p: PlayerLive, how: "strip" | "intercept" | "ground"): void {
+	private takePossession(p: PlayerLive, how: "strip" | "intercept" | "ground", caught?: CatchRecord): void {
 		const s = this.state;
 		if (s.possession.side !== null && s.possession.side !== p.side && how !== "ground") observePossessionEnd(this.tel, s, "turnover");
-		this.hold(p);
+		this.hold(p, caught);
 		if (how === "strip") p.stripT = s.t;
 		if (how === "ground") this.occupancyOnPlay(p, true);
 	}

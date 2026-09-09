@@ -6,6 +6,7 @@ export { phaseOffset } from "./gait";
 import type { PlayerAction } from "../../../src/engine/live";
 import { stanceOf, type Stance, type StanceLayer } from "./stance";
 import { isRelease, type ActionLayers } from "./actions";
+import { CATCH_BOBBLE_POP } from "../../../src/engine/positional/constants";
 
 /** The skeletal solve for one athlete, in athlete-local space.
  *
@@ -75,6 +76,17 @@ export interface PoseInput {
 	 * The engine's own ruled touch is a separate and later curve; the two take whichever
 	 * is asking for more. */
 	contest?: number;
+	/** The catch: before the contact, the posture the reach is reading off the flight
+	 * (`rig/contest.ts`); after it, the engine's own record on the gather. `blind` is how
+	 * far behind the eyes the ball arrives, `side` which side, `extension` how far out on
+	 * the reach, `hands` how many go to it, `relSpeed` how hard it comes in, `grade`
+	 * whether it was juggled, and `snatch` an interceptor's take rather than a receiver's.
+	 * Absent is a catch as it always was, and every term keyed on it is an exact no-op. */
+	catch?: { blind: number; side: number; extension: number; hands: 1 | 2; relSpeed: number; grade?: "clean" | "bobble"; snatch?: boolean };
+	/** Seconds since these hands spilled the ball -- a fumble the engine ruled on this
+	 * athlete -- while the grab after it is still what the body is doing. Absent is an
+	 * athlete who did not just drop anything. */
+	spill?: number;
 	/** How tired the athlete is, 0 fresh and 1 spent, from the engine. It already reaches
 	 * the picture indirectly -- the fatigue speed cap slows a tired athlete and the rig
 	 * draws the slower gait -- but a tired body does not simply move slower: it carries
@@ -733,6 +745,27 @@ export function solvePose(input: PoseInput): Pose {
 	// with its arms down while a ball flew into its chest. Absent, this is 1 and the
 	// carry is the carry it always was.
 	const catching = M.smoothstep(input.gather ?? 1, 0, .46);
+	// The catch, as the engine ruled it or as the reach is reading it off the flight.
+	const caught = input.catch;
+	const blind = M.clamp(caught?.blind ?? 0, 0, 1), oneHand = caught?.hands === 1 ? 1 : 0, snatch = caught?.snatch ? 1 : 0;
+	// The secure. A gather ends with the ball at the hold point and the carry simply
+	// began: catch, then carry, with no beat between in which the ball was made safe.
+	// This is that beat -- the ball drawn in against the chest, the elbows folding, the
+	// trunk giving a little -- keyed on the published gather progress past its own end,
+	// and scaled by how hard the ball came in and whether it was juggled. A soft, clean
+	// ball is not absorbed at all, and by a gather and a half it is gone.
+	const gatherAt = input.gather ?? 1;
+	const hard = caught ? M.smoothstep(caught.relSpeed, 5, 14) * (caught.grade === "bobble" ? 1.25 : 1) : 0;
+	const securing = input.ball && caught ? Math.min(1, hard * Math.sin(Math.PI * M.clamp((gatherAt - .55) / 1.05, 0, 1))) : 0;
+	// The bobble. The engine's own gather pops a juggled ball out of the hands and brings
+	// it back; the hands chase it from beneath rather than riding up on it, the eyes go
+	// with it and the trunk checks. Zero for a clean gather, which is the line it was.
+	const bobble = input.ball && caught?.grade === "bobble" ? CATCH_BOBBLE_POP * Math.sin(Math.PI * M.clamp(gatherAt, 0, 1)) : 0;
+	const juggling = bobble / CATCH_BOBBLE_POP;
+	// The spill. A ball that just left these hands against their will is grabbed after:
+	// the hands down after it, the eyes on it, the trunk a half step over it. Gone in
+	// under half a second, and absent on anyone who did not just drop anything.
+	const spilling = input.spill !== undefined ? M.smoothstep(input.spill, 0, .14) * (1 - M.smoothstep(input.spill, .18, .40)) : 0;
 	// A contest is thrown up and then recovered from, and the engine gives the whole
 	// thing a quarter of a second. Held at full strength from the first frame, the arms
 	// went from a ready stance to fully overhead between two frames -- a hundred and
@@ -744,7 +777,8 @@ export function solvePose(input: PoseInput): Pose {
 	// ball in the air on its way to this athlete, read off the published trajectory by
 	// `rig/contest.ts`, which is the only anticipation the engine makes possible and the
 	// only one it makes honest. Whichever is asking for more of the arms gets them.
-	const contesting = Math.max(input.contest ?? 0, blockWeight);
+	// And a spill keeps the arms out after the ball that got away, at the ball itself.
+	const contesting = Math.max(input.contest ?? 0, blockWeight, spilling * .75);
 	const age = M.clamp(input.actionTime ?? .12, 0, .35);
 	// Release, whip, unwind. A throw with no wind-up has to do all of its rotation
 	// after the ball has gone, so the windows are spread over the action the engine
@@ -822,6 +856,8 @@ export function solvePose(input: PoseInput): Pose {
 		cock: release ? input.releaseStances ? releasedPart("set", armAt) : (input.releaseSet ?? 0) : cockArm,
 		// A set shooter pumps the ball a little in his own rhythm, waiting for the Window.
 		pump: .022 * pulse,
+		// The secure: the ball drawn in to the chest over the beat after a hard catch.
+		hug: securing * .85,
 	}) : undefined;
 	const reach = held && carry ? held.clone().addScaledVector(carry.offset, release ? 1 - launch : 1) : undefined;
 
@@ -1281,6 +1317,9 @@ export function solvePose(input: PoseInput): Pose {
 	 * anticipated contest is different -- the ball it is reaching for IS the play -- so it
 	 * shares the look, and the two weights cross over rather than switching. */
 	let claimed = false;
+	/** How much of the gaze a receiver's own incoming ball has taken, before the catch
+	 * claims it outright: the look hands over to the carry's rather than switching. */
+	let watching = 0;
 
 	const freePelvis = pelvis.clone(), frees = [pPitch, pYaw, pRoll, cPitch, cYaw, cRoll] as const;
 	const freeHeadTurn = headTurn;
@@ -1445,7 +1484,8 @@ export function solvePose(input: PoseInput): Pose {
 		// has to arrive as well -- the crouch, the gaze and the arms are one movement,
 		// so they are all on the one curve that is zero at both ends of the window.
 		const load = contesting;
-		pelvis.y -= .050 * load; cPitch += .06 * load;
+		// A snatch sits lower into it: a hand thrust into a lane is a lunge, not a raise.
+		pelvis.y -= (.050 + .030 * snatch) * load; cPitch += (.06 + .03 * snatch) * load;
 		headLevel = mix(headLevel, .70, load); headTip = mix(headTip, .16, load); headTurn = mix(headTurn, 0, load);
 		// A block is a play on a particular ball. Turning the trunk into it and watching
 		// it costs two rotations and is the difference between contesting a pass and
@@ -1465,11 +1505,40 @@ export function solvePose(input: PoseInput): Pose {
 				// frames is a chest flipping fourteen degrees each way at every frame, which
 				// is what a ball crossing the athlete's own axis produced.
 				const off = Math.atan2(-bearing.x, -bearing.z);
-				const yaw = M.clamp(off, -.9, .9) * (1 - M.smoothstep(Math.abs(off), 1.9, 3.10));
-				pYaw += yaw * .30 * load; cYaw += yaw * .55 * load;
+				// And further round for a ball arriving from behind the eyes: an
+				// over-the-shoulder catch is taken with the trunk opened onto the ball and the
+				// head turned to the neck's limit, which a front catch never needs.
+				const turn = .9 + .55 * blind;
+				// And not for a ball at the body: a chest catch has no bearing worth turning
+				// onto, and a contact a hand's width off the axis swung the hips eight
+				// degrees between two frames as the engine's point moved a few centimetres.
+				const yaw = M.clamp(off, -turn, turn) * (1 - M.smoothstep(Math.abs(off), 1.9 + .5 * blind, 3.10)) * M.smoothstep(bearing.length(), .10, .30);
+				pYaw += yaw * (.30 + .12 * blind) * load; cYaw += yaw * .55 * load;
 			}
 			if (claimed) gazes = [[input.contact.clone(), .55 * load]];
+			else if (caught) {
+				// A receiver watches his own ball in. The same look, at the same weight, that
+				// the carry takes outright on the frame the engine rules the catch: keyed on
+				// `claimed` alone it appeared on that frame at full weight, and a head that was
+				// watching the play snapped down to the ball in its hands at two thousand
+				// degrees a second. The play's look gives way to it by the same weight below.
+				gazes.push([input.contact.clone(), .55 * load]);
+				watching = load;
+			}
 		}
+	}
+	// The secure, the bobble and the spill: the trunk's share of each. The hands' share
+	// is with the arms below, and the ball's is the engine's own gather.
+	// (`headTip` is positive up: a block looks up at the ball overhead, a tired runner's
+	// gaze drops.) The secure looks down into the hands, the bobble up at the popped ball,
+	// the spill down after the one that got away.
+	// The fold is larger than it looks: the ball drawn in to the chest also relaxes the
+	// reach solver's own hinge, and this has to win over that to read as a give.
+	if (securing > 1e-6) { cPitch += .15 * securing; pelvis.y -= .018 * securing; headTip = mix(headTip, -.12, securing); }
+	if (juggling > 1e-6) { cPitch -= .045 * juggling; headTip = mix(headTip, .14, juggling); headLevel = mix(headLevel, .78, juggling); }
+	if (spilling > 1e-6) {
+		cPitch += .10 * spilling; pelvis.y -= .030 * spilling; headTip = mix(headTip, -.22, spilling);
+		if (input.contact) gazes.push([input.contact.clone(), .70 * spilling]);
 	}
 
 	// Nothing nearer has claimed the gaze, so the athlete watches the play. Fourteen
@@ -1491,7 +1560,10 @@ export function solvePose(input: PoseInput): Pose {
 			// it is noticing it. A neck turns seventy or eighty; a standing athlete spends
 			// most of that on the ball, and a runner still gives it much less, because they
 			// have somewhere to be.
-			gazes.push([input.lookAt.clone(), mix(.82, .34, run) * near]);
+			// A runner takes a ball arriving over his shoulder with more of his head than a
+			// runner gives the play, and a receiver whose own ball is arriving has already
+			// handed most of the look to it above.
+			gazes.push([input.lookAt.clone(), mix(mix(.82, .34, run), .90, blind * Math.min(1, contesting)) * near * (1 - watching)]);
 			// And past what a neck covers, the shoulders go too. Nobody tracks a ball behind
 			// their own shoulder with their neck alone: they open the chest onto it, and the
 			// hips follow a little. It is the whole difference between an athlete watching a
@@ -1911,13 +1983,21 @@ export function solvePose(input: PoseInput): Pose {
 				lift = reachToward(shoulder, raised.hand, ball, front);
 				const cradle = carry ? cradleOf(sign, carry.tuck) : axisOf(chestQuat, new V(sign * .78, -.52, .18));
 				liftPole = liftPole.clone().lerp(cradle, front);
-				reachedBy = up * mix(1, committed, front);
+				// One hand. A ball at the stretch, or wide of the shoulders, is one hand's: the
+				// far arm stays out where it was, for balance, and comes to the ball over the
+				// gather once the near hand has it. Which is the near one is the ball's side,
+				// and the carrying hand where the ball is on the axis.
+				const nearSide = Math.abs(caught?.side ?? 0) > .15 ? Math.sign(caught!.side) : leading ? sign : -sign;
+				const farArm = oneHand * (sign === nearSide ? 0 : 1) * (input.gather === undefined ? 1 : 1 - catching);
+				reachedBy = up * mix(1, committed, front) * (1 - .80 * farArm);
 			}
 			target = reachToward(shoulder, target, lift, reachedBy);
 			pole2 = poleToward(target.clone().sub(shoulder), pole2, liftPole, reachedBy, outboard);
-			// A ball is contested with the fingers, not with two fists.
-			curl = mix(curl, .06, up); roll = mix(roll, -sign * .22, up);
+			// A ball is contested with the fingers, not with two fists; a snatch spreads them.
+			curl = mix(curl, .06 - .03 * snatch, up); roll = mix(roll, -sign * .22, up);
 		}
+		// The grab after a spilled ball: hands closing on air.
+		if (spilling > 1e-6) curl = mix(curl, .35, spilling);
 		if (showing > 1e-6 && showAt) {
 			// Showing for the ball. Standing on his point a receiver brings both hands up in
 			// front of the chest, open, to the carrier: a target, which is what a receiver
@@ -1972,12 +2052,20 @@ export function solvePose(input: PoseInput): Pose {
 				// hip, and the hands hand it over as it goes.
 				const own = M.smoothstep(sign * carry.side, -.5, .5);
 				const arrived = mix(1 - carry.tuck, 1, own);
-				const holding = arrived * Math.min(1, catching + (input.contest ?? 0) * committed);
+				// One hand: the far arm was kept out of the reach, and it comes onto the ball
+				// over the gather rather than on the frame the catch is ruled.
+				const nearSide = Math.abs(caught?.side ?? 0) > .15 ? Math.sign(caught!.side) : leading ? sign : -sign;
+				const farHold = oneHand * (sign === nearSide ? 0 : 1) * (1 - catching);
+				const holding = arrived * Math.min(1, catching + (input.contest ?? 0) * committed) * (1 - .80 * farHold);
 				const cradle = cradleOf(sign, carry.tuck);
-				carryTarget = reachToward(shoulder, carryTarget, grip(reach, -.015), holding);
+				// A juggled ball is chased from beneath: the hands go under the popped ball
+				// rather than riding up on it, open, and close on it as it comes back down.
+				const under = bobble > 1e-6 ? reach.clone().setY(reach.y - .70 * bobble) : reach;
+				carryTarget = reachToward(shoulder, carryTarget, grip(under, -.015), holding);
 				carryPole = poleToward(carryTarget.clone().sub(shoulder), carryPole, cradle, Math.max(holding, arrived * catching), outboard);
 				// Only as far as a ball allows: a hand on a ball is a wide grip, not a fist.
 				carryCurl = mix(carryCurl, .60, holding * carry.settle);
+				carryCurl = mix(carryCurl, .12, juggling);
 				// The shield's free arm: the one on the presser's side, bent and low across the
 				// front, between him and the ball. Not a straight arm -- fending him off with
 				// one is a foul (7.3) -- a guard: elbow in, forearm across the waist.

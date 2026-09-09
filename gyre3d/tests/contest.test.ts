@@ -3,7 +3,7 @@ import { Vector3 } from "three";
 import { sampleGather, trajectorySegment } from "../../src/engine/positional/ballMotion";
 import { BALL_GATHER_SECONDS } from "../../src/engine/positional/constants";
 import { solvePose } from "../src/rig/pose";
-import { contestOf } from "../src/rig/contest";
+import { catchRead, contestOf } from "../src/rig/contest";
 
 /** A pass along +x at head height, arriving over five metres in half a second. */
 const lane = (startHeight = 1.6, endHeight = 1.6) =>
@@ -93,5 +93,34 @@ describe("a ball in the air, and the athlete about to be within reach of it", ()
 		const edge = contestOf(lane(), 10.25, { x: 0, y: .95 })!.reach;
 		expect(edge).toBeLessThan(middle * .75);
 		expect(edge).toBeGreaterThan(0);
+	});
+});
+
+describe("the catch the reach is reading", () => {
+	it("a snatch goes up later and faster than a take, and arrives at the same ball", () => {
+		// A fifth of a second out the receiver's hands are already on their way; the
+		// interceptor's are not. A tenth out the snatch is further up than the take.
+		expect(contestOf(lane(), 10.05, { x: 0, y: 0 })!.reach).toBeGreaterThan(0);
+		expect(contestOf(lane(), 10.05, { x: 0, y: 0 }, { snatch: true })).toBeNull();
+		// Steeper: over the last tenth before the ball the snatch covers more of its rise.
+		const rise = (snatch: boolean) => contestOf(lane(), 10.20, { x: 0, y: 0 }, { snatch })!.reach - contestOf(lane(), 10.15, { x: 0, y: 0 }, { snatch })!.reach;
+		expect(rise(true)).toBeGreaterThan(rise(false) + .1);
+		expect(contestOf(lane(), 10.15, { x: 0, y: 0 }, { snatch: true })!.at).toEqual(contestOf(lane(), 10.15, { x: 0, y: 0 })!.at);
+		expect(contestOf(lane(), 10.25, { x: 0, y: 0 }, { snatch: true })!.reach).toBeCloseTo(contestOf(lane(), 10.25, { x: 0, y: 0 })!.reach, 6);
+	});
+	it("reads the posture the engine prices: a standing athlete faces the ball, a runner is blind to one from behind", () => {
+		const at = contestOf(lane(), 10.25, { x: 0, y: 0 })!;
+		expect(at.velocity.x).toBeGreaterThan(0);
+		expect(catchRead(at, { pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } }).blind).toBe(0);
+		// Running +x with the ball travelling +x: over the shoulder.
+		expect(catchRead(at, { pos: { x: 0, y: 0 }, vel: { x: 5, y: 0 } }).blind).toBe(1);
+		expect(catchRead(at, { pos: { x: 0, y: 0 }, vel: { x: -5, y: 0 } }).blind).toBe(0);
+		// A ball at the body is two hands; one a reach out to the side is one.
+		expect(catchRead(at, { pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } }).hands).toBe(2);
+		const wide = contestOf(lane(), 10.25, { x: 0, y: .7 })!;
+		const read = catchRead(wide, { pos: { x: 0, y: .7 }, vel: { x: 0, y: 0 } });
+		expect(read.hands).toBe(1);
+		expect(read.extension).toBeGreaterThan(.8);
+		expect(Math.abs(read.side)).toBeGreaterThan(.8);
 	});
 });

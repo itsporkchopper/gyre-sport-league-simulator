@@ -464,6 +464,45 @@ export const CATCH_IDEAL_HEIGHT = 1.5;
 export const CATCH_BAND = 0.45;
 export const CATCH_MOVING = 0.3;
 export const CATCH_MARKED = 0.5;
+/**
+ * The catch, read off the hands.
+ *
+ * Until this banner a catch was one draw at the first instant the ball touched the
+ * reach cylinder: every catch was taken at the fingertips, a receiver had no front,
+ * one marker counted, and a ball either stayed cleanly or was gone. The terms below
+ * price the posture the contact instant implies and grade what the hands did with it.
+ */
+/** The receiver's speed at which the moving penalty is whole, m/s. Below it the penalty
+ * is proportional: a receiver drifting onto his point at a metre a second is not a
+ * receiver at full stride, and the old flag charged them the same. */
+export const CATCH_STRIDE_SPEED = 4;
+/** Logit cost of a ball arriving from behind the eyes (blind 1): the over-the-shoulder
+ * catch. A standing receiver faces the ball and is never blind. */
+export const CATCH_BLIND = 0.9;
+/** Logit cost of a full-stretch, one-handed ball (extension 1) over a two-handed one, and
+ * the extension (share of the reach radius) inside which both hands get to the ball. */
+export const CATCH_STRETCH = 1.2;
+export const CATCH_TWO_HAND = 0.6;
+/** Traffic is the sum of every marker's closeness inside MARKED_RANGE, capped here: a
+ * third body adds less than the second. */
+export const CATCH_TRAFFIC_CAP = 1.6;
+/** Logit cost of a ball nobody threw to him: a rebound, a knock-down, a bobble, taken in
+ * the air off a read rather than a route. */
+export const CATCH_LOOSE = 0.8;
+/** How far below the hold logit the clean logit sits: the share of held balls that are
+ * bobbled. At the centre and an easy ball one held catch in thirty; over a match, with
+ * the posture terms in, about one in ten (probe:catching, 20 matches: 18% at 1.6). */
+export const CATCH_CLEAN_MARGIN = 1.1;
+/** A bobbled ball's gather, s, against BALL_GATHER_SECONDS for a clean one; and the extra
+ * gather per unit of extension, s, for bringing a one-handed ball in to the body. */
+export const CATCH_BOBBLE_GATHER = 0.55;
+export const CATCH_STRETCH_GATHER = 0.12;
+/** The strip hazard multiplier while the carrier is still bobbling the ball. */
+export const CATCH_BOBBLE_STRIP = 2.5;
+/** How high a bobbled ball leaves the hands over the gather, m: what the picture draws. */
+export const CATCH_BOBBLE_POP = 0.22;
+/** Seconds before the athlete a ball just came off may go for it again: the juggle. */
+export const CATCH_JUGGLE_REACT = 0.12;
 /** Intercept quality: logit of a clean take at the interception centre, per rating point, and the share of failed takes that knock the ball down. */
 export const INTERCEPT_BASE = -1.1;
 export const INTERCEPT_SKILL = 0.04;

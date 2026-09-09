@@ -80,6 +80,8 @@ export const emptyPlayerLine = (playerId: string, side: Side, started: boolean):
 	wallPasses: 0,
 	wallPassesComplete: 0,
 	drops: 0,
+	bobbles: 0,
+	breakups: 0,
 	turnovers: 0,
 	turnoversBy: zeroRecord(TURNOVER_CAUSES),
 	fouls: 0,
@@ -131,6 +133,8 @@ export const emptyTeamLine = (side: Side, teamId: string): TeamStatLine => ({
 	wallPasses: 0,
 	wallPassesComplete: 0,
 	drops: 0,
+	bobbles: 0,
+	breakups: 0,
 	turnovers: 0,
 	turnoversBy: zeroRecord(TURNOVER_CAUSES),
 	fouls: 0,
@@ -271,6 +275,10 @@ export const foldEvents = (events: readonly MatchEvent[], ctx: FoldContext): Mat
 					line.passesComplete += 1;
 					tl.passesComplete += 1;
 				}
+				if (e.brokenBy) {
+					P(e.brokenBy).breakups += 1;
+					T(e.side === "home" ? "away" : "home").breakups += 1;
+				}
 				break;
 			}
 			case "wallPass": {
@@ -286,10 +294,18 @@ export const foldEvents = (events: readonly MatchEvent[], ctx: FoldContext): Mat
 					line.wallPassesComplete += 1;
 					tl.wallPassesComplete += 1;
 				}
+				if (e.brokenBy) {
+					P(e.brokenBy).breakups += 1;
+					T(e.side === "home" ? "away" : "home").breakups += 1;
+				}
 				break;
 			}
 			case "catch":
 				if (e.loose) openPossession(e.side, e.t, e.turn);
+				if (e.grade === "bobble") {
+					P(e.player).bobbles += 1;
+					T(e.side).bobbles += 1;
+				}
 				break;
 			case "drop":
 				P(e.player).drops += 1;

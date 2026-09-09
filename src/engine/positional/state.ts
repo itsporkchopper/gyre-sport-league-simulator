@@ -164,11 +164,37 @@ export interface TeamLive {
 }
 
 export type BallState =
-	| { kind: "held"; by: string; heldSinceT: number; steps: number; releaseUsed: boolean; actionEndT: number | null; action: HeldAction | null; gather?: { from: Vec2; height: number; startedT: number; durationSec: number } }
+	| { kind: "held"; by: string; heldSinceT: number; steps: number; releaseUsed: boolean; actionEndT: number | null; action: HeldAction | null; gather?: Gather }
 	| FlightState
 	| { kind: "ground"; pos: Vec2; vel: Vec2; lastTouch: string; lastTouchSide: Side; sinceT: number; fromSpout: Side | null; decel: number; origin: GroundOrigin }
 	| { kind: "transit"; enteredT: number; exitT: number; entryHeading: number; scoredBy: Side }
 	| { kind: "dead"; reason: ClockStopReason };
+
+/**
+ * The ball coming into the hands after a contact: from where, over how long, and --
+ * when it was a catch -- what the catch was. `catch` is read by the gather's own
+ * sampler (a bobble pops) and by the presentation; absent, the gather is the
+ * quarter-second line it always was (a ground pickup, a strip, a Spout collection).
+ */
+export interface Gather {
+	from: Vec2;
+	height: number;
+	startedT: number;
+	durationSec: number;
+	catch?: CatchRecord;
+}
+
+/** What a catch was, as the resolver ruled it: the grade and the posture it was taken in (`physics/catch.ts`). */
+export interface CatchRecord {
+	grade: "clean" | "bobble";
+	extension: number;
+	side: number;
+	blind: number;
+	hands: 1 | 2;
+	relSpeed: number;
+	/** A ball nobody threw to him, taken in the air. */
+	loose?: true;
+}
 
 /**
  * A ball in the air. The trajectory is authoritative and analytic (gravity
@@ -184,8 +210,10 @@ export interface FlightState {
 	side: Side;
 	purpose: "pass" | "wallPass" | "shot" | "rebound" | "recover";
 	trajectory?: BallTrajectorySegment[];
-	/** The last hand on the ball, for the renderer's contact pose. */
-	touch?: { by: string; atT: number; resolved: boolean };
+	/** The last hand on the ball, for the renderer's contact pose. `kind` is what that
+	 * hand did: a loose flight launched by a fumble or a knock carries the touch that
+	 * spilled it, so the picture knows the ball left those hands against their will. */
+	touch?: { by: string; atT: number; resolved: boolean; kind?: FlightContactKind };
 	contactSurface?: "drum" | "coping" | "roof";
 	/** The coping contact is above the wall: the ball is dead when it gets there (3.8). */
 	overCoping?: boolean;

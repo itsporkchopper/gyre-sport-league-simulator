@@ -144,3 +144,37 @@ as over the metres of approach. `gyre3d` spends one weight as three curves (the
 hands lead and overshoot a little, the trunk follows, the hips arrive last),
 holds every stance alive at the athlete's own tempo, and takes a throw from a
 set from the cocked ball on the set's own base.
+
+## The catch, read off the hands
+
+The engine's side of this is a change, not a layer: a receiver is ruled at the
+closest approach of the ball to his body rather than at the first touch of his
+fingertips, the price reads the posture that instant implies, one draw grades
+the contact clean, bobble or fumble, and a ball nobody threw -- a rebound, a
+knock-down, a bobble -- may be taken out of the air by anyone who has read it
+(`docs/design/02-engine.md` 12.5, "The catch"). The golden moved; at 400
+matches the bands are where they were, with "balls over the coping" (3.08 in
+[0, 3], 2.73 before on the same seeds) a coin flip at its bound like Spout
+retention: ablations and a fresh 60-match sample move it both ways. What reaches the renderer: `ball.gather.catch` carries the
+catch the resolver ruled -- `grade` (clean or bobble), `extension`, `side`,
+`blind`, `hands`, `relSpeed`, `loose` -- and `sampleGather` pops a bobbled ball
+out of the hands and back over the gather, so the ball the picture draws is
+juggled without the rig deciding anything; `ball.flight.touch.kind` is what the
+last hand did, and a loose flight launched by a fumble or a knock is stamped
+with the touch that spilled it; `ball.flight.hands` now exists on loose flights
+too, so the reach the rig already reads off the trajectory fires for rebounds.
+Absent, every field is the catch as it was.
+
+`gyre3d` draws it. The reach reads the same posture ahead of the contact off the
+closest approach (`rig/contest.ts` `catchRead`) and the engine's own record
+after it, so the two agree at the handover; a receiver's eyes go to his own ball
+and hand over to the carry's look rather than switching on the catch frame. A
+ball from behind the eyes opens the trunk further and turns the head to the
+neck's limit; a one-handed ball keeps the far arm out for balance and brings it
+in over the gather; a hard ball is secured after the gather, drawn in against
+the chest with the trunk giving, and a soft clean one is not; a bobble is chased
+from beneath with the hands open; a fumble is grabbed after for a third of a
+second; an interceptor's hand goes up later and faster than a receiver's, lower
+into it, fingers spread. The Player Lab has a clip for each (`bobble`,
+`blindCatch`, `oneHandCatch`, `snatch`, `drop`) and `npm run pose` photographs
+them.

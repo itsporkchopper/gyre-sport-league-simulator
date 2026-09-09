@@ -20,21 +20,24 @@ import { BALL_COR, WINDOW_SILL_M } from "../../geometry/constants";
 import type { Rng } from "../../rng/Rng";
 import { fatigueEffects } from "../../tactics/fatigue";
 import { windowCrossing, type Crossing } from "../physics/aperture";
-import { catchQuality, handPlacementSd, interceptQuality, laneHandSd } from "../physics/execution";
+import { catchPosture, type CatchPosture } from "../physics/catch";
+import { catchQuality, gradeCatch, handPlacementSd, interceptQuality, laneHandSd } from "../physics/execution";
 import { perturbLaunch, segmentFromVelocity, timeToHeight, type Vec3 } from "../physics/launch";
 import { contactAt, reachOf, type Reach } from "../physics/reach";
 import { reflect } from "../physics/surfaces";
 import { reachM } from "./actions/shot";
 import { constrainFlight, launchRebound, sampleTrajectory, trajectorySegment } from "./ballMotion";
-import { BLOCK_COR, BLOCK_TANGENT, BOUNCE_TANGENT, FINGER_R, FUMBLE_COR, GROUND_DECEL, HAND_SETTLE_SEC, HAND_SPEED, HAND_UP_M, LEAP_ARC_STEP, LEAP_GRAVITY, LEAP_HAND_PENALTY, LEAP_LOAD_SEC, LEAP_MIN_NOTICE, LEAP_REACH_BASE, LEAP_REACH_GAIN, MARKED_RANGE, PALM_R, PASS_BOUNCES, PLUG_P, REACQUIRE_HAND, TIP_DEFLECT_RAD, WARDEN_SET_RANGE } from "./constants";
-import { dist, leapHeightAt, onPitchPlayers, otherSide, player, radiusOf, type FlightContactKind, type FlightState, type MatchState, type PlayerLive, type ShotOutcomeKind, type Vec2 } from "./state";
+import { BLOCK_COR, BLOCK_TANGENT, BOUNCE_TANGENT, FINGER_R, FUMBLE_COR, GROUND_DECEL, HAND_SETTLE_SEC, HAND_SPEED, HAND_UP_M, LEAP_ARC_STEP, LEAP_GRAVITY, LEAP_HAND_PENALTY, LEAP_LOAD_SEC, LEAP_MIN_NOTICE, LEAP_REACH_BASE, LEAP_REACH_GAIN, PALM_R, PASS_BOUNCES, PLUG_P, REACQUIRE_HAND, TIP_DEFLECT_RAD, WARDEN_SET_RANGE } from "./constants";
+import { dist, leapHeightAt, onPitchPlayers, otherSide, player, radiusOf, type BallTrajectorySegment, type CatchRecord, type FlightContactKind, type FlightState, type GroundOrigin, type MatchState, type PlayerLive, type ShotAttempt, type ShotOutcomeKind, type Vec2 } from "./state";
 
 export type FlightOutcome =
 	/** A shot (or a blocked shot's rebound) through the Window. */
 	| { kind: "score"; entryHeading: number; deflected: boolean; tipped: boolean }
 	/** A shot's fate is known and it did not score; the ball has already been relaunched or grounded, or waits at the coping when `overCoping`. */
 	| { kind: "shot"; outcome: ShotOutcomeKind; blocker: string | null; overCoping: boolean }
-	| { kind: "caught"; by: string }
+	/** A receiver held a pass, or -- `loose` -- somebody took a ball nobody threw to him out of the air;
+	 * a scavenged blocked or missed shot carries its waiting `shot` so the loop can emit it. */
+	| { kind: "caught"; by: string; catch: CatchRecord; loose?: { origin: GroundOrigin; shot?: { attempt: ShotAttempt; outcome: ShotOutcomeKind; blocker: string | null } } }
 	| { kind: "intercepted"; by: string }
 	| { kind: "fumbled"; by: string }
 	| { kind: "knocked"; by: string }
@@ -55,7 +58,7 @@ export interface FlightStep {
 interface Candidate {
 	p: PlayerLive;
 	t: number;
-	role: "warden" | "blocker" | "receiver" | "interceptor";
+	role: "warden" | "blocker" | "receiver" | "interceptor" | "scavenger";
 	reach: Reach;
 }
 
@@ -89,6 +92,9 @@ const roleOf = (f: FlightState, s: MatchState, p: PlayerLive): Candidate["role"]
 		if (p.id === f.resolution.receiver) return "receiver";
 		return p.side === f.side ? null : "interceptor";
 	}
+	// A ball nobody owns is anybody's: a rebound, a knock-down, a bobble, a blocked shot.
+	// Not a recover (3.4: the ball is his to pick up) and not a Still Shot.
+	if (f.resolution.kind === "loose") return "scavenger";
 	return null;
 };
 
@@ -188,20 +194,65 @@ const candidates = (s: MatchState, f: FlightState, t0: number, t1: number): Cand
 		const ready = reactAt + (set ? 0 : Math.max(0, reach.radiusM - HAND_UP_M) / HAND_SPEED);
 		for (const seg of f.trajectory) {
 			if (seg.endT < t0 - EPS || seg.startT > t1 + EPS) continue;
-			const t = contactAt(seg, Math.max(t0, ready), t1, p.pos, reach);
-			if (t !== null) {
-				out.push({ p, t, role, reach });
-				break;
-			}
+			const entry = contactAt(seg, Math.max(t0, ready), t1, p.pos, reach);
+			if (entry === null) continue;
+			// A receiver takes the ball where it comes closest to his body, not where it
+			// first touches his fingertips: a pass thrown at the chest is caught at the
+			// chest. The instant is deferred to a later slice while the ball is still on
+			// its way in, and a defender's hand between here and there is resolved first.
+			// A defender's or a scavenger's hand goes to the first touch: he wants it now.
+			const t = role === "receiver" ? closestApproach(seg, entry, p.pos, reach) : entry;
+			if (t > t1 + EPS) break;
+			out.push({ p, t, role, reach });
+			break;
 		}
 	}
 	return out.sort((a, b) => a.t - b.t || (a.p.id < b.p.id ? -1 : 1));
 };
 
+/**
+ * The instant on `seg`, at or after `entry`, at which the ball is nearest the body in
+ * plan while still inside the reach: the closest approach, clamped to the interval the
+ * ball is inside. A ball already receding at `entry` (it dropped into reach from above)
+ * is taken at `entry`.
+ */
+const closestApproach = (seg: BallTrajectorySegment, entry: number, pos: Vec2, reach: Reach): number => {
+	const duration = Math.max(1e-9, seg.endT - seg.startT);
+	const vx = (seg.to.x - seg.from.x) / duration;
+	const vy = (seg.to.y - seg.from.y) / duration;
+	const a = vx * vx + vy * vy;
+	if (a < 1e-12) return entry;
+	const px = seg.from.x - pos.x;
+	const py = seg.from.y - pos.y;
+	const tc = seg.startT - (px * vx + py * vy) / a;
+	if (tc <= entry) return entry;
+	// The last instant inside the envelope: the far root of the same quadratic.
+	const b = 2 * (px * vx + py * vy);
+	const c = px * px + py * py - reach.radiusM * reach.radiusM;
+	const disc = b * b - 4 * a * c;
+	const exit = disc < 0 ? entry : Math.min(seg.endT, seg.startT + (-b + Math.sqrt(disc)) / (2 * a));
+	const t = Math.max(entry, Math.min(tc, exit));
+	// A ball still rising can be out of reach overhead by the time it is nearest: it is taken on the way in.
+	return sampleTrajectory([seg], t).height <= reach.heightM ? t : entry;
+};
+
 const record = (f: FlightState, by: string, atT: number, kind: FlightContactKind): void => {
 	(f.contacts ??= []).push({ by, atT, kind });
-	if (kind !== "miss") f.touch = { by, atT, resolved: true };
+	if (kind !== "miss") f.touch = { by, atT, resolved: true, kind };
 };
+
+/** The posture a hand at `at` takes the ball in, read off resolved state. */
+const postureOf = (s: MatchState, p: PlayerLive, at: ReturnType<typeof sampleTrajectory>, reach: Reach): CatchPosture =>
+	catchPosture({
+		receiver: { pos: p.pos, vel: p.vel },
+		ball: { pos: at.pos, height: at.height, velocity: at.velocity },
+		reach,
+		markers: onPitchPlayers(s, otherSide(p.side)).map((d) => ({ pos: d.pos, shadowing: d.attrs.shadowing })),
+	});
+
+const catchRecord = (grade: "clean" | "bobble", posture: CatchPosture, loose: boolean): CatchRecord => ({
+	grade, extension: posture.extension, side: posture.side, blind: posture.blind, hands: posture.hands, relSpeed: posture.relSpeed, ...(loose ? { loose: true as const } : {}),
+});
 
 /** A hand at the ball. Returns the outcome when the contact settles the flight, null when the ball flies on. */
 const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, plugging: { id: string | null }): { outcome: FlightOutcome; changed: boolean } => {
@@ -235,7 +286,7 @@ const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, p
 			const attempt = f.resolution.attempt;
 			const outcome: ShotOutcomeKind = c.role === "warden" ? "blocked_warden" : "blocked_other";
 			const touch = f.touch;
-			launchRebound(s, at.pos, at.height, out, "block", c.p.id, c.p.side, false, c.t);
+			launchRebound(s, at.pos, at.height, out, "block", c.p.id, c.p.side, false, c.t, c.p.id);
 			if (s.ball.kind === "flight") {
 				s.ball.resolution = { kind: "loose", origin: "block", shot: { attempt, outcome, blocker: c.p.id } };
 				if (touch) s.ball.touch = touch;
@@ -250,29 +301,33 @@ const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, p
 		f.resolution.tipped = true;
 		return { outcome: null, changed: true };
 	}
-	if (c.role === "receiver") {
-		const rel = Math.hypot(v.x - c.p.vel.x, v.y - c.p.vel.y, v.z);
-		const moving = hypot(c.p.vel.x, c.p.vel.y) > 1;
-		let marker: { distM: number; shadowing: number } | null = null;
-		for (const d of onPitchPlayers(s, otherSide(c.p.side))) {
-			const m = dist(d.pos, c.p.pos);
-			if (m < MARKED_RANGE && (!marker || m < marker.distM)) marker = { distM: m, shadowing: d.attrs.shadowing };
-		}
+	if (c.role === "receiver" || c.role === "scavenger") {
+		const loose = c.role === "scavenger";
+		const posture = postureOf(s, c.p, at, c.reach);
 		// A ball taken off the floor is taken worse: there is no second hand to bring to
 		// it and no base to absorb it on. The leap bought the contact, not the catch.
-		const clean = catchQuality(c.p.attrs, c.p.fatigue, rel, at.height, moving, marker);
-		if (rng.chance(c.p.air ? clean / (clean + (1 - clean) * (1 + LEAP_HAND_PENALTY)) : clean)) {
+		const q = catchQuality(c.p.attrs, c.p.fatigue, posture, loose);
+		const airborne = (p: number): number => (c.p.air ? p / (p + (1 - p) * (1 + LEAP_HAND_PENALTY)) : p);
+		const grade = gradeCatch(rng.next(), { hold: airborne(q.hold), clean: airborne(q.clean) });
+		if (grade !== "fumble") {
 			record(f, c.p.id, c.t, "catch");
 			truncateAt(f, c.t);
-			return { outcome: { kind: "caught", by: c.p.id }, changed: true };
+			const res = f.resolution;
+			const held = catchRecord(grade, posture, loose);
+			if (res.kind === "loose") return { outcome: { kind: "caught", by: c.p.id, catch: held, loose: { origin: res.origin, ...(res.shot ? { shot: res.shot } : {}) } }, changed: true };
+			return { outcome: { kind: "caught", by: c.p.id, catch: held }, changed: true };
 		}
 		record(f, c.p.id, c.t, "fumble");
-		const passer = f.by;
-		const side = f.side;
-		launchRebound(s, at.pos, at.height, { x: v.x * FUMBLE_COR, y: v.y * FUMBLE_COR, z: Math.max(0.3, Math.abs(v.z) * FUMBLE_COR) }, "drop", c.p.id, c.p.side, false, c.t);
-		void passer;
-		void side;
-		return { outcome: { kind: "fumbled", by: c.p.id }, changed: true };
+		const touch = f.touch;
+		const spilled = f.resolution.kind === "loose" ? f.resolution : null;
+		// A fumbled pass is charged to the man who dropped it; a fumbled loose ball stays whatever it was.
+		launchRebound(s, at.pos, at.height, { x: v.x * FUMBLE_COR, y: v.y * FUMBLE_COR, z: Math.max(0.3, Math.abs(v.z) * FUMBLE_COR) }, spilled?.origin ?? "drop", loose ? f.by : c.p.id, loose ? f.side : c.p.side, false, c.t, c.p.id);
+		if (s.ball.kind === "flight") {
+			if (spilled?.shot) s.ball.resolution = { kind: "loose", origin: spilled.origin, shot: spilled.shot };
+			if (touch) s.ball.touch = touch;
+			if (f.timeBase) s.ball.timeBase = f.timeBase;
+		}
+		return { outcome: loose ? null : { kind: "fumbled", by: c.p.id }, changed: true };
 	}
 	// An interceptor's hand on a pass: the hand must land on the ball's line, then take it.
 	const reactAt = f.hands![c.p.id]!;
@@ -290,8 +345,13 @@ const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, p
 	}
 	if (placement < PALM_R || rng.chance(q.pKnock)) {
 		record(f, c.p.id, c.t, "knock");
+		const touch = f.touch;
 		// Knocked down: loose, still the passer's ball to lose (a defending pickup is his turnover).
-		launchRebound(s, at.pos, at.height, { x: v.x * FUMBLE_COR, y: v.y * FUMBLE_COR, z: -Math.abs(v.z) * FUMBLE_COR - 0.5 }, "drop", f.by, f.side, false, c.t);
+		launchRebound(s, at.pos, at.height, { x: v.x * FUMBLE_COR, y: v.y * FUMBLE_COR, z: -Math.abs(v.z) * FUMBLE_COR - 0.5 }, "drop", f.by, f.side, false, c.t, c.p.id);
+		if (s.ball.kind === "flight") {
+			if (touch) s.ball.touch = touch;
+			if (f.timeBase) s.ball.timeBase = f.timeBase;
+		}
 		return { outcome: { kind: "knocked", by: c.p.id }, changed: true };
 	}
 	record(f, c.p.id, c.t, "miss");

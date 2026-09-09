@@ -35,6 +35,9 @@ const CRADLE = { lateral: 0, rise: -.34, ahead: -.26 }, TUCKED = { lateral: .19,
  * tuck, on whichever side the presser is not -- and where a set carries it: cocked at the
  * throwing shoulder, both hands still on it, where a throw starts from. */
 const SHIELDED = { lateral: .21, rise: -.58, ahead: -.06 }, COCKED = { lateral: .23, rise: -.17, ahead: -.12 };
+/** Where a hard ball is absorbed to: pulled in against the chest, both hands, the elbows
+ * folded. The secure a catch is followed by, before the carry lets it back out. */
+const HUGGED = { lateral: 0, rise: -.31, ahead: -.13 };
 
 /** How the carrier is playing the ball over the carry, as the engine names it. A shield
  * takes the ball to the hip away from a presser; a set cocks it at the throwing shoulder.
@@ -50,6 +53,9 @@ export interface CarryPlay {
 	cock?: number;
 	/** Metres the cocked ball is pumped above its rest, applied with `cock`. */
 	pump?: number;
+	/** How much of the carry is the secure: the ball drawn in to the chest after a hard
+	 * catch, the elbows folding to absorb it. Zero is the cradle it always was. */
+	hug?: number;
 }
 
 /** -1 carries on the left, +1 on the right. Deterministic per athlete, like the gait phase. */
@@ -84,6 +90,7 @@ export function carryFrame(id: string, ball: V, speed: number, gather = 1, play?
 		M.lerp(CRADLE.ahead, TUCKED.ahead, tuck))
 		.lerp(new V(side * SHIELDED.lateral, SHIELDED.rise, SHIELDED.ahead), shield)
 		.lerp(new V(carrySide(id) * COCKED.lateral, COCKED.rise + (play?.pump ?? 0), COCKED.ahead), cock)
+		.lerp(new V(HUGGED.lateral, HUGGED.rise, HUGGED.ahead), M.clamp(play?.hug ?? 0, 0, 1) * (1 - Math.max(shield, cock)))
 		.multiplyScalar(settle);
 	// A change of carrying hand crosses in front of the ribs, with both hands on
 	// the ball. Interpolating two hip tucks along a straight line cuts through the

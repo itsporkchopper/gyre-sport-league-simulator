@@ -14,19 +14,26 @@ import { centerOf } from "../../attributes/centers";
 import type { GyreAttributes } from "../../attributes/derive";
 import { sigmoid, z50 } from "../../attributes/scale";
 import { fatigueEffects } from "../../tactics/fatigue";
+import type { CatchGrade, CatchPrice } from "./catch";
 import {
 	AIM_SD_DISTANCE_GROWTH,
 	AIM_SIGMA_RAD,
 	AIM_SIGMA_SWING,
 	CATCH_BAND,
 	CATCH_BASE,
+	CATCH_BLIND,
+	CATCH_CLEAN_MARGIN,
 	CATCH_EASY_SPEED,
 	CATCH_HEIGHT,
 	CATCH_IDEAL_HEIGHT,
+	CATCH_LOOSE,
 	CATCH_MARKED,
 	CATCH_MOVING,
 	CATCH_SKILL,
 	CATCH_SPEED,
+	CATCH_STRETCH,
+	CATCH_STRIDE_SPEED,
+	CATCH_TWO_HAND,
 	HAND_LATE_SD,
 	HAND_SD,
 	HAND_SD_SWING,
@@ -35,7 +42,6 @@ import {
 	INTERCEPT_KNOCK,
 	INTERCEPT_SKILL,
 	LANE_HAND_SD,
-	MARKED_RANGE,
 	PASS_DISTANCE_FREE,
 	PASS_DISTANCE_GROWTH,
 	PASS_LEAD_ERR,
@@ -49,7 +55,6 @@ import {
 	REACT_BLOCK_SWING,
 	REACT_LANE,
 	REACT_LANE_SWING,
-	SHADOW_SKILL,
 	SHOT_PITCH_SD,
 	SHOT_PITCH_SWING,
 	SHOT_RANGE_GROWTH,
@@ -140,20 +145,30 @@ export const handPlacementSd = (attrs: Pick<GyreAttributes, "blockTiming">, spar
 export const laneHandSd = (attrs: Pick<GyreAttributes, "interception">, spareSec: number): number =>
 	handPlacementSd({ blockTiming: attrs.interception - centerOf("interception") + centerOf("blockTiming") }, spareSec, LANE_HAND_SD);
 
-/** Probability a receiver holds a ball arriving at `relSpeed` m/s relative to his hands at `height`, moving or not, with a marker at `markerDistM` (null: none). */
-export const catchQuality = (attrs: Pick<GyreAttributes, "catching">, fatigue: number, relSpeed: number, height: number, moving: boolean, marker: { distM: number; shadowing: number } | null): number => {
+/**
+ * The price of a catch in the posture the contact instant implies (`physics/catch.ts`).
+ * `hold` is the chance the ball stays with him at all -- the number the old model drew
+ * -- and `clean` the chance it stays cleanly; between the two it is bobbled. `loose` is
+ * a ball nobody threw to him: a rebound, a knock-down, a bobble, taken off a read.
+ */
+export const catchQuality = (attrs: Pick<GyreAttributes, "catching">, fatigue: number, posture: CatchPrice, loose = false): { hold: number; clean: number } => {
 	const fx = fatigueEffects(fatigue);
-	const marked = marker && marker.distM < MARKED_RANGE ? CATCH_MARKED * (1 - marker.distM / MARKED_RANGE) * (1 + SHADOW_SKILL * (marker.shadowing - 50)) : 0;
 	const logit =
 		CATCH_BASE +
 		CATCH_SKILL * (attrs.catching - centerOf("catching")) -
-		CATCH_SPEED * Math.max(0, relSpeed - CATCH_EASY_SPEED) -
-		CATCH_HEIGHT * Math.max(0, Math.abs(height - CATCH_IDEAL_HEIGHT) - CATCH_BAND) -
-		(moving ? CATCH_MOVING : 0) -
-		marked -
+		CATCH_SPEED * Math.max(0, posture.relSpeed - CATCH_EASY_SPEED) -
+		CATCH_HEIGHT * Math.max(0, Math.abs(posture.height - CATCH_IDEAL_HEIGHT) - CATCH_BAND) -
+		CATCH_MOVING * Math.max(0, Math.min(1, posture.speed / CATCH_STRIDE_SPEED)) -
+		CATCH_MARKED * posture.traffic -
+		CATCH_BLIND * posture.blind -
+		CATCH_STRETCH * Math.max(0, posture.extension - CATCH_TWO_HAND) / (1 - CATCH_TWO_HAND) -
+		(loose ? CATCH_LOOSE : 0) -
 		0.5 * (fx.mistakeGain - 1);
-	return sigmoid(logit);
+	return { hold: sigmoid(logit), clean: sigmoid(logit - CATCH_CLEAN_MARGIN) };
 };
+
+/** One uniform draw `u` against the price: what the hands did with the ball. */
+export const gradeCatch = (u: number, q: { hold: number; clean: number }): CatchGrade => (u < q.clean ? "clean" : u < q.hold ? "bobble" : "fumble");
 
 /** A defender's hand on a passed ball: the chance of a clean take, and of knocking it down when the take fails. */
 export const interceptQuality = (attrs: Pick<GyreAttributes, "interception">, fatigue: number): { pClean: number; pKnock: number } => {

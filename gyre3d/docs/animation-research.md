@@ -611,3 +611,49 @@ throw by the end. The engagement sweep bound moved from 2.5 to 3 cm a step,
 because the hands now lead it. `tests/attack.test.ts` and `tests/defence.test.ts`
 pin every time fade, and one test drives the real loop and finds a throw that
 left a set. The sweeps run over the `setShot` clip.
+
+## Tenth correction pass: the catch (2026-09-09)
+
+Every catch in the picture was the same catch. The rig had one procedural reach
+and one handover into the carry, and they were good ones -- the hands arrived
+first, the elbow came down over the gather, the contest faded on the mirror of
+the curve that brought the carry in -- but they were all the picture had, and
+the engine gave them nothing to differ by. A ball taken at the fingertips, a ball
+taken over the shoulder at a run, a ball juggled and recovered, a ball dropped,
+and a defender's hand thrust into a lane were all a chest catch. The engine's
+half of that is in `docs/design/02-engine.md` (12.5, "The catch"): a receiver is
+now ruled where the ball comes closest to his body, the instant is read as a
+posture, one draw grades it, and the posture rides on the gather.
+
+**What the rig reads.** `PoseInput.catch` -- `blind`, `side`, `extension`,
+`hands`, `relSpeed`, `grade`, `snatch` -- and `PoseInput.spill`, seconds since
+these hands dropped the ball. Before the contact the posture is read off the
+closest approach the reach is already going to (`rig/contest.ts` `catchRead`,
+with the engine's own `blindness` and two-hand band, so the two sides cannot
+disagree about what a blind or a one-handed ball is); after it, the engine's
+record on the gather. A defender's hand into a lane is a snatch by the side of
+the thrower. A loose flight now carries a `hands` map, so the reach the rig
+already had fires for rebounds and knock-downs as it did for passes.
+
+**The seams this found, in the order they were found.**
+
+| What was wrong | How it showed | What was done |
+|---|---|---|
+| A receiver's eyes were nowhere until the catch | The play's look fades inside a third of a metre, so a ball arriving at the chest was watched by nobody; on the catch frame the carry claimed the ball in its hands outright: 2,100 deg/s of head | The receiver's own ball takes the gaze ahead of the contact at the weight the carry will take it at, and the play's look gives way by the same weight, so the catch frame is the frame before it |
+| The reach fell off from the axis outward | A ball at .72 m -- which the engine now rules a one-handed catch at -- had the hands two thirds up when the catch began and all the way up on the frame after: a hand and a wrist snapping the last third at 2,600 deg/s | Whole inside the reach the engine judges a catch on (`REACH_M`), falling to nothing past it |
+| The trunk turned onto a ball at the body | A contact a hand's width off the axis swung the hips eight degrees between two frames as the engine's point moved six centimetres | The contest's trunk turn fades to nothing inside a hand's width of the axis, where a chest catch has no bearing worth turning onto |
+| The far hand came onto a one-handed ball on the catch frame | The far arm was kept out of the reach and then the carry brought it to the ball at full weight the instant the catch was ruled | The far arm's hold comes in over the gather, on the same curve the elbow already came down on |
+| The secure did not read | Drawing the ball in to the chest relaxes the reach solver's own hinge by more than the give added, so a hard catch stood the athlete straighter | The fold is twice what it looks: it has to win over the hinge it relaxes |
+| The head tipped the wrong way | `headTip` is positive up (a block looks up at the ball overhead); the secure, the bobble and the spill were written the other way and looked down at a popped ball and up at a dropped one | Signs fixed and the convention written down beside them |
+
+**Contracts.** `tests/rig.test.ts` "catching": nothing recorded, a soft clean
+ball and a spill long over are the poses they were (a receiver's own ball may
+move the eyes and nothing else); a blind ball turns the trunk further onto it
+than a front ball, continuously; a one-handed ball keeps the far hand off it and
+the two agree by the end of the gather; a hard ball is drawn in and the trunk
+folds at the peak of the secure and not at a gather and a half; a bobbled ball is
+chased from beneath with the hands open and the head up; a spill is grabbed
+after, smoothly, and gone by half a second; a snatch sits lower with the fingers
+spread. `tests/contest.test.ts`: a snatch goes up later and faster; `catchRead`
+agrees with the engine about a standing receiver's front and a runner's blind
+side. The five clips are in the locomotion sweeps and the `npm run pose` sheet.

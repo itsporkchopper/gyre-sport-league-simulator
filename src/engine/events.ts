@@ -116,9 +116,11 @@ export type MatchEventBody =
 	| { kind: "turnEnd"; lines: Record<PlayerId, TurnLine> }
 	| { kind: "spin"; spoutHeading: number; contested?: true }
 	| { kind: "spout"; side: Side; player: PlayerId; contested: boolean; secondsLipToFirstTouch: number; afterScoreBy: Side }
-	| { kind: "pass"; side: Side; from: PlayerId; to: PlayerId; distanceM: number; complete: boolean }
-	| { kind: "wallPass"; side: Side; from: PlayerId; to: PlayerId; distanceM: number; complete: boolean; copingBearing: number }
-	| { kind: "catch"; side: Side; player: PlayerId; radiusM: number; bearing: number; loose?: true }
+	/** `brokenBy` is the defender who knocked an incomplete pass down; absent, nobody touched it or the receiver dropped it. */
+	| { kind: "pass"; side: Side; from: PlayerId; to: PlayerId; distanceM: number; complete: boolean; brokenBy?: PlayerId }
+	| { kind: "wallPass"; side: Side; from: PlayerId; to: PlayerId; distanceM: number; complete: boolean; copingBearing: number; brokenBy?: PlayerId }
+	/** `grade` absent is a clean catch; `hands` absent is two of them. `loose` is a ball nobody threw to him, off the floor or out of the air. */
+	| { kind: "catch"; side: Side; player: PlayerId; radiusM: number; bearing: number; loose?: true; air?: true; grade?: "bobble"; hands?: 1 }
 	| { kind: "drop"; side: Side; player: PlayerId }
 	| { kind: "release"; side: Side; player: PlayerId }
 	| { kind: "recover"; side: Side; player: PlayerId }

@@ -43,6 +43,10 @@ export interface PlayerStatLine {
 	wallPasses: number;
 	wallPassesComplete: number;
 	drops: number;
+	/** Catches held after a juggle: the ball stayed, the beat before the next decision did not. */
+	bobbles: number;
+	/** Passes this player (this side) knocked down as a defender. */
+	breakups: number;
 	turnovers: number;
 	turnoversBy: Record<TurnoverCause, number>;
 	fouls: number;
@@ -94,6 +98,10 @@ export interface TeamStatLine {
 	wallPasses: number;
 	wallPassesComplete: number;
 	drops: number;
+	/** Catches held after a juggle: the ball stayed, the beat before the next decision did not. */
+	bobbles: number;
+	/** Passes this player (this side) knocked down as a defender. */
+	breakups: number;
 	turnovers: number;
 	turnoversBy: Record<TurnoverCause, number>;
 	fouls: number;

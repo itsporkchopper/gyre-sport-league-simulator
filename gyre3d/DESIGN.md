@@ -69,6 +69,17 @@ The user requested a premium real-life television broadcast presentation. The ar
   into the carrier's space over the engine's own gather and pull back in with it,
   and both ends of it are the carry. Every term is an exact no-op with nothing to
   defend, and with a weight arriving on any other word.
+- Catches are the catch the engine ruled. The engine records on the gather how
+  it took the ball -- clean or bobbled, how far out on the reach, which side, how
+  far behind the eyes, one hand or two, how hard -- and the rig reads the same
+  posture ahead of the contact off the closest approach it is reaching for, so
+  the two agree at the handover. A ball from behind the eyes opens the trunk
+  further and turns the head to the neck's limit; a one-handed ball keeps the
+  far arm out for balance and brings it in over the gather; a hard ball is
+  secured after the gather, drawn in against the chest with the trunk giving; a
+  bobble (the engine's own gather pops it) is chased from beneath with the hands
+  open; a fumble is grabbed after; an interceptor's hand is a snatch, later and
+  faster and lower than a receiver's take. Every term is an exact no-op absent.
 - Attackers attack. The engine names four things the side with the ball does
   (`shield`, `set`, `show`, `cut`), the mirror of the five above, and publishes
   the presser, the Keep or the carrier each is played against with the same
@@ -209,8 +220,9 @@ The user requested a premium real-life television broadcast presentation. The ar
   entirely URL-driven, so a frame is a query string, and it saves a contact sheet
   of the poses a rig gets wrong -- the stride at three speeds, both ends of a
   throw, a carry, a slide, a block, the top of a leap, the five defensive
-  duties and the four attacking ones with the jab, the lob and the roll. Two
-  contracts came out
+  duties and the four attacking ones with the jab, the lob and the roll, and
+  the five catches (a bobble, a ball over the shoulder, one hand, a snatch and
+  a drop). Two contracts came out
   of what those pictures found and now hold the rig to it: no joint may move
   further between two frames than a limb of that mass reaches (measured against
   the athlete's own pelvis, because a sprinter's hand really does do seventeen

@@ -1,7 +1,7 @@
 import * as T from "three";
 import { label, mesh } from "./arena";
 import { toWorld } from "./playback";
-import { contestOf } from "./rig/contest";
+import { catchRead, contestOf } from "./rig/contest";
 import type { MatchSnapshot } from "./match";
 import type { MotionSample } from "./rig/motion";
 import { localStances } from "./rig/stance";
@@ -90,8 +90,22 @@ export class Athlete implements SoftBody {
   // athlete who reaches and misses is drawn reaching and missing.
   const reads = flight?.hands?.[p.id];
   const busy = snapshot.ball.carrier === p.id || released || p.action === "off" || p.action === "procedure";
+  // A defender's hand into a lane is a snatch, not a receiver's take: the other side
+  // from the thrower on a pass. A loose ball is anybody's and nobody's snatch.
+  const thrower = flight ? snapshot.players.find(x => x.id === flight.by) : undefined;
+  const snatch = !!flight && (flight.purpose === "pass" || flight.purpose === "wallPass") && thrower !== undefined && thrower.side !== p.side;
   const contest = !busy && flight?.trajectory && reads !== undefined && flightTime >= reads
-   ? contestOf(flight.trajectory, flightTime, p.pos) : null;
+   ? contestOf(flight.trajectory, flightTime, p.pos, { snatch }) : null;
+  // The catch. After the contact it is the engine's own record on the gather -- the grade
+  // and the posture the resolver ruled it in; before it, the same posture read off the
+  // closest approach the reach is going to, so the two agree at the handover. Absent on
+  // anyone with no ball coming and none just caught.
+  const ruled = gather?.catch && snapshot.ball.carrier === p.id ? gather.catch : undefined;
+  const caught = ruled ? { blind: ruled.blind, side: ruled.side, extension: ruled.extension, hands: ruled.hands, relSpeed: ruled.relSpeed, grade: ruled.grade }
+   : contest ? { ...catchRead(contest, p), snatch } : undefined;
+  // A ball that just left these hands against their will: the engine stamps the spill
+  // on the loose flight it launched, and the grab after it lasts under half a second.
+  const spill = flight?.touch?.kind === "fumble" && flight.touch.by === p.id && flightTime - flight.touch.atT < .5 ? flightTime - flight.touch.atT : undefined;
   // And it does not stop at the catch, it hands over to it. A gather begins from the
   // pose the athlete was already in, which for anyone who was not reaching is the free
   // one -- and an athlete who WAS reaching had their hands on the ball on the frame
@@ -100,8 +114,11 @@ export class Athlete implements SoftBody {
   const settling = gather && snapshot.ball.carrier === p.id
    ? Math.max(0, 1 - (snapshot.t - gather.startedT) / gather.durationSec / .46) : 0;
   const reaching = Math.max(contest?.reach ?? 0, settling * settling * (3 - 2 * settling));
-  const contact = snapshot.ball.pos && (p.action === "block" || reaching > 0)
-   ? new T.Vector3(...toWorld(contest ? contest.at : snapshot.ball.pos, contest ? contest.height : snapshot.ball.height)).sub(this.root.position).applyQuaternion(inverse)
+  // A spilled ball is grabbed after where it IS, not at the closest approach the reach
+  // would otherwise go to, which for a ball leaving the hands is the hands.
+  const atBall = !contest || spill !== undefined;
+  const contact = snapshot.ball.pos && (p.action === "block" || reaching > 0 || spill !== undefined)
+   ? new T.Vector3(...toWorld(atBall ? snapshot.ball.pos : contest.at, atBall ? snapshot.ball.height : contest.height)).sub(this.root.position).applyQuaternion(inverse)
    : undefined;
   // What an action is played against, in this athlete's own frame: the man a defender
   // is on, the presser a carrier shields from, the Keep a set carrier reads, the carrier
@@ -121,7 +138,7 @@ export class Athlete implements SoftBody {
    accel: motion ? new T.Vector3(...motion.accel).applyQuaternion(inverse) : undefined, lookAt: watching,
    // Which gait this is, settled: the raw velocity has no direction at all on the frame
    // it passes through zero, which is exactly what a hard cut does. See `rig/motion.ts`.
-   posture: motion?.posture, contest: reaching || undefined,
+   posture: motion?.posture, contest: reaching || undefined, catch: caught, spill,
    // How tired, as the body shows it: the fatigue speed cap already reaches the picture
    // through the gait, and this is what a tired athlete does that a slow one does not.
    fatigue: p.fatigue,

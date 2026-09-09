@@ -69,7 +69,22 @@ import { goldenRequests } from "./fixtures/teams";
 // probe agree (8893db25), at 59e8105 they do not (ce4a9a5f against 13ac7109),
 // and the probe reads 13ac7109 both at 59e8105 and at the head of this branch,
 // which is the evidence that nothing on this branch has touched the stream.
-export const GOLDEN = "1cb3e071";
+// 2026-09-09, the catch read off the hands: a receiver is ruled at the closest
+// approach of the ball to his body rather than at the first touch of his
+// fingertips; the price reads the posture that instant implies (extension, the
+// side, how far behind the eyes, one hand or two, the receiver's own speed,
+// every marker in range rather than the nearest) and one draw grades the
+// contact clean, bobble or fumble; a bobble gathers longer, pops, and is a
+// strip hazard while it does; a loose ball in the air (a rebound, a knock-down,
+// a bobble) may be taken by anybody who has read it, the man it came off after
+// the juggle beat. `probe:catching` reads 89.3% completion against 89.5%
+// before. At 400 matches every band that passed before still passes except
+// "balls over the coping" (3.08 against [0, 3]; 2.73 on the same seeds
+// before), which is boundary noise: two ablations (bobbles off, aerial loose
+// balls off) and a 60-match sample on fresh seeds (2.67 against 3.10 before)
+// move it both ways. "Mean possession revolutions" was already failing at
+// the head of this branch.
+export const GOLDEN = "dec5423d";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

@@ -9,7 +9,8 @@ import { firstSurfaceHit } from "../physics/surfaces";
 import { dist, type BallState, type BallTrajectorySegment, type GroundOrigin, type MatchState, type PlayerLive, type Vec2 } from "./state";
 import type { Side } from "../events";
 import { BALL_RETURN_SPEED } from "./procedureConstants";
-import { BALL_GRAVITY, BALL_HAND_HEIGHT, BALL_CONTACT_REACH_BASE, BALL_CONTACT_REACH_GAIN, BALL_CONTACT_HEIGHT_BASE, BALL_CONTACT_HEIGHT_GAIN } from "./constants";
+import { BALL_GRAVITY, BALL_HAND_HEIGHT, BALL_CONTACT_REACH_BASE, BALL_CONTACT_REACH_GAIN, BALL_CONTACT_HEIGHT_BASE, BALL_CONTACT_HEIGHT_GAIN, CATCH_BOBBLE_POP, CATCH_JUGGLE_REACT } from "./constants";
+import { laneReactionSec } from "../physics/execution";
 
 export const GRAVITY = BALL_GRAVITY;
 export const BALL_RADIUS = BALL_DIAMETER_M / 2;
@@ -28,10 +29,15 @@ export interface BallSample {
 
 export const sampleGather = (gather: NonNullable<Extract<BallState, { kind: "held" }>["gather"]>, carrier: { pos: Vec2; vel: Vec2 }, time: number): BallSample => {
 	const a = Math.max(0, Math.min(1, (time - gather.startedT) / gather.durationSec));
+	// A bobbled ball leaves the hands and comes back: a half sine of height over the
+	// gather, zero at both ends, so the ball the picture draws is juggled and the hold
+	// it settles into is the hold it always was. A clean gather is the line it was.
+	const pop = gather.catch?.grade === "bobble" ? CATCH_BOBBLE_POP * Math.sin(Math.PI * a) : 0;
+	const popRate = gather.catch?.grade === "bobble" ? (CATCH_BOBBLE_POP * Math.PI * Math.cos(Math.PI * a)) / gather.durationSec : 0;
 	if (a >= 1) return { pos: { ...carrier.pos }, height: HAND_HEIGHT, velocity: { ...carrier.vel, z: 0 }, visible: true };
 	return { pos: { x: gather.from.x + (carrier.pos.x - gather.from.x) * a, y: gather.from.y + (carrier.pos.y - gather.from.y) * a },
-		height: gather.height + (HAND_HEIGHT - gather.height) * a,
-		velocity: { x: (carrier.pos.x - gather.from.x) / gather.durationSec + carrier.vel.x * a, y: (carrier.pos.y - gather.from.y) / gather.durationSec + carrier.vel.y * a, z: (HAND_HEIGHT - gather.height) / gather.durationSec }, visible: true };
+		height: gather.height + (HAND_HEIGHT - gather.height) * a + pop,
+		velocity: { x: (carrier.pos.x - gather.from.x) / gather.durationSec + carrier.vel.x * a, y: (carrier.pos.y - gather.from.y) / gather.durationSec + carrier.vel.y * a, z: (HAND_HEIGHT - gather.height) / gather.durationSec + popRate }, visible: true };
 };
 
 export const sampleTrajectory = (segments: readonly BallTrajectorySegment[], time: number): BallSample & { pos: Vec2 } => {
@@ -96,8 +102,25 @@ export const sampleBall = (s: MatchState, timeSec?: number): BallSample => {
 	return { pos: null, height: BALL_RADIUS, velocity: zero, visible: false };
 };
 
-/** Continue from the actual contact, retaining momentum until the floor contact. */
-export const launchRebound = (s: MatchState, at: Vec2, height: number, velocity: BallSample["velocity"], origin: GroundOrigin, by: string, side: Side, bounced = true, startT: number = s.t): void => {
+/**
+ * Who may get a hand on a loose ball, and from when. Everyone on the floor reads it
+ * after his own lane reaction; the athlete it just came off (`spilledBy`) reads it after
+ * the juggle beat, which is what a juggle is. Nobody had a hand on a loose flight before
+ * this: a rebound off the drum, a knocked-down pass and a bobble that popped up all fell
+ * to the floor past bodies standing under them with their hands up.
+ */
+export const looseHands = (s: MatchState, startT: number, spilledBy: string | null): Record<string, number> => {
+	const hands: Record<string, number> = {};
+	for (const p of s.players.values()) {
+		if (!p.onPitch || p.dismissed || p.transition || p.excludedUntilT !== null || p.mode === "gate" || p.mode === "off") continue;
+		hands[p.id] = startT + (p.id === spilledBy ? CATCH_JUGGLE_REACT : laneReactionSec(p.attrs));
+	}
+	return hands;
+};
+
+/** Continue from the actual contact, retaining momentum until the floor contact.
+ * `spilledBy` is the athlete whose hands the ball just left (a fumble, a knock, a palm), or null for a surface. */
+export const launchRebound = (s: MatchState, at: Vec2, height: number, velocity: BallSample["velocity"], origin: GroundOrigin, by: string, side: Side, bounced = true, startT: number = s.t, spilledBy: string | null = null): void => {
 	const vz = bounced ? Math.max(0.6, Math.abs(velocity.z) * BALL_COR) : velocity.z;
 	const duration = Math.max(0.01, (vz + Math.sqrt(vz * vz + 2 * GRAVITY * Math.max(0, height - BALL_RADIUS))) / GRAVITY);
 	let vx = velocity.x * (bounced ? BALL_COR : 1);
@@ -115,6 +138,7 @@ export const launchRebound = (s: MatchState, at: Vec2, height: number, velocity:
 		kind: "flight", purpose: "rebound", by, side, from: { ...at }, to,
 		releaseT: startT, arriveT: startT + duration, intended: null, copingBearing: null,
 		trajectory: [trajectorySegment(at, to, startT, startT + duration, height, BALL_RADIUS)],
+		hands: looseHands(s, startT, spilledBy),
 		resolution: { kind: "loose", origin },
 	};
 	constrainFlight(s);

@@ -700,6 +700,101 @@ describe("the shot by its range, and the roll", () => {
  });
 });
 
+describe("catching", () => {
+ // The catch, read off the hands: the posture the engine prices and records on the
+ // gather reaches the rig, and the rig draws the catch the engine ruled. Before this
+ // every catch was the one procedural reach and the carry it handed over to, and a
+ // bobble, a one-handed grab, an over-the-shoulder take, a drop and a snatch all looked
+ // like a chest catch. Every term is keyed on a field that is absent when it does not
+ // apply, and absent is exactly the pose it was.
+ const BALL = new Vector3(0, 1.7, 0);
+ const posture = { blind: 0, side: 0, extension: 0, hands: 2 as const, relSpeed: 6 };
+ const joints = (p: ReturnType<typeof solvePose>) => [p.head, p.chest, p.pelvis, ...p.hands, ...p.elbows, ...p.feet, ...p.knees];
+ const apart = (a: ReturnType<typeof solvePose>, b: ReturnType<typeof solvePose>) => Math.max(...joints(a).map((j, i) => j.distanceTo(joints(b)[i]!)));
+ const yawOf = (p: ReturnType<typeof solvePose>) => { const f = new Vector3(0, 0, -1).applyQuaternion(p.chestQuat); return Math.atan2(-f.x, -f.z); };
+ it("a catch with nothing recorded, a soft clean one, and a spill long over are exactly the poses they were", () => {
+  const contact = new Vector3(.3, 1.6, -.6);
+  const reach = solvePose({ ...idle, contest: .8, contact, lookAt: contact });
+  // A receiver's own ball takes the eyes; the body is the reach it was.
+  const own = solvePose({ ...idle, contest: .8, contact, lookAt: contact, catch: posture });
+  expect(Math.max(...[own.pelvis, own.chest, ...own.hands, ...own.elbows, ...own.feet, ...own.knees].map((j, i) => j.distanceTo([reach.pelvis, reach.chest, ...reach.hands, ...reach.elbows, ...reach.feet, ...reach.knees][i]!)))).toBeLessThan(1e-6);
+  const hold = solvePose({ ...idle, action: "hold", ball: BALL, gather: 1.2 });
+  expect(solvePose({ ...idle, action: "hold", ball: BALL, gather: 1.2, catch: { ...posture, relSpeed: 3, grade: "clean" } })).toEqual(hold);
+  expect(solvePose({ ...idle, spill: .6 })).toEqual(solvePose(idle));
+ });
+ it("an over-the-shoulder ball turns the trunk further onto it than a front ball", () => {
+  // A ball a hundred degrees round on the right, reached for at the top of the contest.
+  const contact = new Vector3(.75, 1.6, .13);
+  const front = solvePose({ ...idle, speed: 4, distance: 2, action: "run", contest: 1, contact, catch: { ...posture, side: .9 } });
+  const blind = solvePose({ ...idle, speed: 4, distance: 2, action: "run", contest: 1, contact, catch: { ...posture, side: .9, blind: 1 } });
+  // (`yawOf` is negative to the right.)
+  expect(yawOf(blind), "chest turned further to the right").toBeLessThan(yawOf(front) - .05);
+  // And nothing switches: half blind is between the two.
+  const half = solvePose({ ...idle, speed: 4, distance: 2, action: "run", contest: 1, contact, catch: { ...posture, side: .9, blind: .5 } });
+  expect(yawOf(half)).toBeLessThan(yawOf(front));
+  expect(yawOf(half)).toBeGreaterThan(yawOf(blind));
+ });
+ it("a one-handed ball keeps the far arm out of it until the near hand has it", () => {
+  const contact = new Vector3(.72, 1.65, -.25);
+  const two = solvePose({ ...idle, contest: 1, contact, catch: { ...posture, side: .9, extension: .95, hands: 2 } });
+  const one = solvePose({ ...idle, contest: 1, contact, catch: { ...posture, side: .9, extension: .95, hands: 1 } });
+  // The near (right) hand is at the ball either way; the far (left) hand, which could
+  // not reach a ball that wide anyway, stops pointing at it and stays out on its own side.
+  expect(one.hands[1]!.distanceTo(contact)).toBeLessThan(two.hands[1]!.distanceTo(contact) + .03);
+  expect(one.hands[0]!.x, "far hand not pulled across").toBeLessThan(two.hands[0]!.x - .08);
+  // Over the gather the far hand comes to the ball: by the end of it the two agree.
+  const twoLate = solvePose({ ...idle, action: "hold", ball: BALL, gather: 1, catch: { ...posture, side: .9, extension: .95, hands: 2 } });
+  const oneLate = solvePose({ ...idle, action: "hold", ball: BALL, gather: 1, catch: { ...posture, side: .9, extension: .95, hands: 1 } });
+  expect(apart(oneLate, twoLate)).toBeLessThan(.02);
+ });
+ it("a hard ball is secured after the gather: drawn in to the chest, the trunk giving, and let go by a gather and a half", () => {
+  const soft = (g: number) => solvePose({ ...idle, action: "hold", ball: BALL, gather: g, catch: { ...posture, relSpeed: 4 } });
+  const hard = (g: number) => solvePose({ ...idle, action: "hold", ball: BALL, gather: g, catch: { ...posture, relSpeed: 15 } });
+  const peak = 1.07;
+  expect(hard(peak).carry!.distanceTo(hard(peak).chest), "ball nearer the chest").toBeLessThan(soft(peak).carry!.distanceTo(soft(peak).chest) - .04);
+  const pitch = (p: ReturnType<typeof solvePose>) => new Vector3(0, 0, -1).applyQuaternion(p.chestQuat).y;
+  expect(pitch(hard(peak)), "trunk folded forward").toBeLessThan(pitch(soft(peak)) - .02);
+  expect(apart(hard(1.7), soft(1.7)), "gone").toBeLessThan(1e-6);
+  expect(apart(hard(.2), soft(.2)), "not yet").toBeLessThan(.03);
+ });
+ it("a bobbled ball is chased from beneath with the hands open, and the head goes up with it", () => {
+  const clean = solvePose({ ...idle, action: "hold", ball: BALL, gather: .5, catch: { ...posture, grade: "clean" } });
+  const bobble = solvePose({ ...idle, action: "hold", ball: BALL, gather: .5, catch: { ...posture, grade: "bobble" } });
+  for (const i of [0, 1]) {
+   expect(bobble.hands[i]!.y, "hand under the ball").toBeLessThan(clean.hands[i]!.y - .06);
+   expect(bobble.handCurl[i]!, "open").toBeLessThan(clean.handCurl[i]! - .2);
+  }
+  const up = (p: ReturnType<typeof solvePose>) => new Vector3(0, 0, -1).applyQuaternion(p.headQuat).y;
+  expect(up(bobble)).toBeGreaterThan(up(clean));
+  // And back in by the end of the gather.
+  expect(apart(solvePose({ ...idle, action: "hold", ball: BALL, gather: 1, catch: { ...posture, grade: "bobble" } }),
+   solvePose({ ...idle, action: "hold", ball: BALL, gather: 1, catch: { ...posture, grade: "clean" } }))).toBeLessThan(.04);
+ });
+ it("a spilled ball is grabbed after and then let go", () => {
+  const contact = new Vector3(.2, 1.1, -.7);
+  const ready = solvePose({ ...idle, contact, lookAt: contact });
+  const grab = solvePose({ ...idle, contact, lookAt: contact, spill: .12 });
+  const pitch = (p: ReturnType<typeof solvePose>) => new Vector3(0, 0, -1).applyQuaternion(p.chestQuat).y;
+  expect(pitch(grab), "trunk over it").toBeLessThan(pitch(ready) - .03);
+  expect(grab.hands[0]!.distanceTo(contact), "hands after the ball").toBeLessThan(ready.hands[0]!.distanceTo(contact) - .10);
+  expect(apart(solvePose({ ...idle, contact, lookAt: contact, spill: .45 }), ready)).toBeLessThan(1e-6);
+  // Smooth through it.
+  let previous = ready, worst = 0;
+  for (let t = 0; t <= .45; t += 1 / 120) {
+   const pose = solvePose({ ...idle, contact, lookAt: contact, spill: t });
+   worst = Math.max(worst, apart(pose, previous)); previous = pose;
+  }
+  expect(worst).toBeLessThan(.06);
+ });
+ it("a snatch sits lower into the ball than a receiver's take, with the fingers spread", () => {
+  const contact = new Vector3(.35, 1.7, -.5);
+  const take = solvePose({ ...idle, contest: 1, contact, catch: { ...posture, side: .4 } });
+  const snatch = solvePose({ ...idle, contest: 1, contact, catch: { ...posture, side: .4, snatch: true } });
+  expect(snatch.pelvis.y).toBeLessThan(take.pelvis.y - .02);
+  expect(snatch.handCurl[1]!).toBeLessThan(take.handCurl[1]!);
+ });
+});
+
 import { spineFrame } from "../src/rig/pose";
 describe("the trunk between the hips and the ribs", () => {
  // A run at pace is the pose that used to shear the waist: the pelvis turns with the

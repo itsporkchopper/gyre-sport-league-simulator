@@ -13,11 +13,12 @@
 
 import { BALL_COR, WINDOW_SILL_M } from "../../../geometry/constants";
 import { pHandRace, pReachInTime, pWithin } from "../../physics/estimate";
+import { blindness, catchTraffic } from "../../physics/catch";
 import { catchQuality, interceptQuality, laneHandSd, laneReactionSec, passError } from "../../physics/execution";
 import { solveWallAim } from "../../physics/launch";
 import { reachOf } from "../../physics/reach";
 import { HAND_HEIGHT } from "../ballMotion";
-import { BALL_GRAVITY, FINGER_R, HAND_SPEED, HAND_UP_M, MARKED_RANGE, PALM_R, PASS_SPEED, WALL_TANGENT } from "../constants";
+import { BALL_GRAVITY, FINGER_R, HAND_SPEED, HAND_UP_M, PALM_R, PASS_SPEED, WALL_TANGENT } from "../constants";
 import { vmaxOf } from "../movement";
 import type { PlayerLive, Vec2 } from "../state";
 import { hypot } from "../../../geometry/angles";
@@ -76,7 +77,6 @@ export const passProbabilities = (
 ): PassProbabilities => {
 	const d = opts.wall && opts.legs ? opts.legs[0] + opts.legs[1] : hypot(to.x - from.x, to.y - from.y);
 	const receiverSpeed = hypot(receiver.vel.x, receiver.vel.y);
-	const moving = receiverSpeed > 1;
 	const err = passError(passer.attrs, passer.fatigue, d, receiverSpeed, opts.wall);
 	const reach = reachOf(receiver.attrs);
 	// Lateral: the yaw spread over the whole flight against the receiver's reach.
@@ -87,13 +87,20 @@ export const passProbabilities = (
 	const flightSec = wallAim ? wallAim.legSec[0] + wallAim.legSec[1] : opts.wall && opts.legs ? opts.legs[0] / PASS_SPEED + opts.legs[1] / (PASS_SPEED * BALL_COR) : d / PASS_SPEED;
 	const sigmaZ = Math.max(0.05, hypot(d * err.pitchSd, ((BALL_GRAVITY * d * d) / (PASS_SPEED * PASS_SPEED)) * err.speedSdFrac));
 	const pZ = pBetween(0.3, reach.heightM, arriveZ, sigmaZ);
-	// The catch itself.
-	let marker: { distM: number; shadowing: number } | null = null;
-	for (const x of defenders) {
-		const m = hypot(x.pos.x - to.x, x.pos.y - to.y);
-		if (m < MARKED_RANGE && (!marker || m < marker.distM)) marker = { distM: m, shadowing: x.attrs.shadowing };
-	}
-	const quality = catchQuality(receiver.attrs, receiver.fatigue, opts.wall ? PASS_SPEED * BALL_COR : PASS_SPEED, Math.max(WINDOW_SILL_M, arriveZ), moving, marker);
+	// The catch itself, in the posture the passer expects: the ball at the hands (no
+	// extension), from the lane's direction against the receiver's run (blind), in the
+	// traffic that stands at the target now.
+	const lane = hypot(to.x - from.x, to.y - from.y);
+	const front = receiverSpeed > 1 ? { x: receiver.vel.x / receiverSpeed, y: receiver.vel.y / receiverSpeed } : null;
+	const blind = front && lane > 1e-6 ? blindness(front, { x: (to.x - from.x) / lane, y: (to.y - from.y) / lane }) : 0;
+	const quality = catchQuality(receiver.attrs, receiver.fatigue, {
+		relSpeed: opts.wall ? PASS_SPEED * BALL_COR : PASS_SPEED,
+		height: Math.max(WINDOW_SILL_M, arriveZ),
+		speed: receiverSpeed,
+		traffic: catchTraffic(to, defenders.map((d) => ({ pos: d.pos, shadowing: d.attrs.shadowing }))),
+		blind,
+		extension: 0,
+	}).hold;
 	const pComplete = pLat * pZ * quality * (1 - 0.15 * Math.max(0, opts.mistakeGain - 1));
 	// Lane defenders: a hand in the lane in time, then a take.
 	const lanes = opts.wall && opts.wallPoint

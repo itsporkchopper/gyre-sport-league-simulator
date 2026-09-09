@@ -51,6 +51,8 @@ const advancedRow = (p: PlayerStatLine, d: DerivedPlayerStats, nameOf: (id: stri
 		wall.padStart(6),
 		still.padStart(6),
 		String(p.drops).padStart(4),
+		String(p.bobbles).padStart(4),
+		String(p.breakups).padStart(4),
 		num(d.turnoverPerShot, 2).padStart(5),
 		`${p.bandsIn}/${p.bandsOut}`.padStart(6),
 		String(p.exclusions).padStart(4),
@@ -62,7 +64,7 @@ const advancedRow = (p: PlayerStatLine, d: DerivedPlayerStats, nameOf: (id: stri
 export const renderAdvancedBox = (result: MatchResult, nameOf: (id: string) => string, teamName: (side: "home" | "away") => string): string[] => {
 	const out: string[] = [];
 	const derived = derivePlayers(result);
-	const header = ["Player".padEnd(18), "MIN", "PTS/45", "  P/S", "  USG", " PASSES", "  WALL", " STILL", " DRP", " TO/S", " BANDS", " EXC", "  DIST"].join(" ");
+	const header = ["Player".padEnd(18), "MIN", "PTS/45", "  P/S", "  USG", " PASSES", "  WALL", " STILL", " DRP", " BOB", " BRK", " TO/S", " BANDS", " EXC", "  DIST"].join(" ");
 	for (const side of ["home", "away"] as const) {
 		out.push(`${teamName(side)}  advanced`);
 		out.push(header);
