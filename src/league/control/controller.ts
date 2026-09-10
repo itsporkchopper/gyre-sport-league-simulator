@@ -19,6 +19,7 @@ import {
 	proposeTrade,
 	resignDecision,
 	setAutoMode,
+	setMatchPhysics,
 	setHumanTeam,
 	setLineup,
 	setTactics,
@@ -284,6 +285,8 @@ export class GameController {
 				return this.result(setHumanTeam(s, action.teamId));
 			case "setAutoMode":
 				return this.result(setAutoMode(s, action.on));
+			case "setMatchPhysics":
+				return this.result(setMatchPhysics(s, action));
 			case "setLineup":
 				return needHuman() ?? this.result(setLineup(s, me!, { slots: action.slots, bench: action.bench ?? [] }));
 			case "clearLineup":

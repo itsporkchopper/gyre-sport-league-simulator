@@ -45,7 +45,14 @@ export type GameAction =
 	| { type: "executeTrade"; trade: TradeInput }
 	| { type: "respondTradeOffer"; offerId: string; accept: boolean }
 	| { type: "hireCoach"; coachId: string }
-	| { type: "setAutoMode"; on: boolean };
+	| { type: "setAutoMode"; on: boolean }
+	/**
+	 * The league's physics. Each field is a tri-state: a number sets it, `null`
+	 * clears it back to the specified sport, and an absent key leaves it alone --
+	 * so the two knobs can be changed independently without one carrying the
+	 * other's current value along in the payload.
+	 */
+	| { type: "setMatchPhysics"; gravityMps2?: number | null; spoutElevationDeg?: number | null; spoutSpeedMps?: number | null };
 
 export type GameActionType = GameAction["type"];
 
@@ -415,6 +422,8 @@ export interface SaveInfo {
 	gravityMps2?: number;
 	/** Present only when this league's Spout is angled rather than rolling the ball out. */
 	spoutElevationDeg?: number;
+	/** Present only when this league ejects at something other than TDD 4.1's 1.5 m/s. */
+	spoutSpeedMps?: number;
 }
 
 export type { LineupInput, TacticsOverride, HumanOffer, FaOfferOutcome, FaRoundResult, TradeEvaluation };

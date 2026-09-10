@@ -10,6 +10,7 @@
 import { SLOT_IDS, type SlotId } from "../../team/types";
 import { HINTS } from "./hints";
 import type { DraftPick } from "../types";
+import { SPOUT_SPEED_MAX } from "../constants";
 import type { GameAction, GameActionType, TradeInput } from "./types";
 
 export type Validation = { ok: true; action: GameAction } | { ok: false; error: string };
@@ -50,6 +51,28 @@ export const validateAction = (input: unknown): Validation => {
 			return { ok: true, action: { type: t } };
 		case "setAutoMode":
 			return typeof input.on === "boolean" ? { ok: true, action: { type: t, on: input.on } } : shapeError(t, "on must be true or false");
+		case "setMatchPhysics": {
+			// Absent leaves a knob alone and null clears it; anything else must be a number,
+			// and the ranges are the seam's so a rejection here reads the same as one there.
+			const action: Extract<GameAction, { type: "setMatchPhysics" }> = { type: t };
+			if (input.gravityMps2 !== undefined) {
+				const g = input.gravityMps2;
+				if (g !== null && (typeof g !== "number" || !Number.isFinite(g) || g <= 0)) return shapeError(t, "gravityMps2 must be a number above zero, or null to play on Earth");
+				action.gravityMps2 = g as number | null;
+			}
+			if (input.spoutElevationDeg !== undefined) {
+				const e = input.spoutElevationDeg;
+				if (e !== null && (typeof e !== "number" || !Number.isFinite(e) || e < 0 || e >= 90)) return shapeError(t, "spoutElevationDeg must be a number from 0 up to (not including) 90, or null to roll the ball out");
+				action.spoutElevationDeg = e as number | null;
+			}
+			if (input.spoutSpeedMps !== undefined) {
+				const v = input.spoutSpeedMps;
+				if (v !== null && (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > SPOUT_SPEED_MAX)) return shapeError(t, `spoutSpeedMps must be a number above zero and at most ${SPOUT_SPEED_MAX}, or null for the specified 1.5 m/s`);
+				action.spoutSpeedMps = v as number | null;
+			}
+			if (action.gravityMps2 === undefined && action.spoutElevationDeg === undefined && action.spoutSpeedMps === undefined) return shapeError(t, "give gravityMps2, spoutElevationDeg, spoutSpeedMps, or any combination");
+			return { ok: true, action };
+		}
 		case "hireCoach":
 			return isId(input.coachId) ? { ok: true, action: { type: t, coachId: input.coachId } } : shapeError(t, "coachId must be a coach id from observe({ sections: [\"coaches\"] })");
 		case "respondTradeOffer":

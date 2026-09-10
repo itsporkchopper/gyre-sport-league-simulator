@@ -71,11 +71,12 @@ const sideInput = (state: LeagueState, teamId: string, opponentId: string, squad
  * is what keeps every save already on disk reproducing bit for bit.
  */
 export const rulesetFor = (state: LeagueState): GyreRuleset | undefined => {
-	const { gravityMps2, spoutElevationDeg } = state.config;
-	if (gravityMps2 === undefined && spoutElevationDeg === undefined) return undefined;
+	const { gravityMps2, spoutElevationDeg, spoutSpeedMps } = state.config;
+	if (gravityMps2 === undefined && spoutElevationDeg === undefined && spoutSpeedMps === undefined) return undefined;
 	return {
 		...(gravityMps2 === undefined ? {} : { gravityMps2 }),
 		...(spoutElevationDeg === undefined ? {} : { spoutElevationDeg }),
+		...(spoutSpeedMps === undefined ? {} : { spoutSpeedMps }),
 	};
 };
 

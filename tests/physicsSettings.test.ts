@@ -17,6 +17,11 @@ import { BALL_GRAVITY, MOON_GRAVITY } from "../src/engine/positional/constants";
 import { GyreRulesetInvalid, resolveRuleset } from "../src/engine/ruleset";
 import { solveLaunch, timeToHeight } from "../src/engine/physics/launch";
 import { resolveLeagueConfig } from "../src/league/config";
+import { SPOUT_SPEED_MAX } from "../src/league/constants";
+import { rulesetFor } from "../src/league/request";
+import { GameController } from "../src/league/control/controller";
+import { quickEngine } from "../src/engine/quick";
+import { smallLeague } from "./league/helpers";
 import { Rng } from "../src/rng/Rng";
 import { fixtureRequest } from "./fixtures/teams";
 
@@ -137,11 +142,68 @@ describe("the angled Spout", () => {
 });
 
 describe("the league settings", () => {
-	it("carry both knobs and validate them", () => {
-		const config = resolveLeagueConfig({ gravityMps2: MOON_GRAVITY, spoutElevationDeg: 20 });
+	it("carry every knob and validate them", () => {
+		const config = resolveLeagueConfig({ gravityMps2: MOON_GRAVITY, spoutElevationDeg: 20, spoutSpeedMps: 2.5 });
 		expect(config.gravityMps2).toBe(MOON_GRAVITY);
 		expect(config.spoutElevationDeg).toBe(20);
+		expect(config.spoutSpeedMps).toBe(2.5);
 		expect(() => resolveLeagueConfig({ gravityMps2: 0 })).toThrow(/gravityMps2/);
 		expect(() => resolveLeagueConfig({ spoutElevationDeg: 90 })).toThrow(/spoutElevationDeg/);
+		expect(() => resolveLeagueConfig({ spoutSpeedMps: 0 })).toThrow(/spoutSpeedMps/);
+		expect(() => resolveLeagueConfig({ spoutSpeedMps: SPOUT_SPEED_MAX + 1 })).toThrow(/spoutSpeedMps/);
+	});
+
+	it("send no ruleset while they are all absent, and one as soon as any is set", () => {
+		const plain = smallLeague("ruleset:none");
+		expect(rulesetFor(plain)).toBeUndefined();
+		const moon = smallLeague("ruleset:moon", { gravityMps2: MOON_GRAVITY });
+		expect(rulesetFor(moon)).toEqual({ gravityMps2: MOON_GRAVITY });
+		const both = smallLeague("ruleset:both", { spoutElevationDeg: 30, spoutSpeedMps: 2.5 });
+		expect(rulesetFor(both)).toEqual({ spoutElevationDeg: 30, spoutSpeedMps: 2.5 });
+	});
+});
+
+describe("setMatchPhysics", () => {
+	const controller = () => GameController.newLeague({ seed: "physics:gm", humanTeamId: "t01", config: { teams: 4, bestOf: [1, 1] } }, quickEngine);
+
+	it("is offered as a legal action and sets each knob", () => {
+		const c = controller();
+		expect(c.legal().some((a) => a.type === "setMatchPhysics")).toBe(true);
+		expect(c.act({ type: "setMatchPhysics", gravityMps2: MOON_GRAVITY, spoutElevationDeg: 30, spoutSpeedMps: 2.5 }).ok).toBe(true);
+		const info = c.info();
+		expect(info.gravityMps2).toBe(MOON_GRAVITY);
+		expect(info.spoutElevationDeg).toBe(30);
+		expect(info.spoutSpeedMps).toBe(2.5);
+	});
+
+	it("leaves an absent key alone and clears on null", () => {
+		const c = controller();
+		c.act({ type: "setMatchPhysics", gravityMps2: MOON_GRAVITY, spoutElevationDeg: 30 });
+		// Changing one knob must not carry the other's value along in the payload.
+		c.act({ type: "setMatchPhysics", spoutElevationDeg: 45 });
+		expect(c.info().gravityMps2).toBe(MOON_GRAVITY);
+		expect(c.info().spoutElevationDeg).toBe(45);
+		c.act({ type: "setMatchPhysics", gravityMps2: null, spoutElevationDeg: null });
+		expect(c.info().gravityMps2).toBeUndefined();
+		expect(c.info().spoutElevationDeg).toBeUndefined();
+	});
+
+	it("refuses a value the engine would divide by, as a value not a throw", () => {
+		const c = controller();
+		const bad = c.act({ type: "setMatchPhysics", gravityMps2: 0 });
+		expect(bad.ok).toBe(false);
+		expect(bad.error?.code).toBe("physicsInvalid");
+		expect(c.act({ type: "setMatchPhysics", spoutElevationDeg: 90 }).ok).toBe(false);
+		expect(c.act({ type: "setMatchPhysics", spoutSpeedMps: SPOUT_SPEED_MAX + 1 }).ok).toBe(false);
+		expect(c.info().gravityMps2).toBeUndefined();
+	});
+
+	it("survives a save round-trip and keeps the league playable", () => {
+		const c = controller();
+		c.act({ type: "setMatchPhysics", gravityMps2: MOON_GRAVITY, spoutElevationDeg: 30 });
+		const restored = GameController.load(c.save(), quickEngine).controller;
+		expect(restored.info().gravityMps2).toBe(MOON_GRAVITY);
+		expect(restored.info().spoutElevationDeg).toBe(30);
+		expect(restored.advance("matchday").ok).toBe(true);
 	});
 });

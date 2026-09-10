@@ -590,3 +590,11 @@ export const RESIGN_STARTER_PREMIUM = 0.1;
 export const RESIGN_CAP_HEADROOM = 0.05;
 /** Free agency: the starter premium a contender pays at its weakest slot. */
 export const FA_CONTEND_STARTER_PREMIUM = 1.25;
+
+/**
+ * Fastest a league may set the Spout to eject at, m/s. TDD 4.1 is 1.5 and section
+ * 14 suggests 2.5; this is not a rule, it is a guard rail. A Spout firing faster
+ * than a shot leaves the pitch (18 m) before anybody has reacted, which is not a
+ * different sport so much as no sport, and every value up to it is playable.
+ */
+export const SPOUT_SPEED_MAX = 30;

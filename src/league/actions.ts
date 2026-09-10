@@ -14,7 +14,7 @@ import type { LineupInput } from "../engine/types";
 import type { TacticsOverride } from "../tactics/types";
 import { SLOT_IDS } from "../team/types";
 import { labels } from "../rng/labels";
-import { BENCH_MAX, CONTRACT_YEARS_MAX, FA_ROUNDS } from "./constants";
+import { BENCH_MAX, CONTRACT_YEARS_MAX, FA_ROUNDS, SPOUT_SPEED_MAX } from "./constants";
 import { canSign, contractSeasonOf, makeContract, signContract } from "./contracts";
 import { cpuPick } from "./draft";
 import { makeDraftPick, remainingProspects, stepDraft } from "./effects/draft";
@@ -64,6 +64,40 @@ export const setHumanTeam = (state: LeagueState, teamId: string | null): ActionR
 export const setAutoMode = (state: LeagueState, on: boolean): ActionResult => {
 	if (on) state.autoMode = true;
 	else delete state.autoMode;
+	return succeed(undefined);
+};
+
+/**
+ * Change the physics every future fixture is played under.
+ *
+ * Results already in the book stay as they were played -- this is not a rewrite
+ * of the season, it is a change to the sport from the next match on. Absent keys
+ * are left alone and `null` clears one back to the specified sport, so clearing
+ * gravity does not have to restate the Spout. Both are validated here as well as
+ * at the engine seam, because this is the one that a person is looking at.
+ */
+export const setMatchPhysics = (state: LeagueState, patch: { gravityMps2?: number | null; spoutElevationDeg?: number | null; spoutSpeedMps?: number | null }): ActionResult => {
+	if (patch.gravityMps2 !== undefined && patch.gravityMps2 !== null && (!Number.isFinite(patch.gravityMps2) || patch.gravityMps2 <= 0)) {
+		return fail("physicsInvalid", `Gravity must be a number above zero, got ${patch.gravityMps2}.`);
+	}
+	if (patch.spoutElevationDeg !== undefined && patch.spoutElevationDeg !== null && (!Number.isFinite(patch.spoutElevationDeg) || patch.spoutElevationDeg < 0 || patch.spoutElevationDeg >= 90)) {
+		return fail("physicsInvalid", `Spout elevation must be at least 0 and below 90 degrees, got ${patch.spoutElevationDeg}.`);
+	}
+	if (patch.spoutSpeedMps !== undefined && patch.spoutSpeedMps !== null && (!Number.isFinite(patch.spoutSpeedMps) || patch.spoutSpeedMps <= 0 || patch.spoutSpeedMps > SPOUT_SPEED_MAX)) {
+		return fail("physicsInvalid", `Spout speed must be above zero and at most ${SPOUT_SPEED_MAX} m/s, got ${patch.spoutSpeedMps}.`);
+	}
+	if (patch.gravityMps2 !== undefined) {
+		if (patch.gravityMps2 === null) delete state.config.gravityMps2;
+		else state.config.gravityMps2 = patch.gravityMps2;
+	}
+	if (patch.spoutElevationDeg !== undefined) {
+		if (patch.spoutElevationDeg === null) delete state.config.spoutElevationDeg;
+		else state.config.spoutElevationDeg = patch.spoutElevationDeg;
+	}
+	if (patch.spoutSpeedMps !== undefined) {
+		if (patch.spoutSpeedMps === null) delete state.config.spoutSpeedMps;
+		else state.config.spoutSpeedMps = patch.spoutSpeedMps;
+	}
 	return succeed(undefined);
 };
 

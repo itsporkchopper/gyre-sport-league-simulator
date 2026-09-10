@@ -143,6 +143,8 @@ export const legalActionsOf = (state: LeagueState): ObsLegalAction[] => {
 	}
 	if (human && types.includes("executeTrade") && (state.tradeOffers ?? []).length > 0) types.push("respondTradeOffer");
 	if (human) types.push("setAutoMode");
+	// The physics are the commissioner's, not a club's: always offered, human seat or not.
+	types.push("setMatchPhysics");
 	return types.map((type) => ({ type, ...HINTS[type] }));
 };
 
@@ -539,6 +541,7 @@ export const saveInfoOf = (state: LeagueState, engine: string): SaveInfo => {
 	// nothing about either, which is how it reads today and how it should keep reading.
 	if (state.config.gravityMps2 !== undefined) info.gravityMps2 = state.config.gravityMps2;
 	if (state.config.spoutElevationDeg !== undefined) info.spoutElevationDeg = state.config.spoutElevationDeg;
+	if (state.config.spoutSpeedMps !== undefined) info.spoutSpeedMps = state.config.spoutSpeedMps;
 	if (state.config.humanTeamId) info.humanTeamId = state.config.humanTeamId;
 	if (state.pending) info.pendingKind = state.pending.kind;
 	return info;

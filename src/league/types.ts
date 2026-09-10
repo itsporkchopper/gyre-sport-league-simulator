@@ -584,6 +584,7 @@ export type ActionErrorCode =
 	| "contractInvalid"
 	| "lineupInvalid"
 	| "tacticsInvalid"
+	| "physicsInvalid"
 	| "tradeIllegal"
 	| "tradeRejected"
 	| "tradeDeadline"

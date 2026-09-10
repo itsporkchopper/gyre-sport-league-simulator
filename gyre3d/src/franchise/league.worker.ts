@@ -54,7 +54,7 @@ self.onmessage = async ({ data }) => {
 			const result = draft.act(data.action);
 			if (!result.ok) throw new Error(result.error?.message ?? "The club could not complete that action.");
 			if (data.action.type === "evalTrade") { send("trade", { evaluation: result.trade }); return; }
-			message = "Club decision saved.";
+			message = data.action.type === "setMatchPhysics" ? "Match physics updated. It applies from the next fixture on." : "Club decision saved.";
 			offerOutcomes = result.faOutcomes ?? [];
 		} else if (data.kind === "advance" || data.kind === "watch") {
 			const mode: AdvanceMode = data.kind === "watch" ? "matchday" : data.mode;

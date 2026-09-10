@@ -25,6 +25,7 @@ import {
 	ROSTER_MIN,
 	SALARY_CAP,
 	TRADE_CADENCE_MATCHDAYS,
+	SPOUT_SPEED_MAX,
 	TRADE_DEADLINE_SHARE,
 } from "./constants";
 
@@ -69,6 +70,12 @@ export interface LeagueConfig {
 	 * and is live the whole way out. Optional for the same reason as `gravityMps2`.
 	 */
 	spoutElevationDeg?: number;
+	/**
+	 * Speed the ball leaves the Spout at, m/s. Absent is TDD 4.1's 1.5 (section 14
+	 * suggests 2.5 as the variant worth trying). With `spoutElevationDeg` this is the
+	 * whole ejection velocity: a speed along an exit line. Optional like the others.
+	 */
+	spoutSpeedMps?: number;
 	/** Absent means every club is CPU-run and nothing ever pends. */
 	humanTeamId?: string;
 }
@@ -137,6 +144,10 @@ export const resolveLeagueConfig = (input?: LeagueConfigInput): LeagueConfig => 
 	if (input?.spoutElevationDeg !== undefined) {
 		if (!Number.isFinite(input.spoutElevationDeg) || input.spoutElevationDeg < 0 || input.spoutElevationDeg >= 90) throw new Error(`LeagueConfig: spoutElevationDeg must be at least 0 and below 90, got ${input.spoutElevationDeg}`);
 		config.spoutElevationDeg = input.spoutElevationDeg;
+	}
+	if (input?.spoutSpeedMps !== undefined) {
+		if (!Number.isFinite(input.spoutSpeedMps) || input.spoutSpeedMps <= 0 || input.spoutSpeedMps > SPOUT_SPEED_MAX) throw new Error(`LeagueConfig: spoutSpeedMps must be above zero and at most ${SPOUT_SPEED_MAX}, got ${input.spoutSpeedMps}`);
+		config.spoutSpeedMps = input.spoutSpeedMps;
 	}
 	if (input?.humanTeamId !== undefined) config.humanTeamId = input.humanTeamId;
 	return config;
