@@ -411,6 +411,10 @@ export interface SaveInfo {
 	resultsThisSeason: number;
 	seasonsPlayed: number;
 	pendingKind?: PendingDecision["kind"];
+	/** Present only when this league plays under something other than Earth gravity. */
+	gravityMps2?: number;
+	/** Present only when this league's Spout is angled rather than rolling the ball out. */
+	spoutElevationDeg?: number;
 }
 
 export type { LineupInput, TacticsOverride, HumanOffer, FaOfferOutcome, FaRoundResult, TradeEvaluation };

@@ -11,6 +11,7 @@
  */
 
 import { existsSync } from "node:fs";
+import { MOON_GRAVITY } from "../engine/positional/constants";
 import { GameController } from "../league/control/controller";
 import { SaveError } from "../league/control/save";
 import { LeagueError } from "../league/engine";
@@ -43,10 +44,10 @@ const main = async (): Promise<void> => {
 	if (!file) fail(`${verb} needs a save path. Usage: ${doc!.usage}`, EXIT_CODES.usage);
 	const rest = argv.slice(2);
 	// Global flags are parsed loosely here and again, strictly, by the verb.
-	const globals = parseFlags(rest.filter((a, i, arr) => ["--engine", "--shards", "--json-indent", "--seed", "--team", "--teams", "--pbp-window", "--force", "--strict"].some((f) => a.startsWith(f) || arr[i - 1] === f)), {
+	const globals = parseFlags(rest.filter((a, i, arr) => ["--engine", "--shards", "--json-indent", "--seed", "--team", "--teams", "--pbp-window", "--force", "--strict", "--moon", "--gravity", "--spout-elevation"].some((f) => a.startsWith(f) || arr[i - 1] === f)), {
 		strings: ["engine", "seed", "team", "pbp-window"],
-		numbers: ["shards", "json-indent", "teams"],
-		booleans: ["force", "strict"],
+		numbers: ["shards", "json-indent", "teams", "gravity", "spout-elevation"],
+		booleans: ["force", "strict", "moon"],
 	});
 	const indent = globals.num("json-indent", 2);
 
@@ -63,6 +64,12 @@ const main = async (): Promise<void> => {
 			if (teams !== undefined) config.teams = teams;
 			const window = globals.str("pbp-window");
 			if (window !== undefined) config.eventWindow = Number(window);
+			// --moon is the preset; --gravity is the same knob with a number on it, and
+			// wins when both are given so a stated value is never silently overridden.
+			const gravity = globals.num("gravity") ?? (globals.bool("moon") ? MOON_GRAVITY : undefined);
+			if (gravity !== undefined) config.gravityMps2 = gravity;
+			const elevation = globals.num("spout-elevation");
+			if (elevation !== undefined) config.spoutElevationDeg = elevation;
 			const human = globals.str("team", "t01");
 			const controller = GameController.newLeague({ seed: seed!, humanTeamId: human, config, engineName: engine.name }, engine);
 			writeAtomic(file!, controller.save());

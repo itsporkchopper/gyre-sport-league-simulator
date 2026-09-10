@@ -169,11 +169,44 @@ export interface GyreRuleset {
 	possessionSteps?: number;        // §7.3.3  4
 	exclusionSeconds?: number;       // §7.8    120
 	spoutSpeedMps?: number;          // §4.1    1.5 (§14: 2.5)
+	spoutElevationDeg?: number;      // §4.1    0   (a roll; above 0 the ejection is launched)
+	gravityMps2?: number;            // —       9.81 (MOON_GRAVITY = 1.62)
 	outsidePoints?: number;          // §7.4.2  2   (§14: 3:2)
 	insidePoints?: number;           // §7.4.2  1
 	transitSeconds?: number;         // §4.1    1.5 (1.2–1.8)
 }
+```
 
+**Physics settings.** The last two are not TDD numbers — the sport is specified
+on Earth with a ball that rolls out of the Keep — which is why they are settings
+rather than laws, and why both default to the specified sport and gate on
+absence: an unset `gravityMps2` and an unset `spoutElevationDeg` reproduce the
+frozen golden fingerprint exactly.
+
+`gravityMps2` is the one gravity the whole engine reads. It reaches the ball's
+parabola, every launch solution, the ballistic estimator behind shot and pass
+value, the bounce, and the athlete's leap. `leapArc` scales the *peak*, not the
+take-off: what an athlete owns is the speed he leaves the floor at, so the Earth
+peak fixes `v0 = sqrt(2·g₀·h₀)` once and every other gravity gets the height that
+take-off actually buys — six times as high and six times as long on the moon.
+Run speed, mass and rolling deceleration stay Earth-side: those are muscle and
+friction, not gravity. `BALL_GRAVITY` and `LEAP_GRAVITY` remain as the defaults
+the physics helpers fall back to, which is what lets their unit tests go on
+omitting the argument.
+
+`spoutElevationDeg` angles the Spout's exit line. At 0 the ejection is TDD 4.1's
+ground-level roll, a ground ball from the instant it clears the lip. Above 0 the
+same exit speed is split into a horizontal and a vertical component and the ball
+is launched — live in the air the whole way out, gettable off a leap, off the
+bounce, or on the roll it settles into. The Spout travels with the ball through
+every one of those states as `SpoutBall { afterScoreBy, lipT }`, carried on the
+loose flight resolution and on the ground ball's `lipT`, so a collection out of
+the air is the same sporting event as one off the floor: one `collectSpout` emits
+the `spout` event, the arrival gap from the lip, the `spout_lost` turnover, and
+the opponent's press intel. Without that the flight would have landed as
+`fromSpout: null` and quietly cost all four.
+
+```ts
 export interface MatchOptions {
 	/** Attach `events` to the result (default true). Never changes the simulation. */
 	events?: boolean;

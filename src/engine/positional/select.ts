@@ -160,7 +160,7 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 		const flightGuess = dist(c.pos, m.pos) / 12;
 		const to = predicted(m, flightGuess);
 		if (dist(c.pos, to) > PASS_MAX_M || !laneClearsKeep(c.pos, to)) continue;
-		const probs = passProbabilities(c, m, c.pos, to, opp, { wall: false, outputMult: fx.outputMult, mistakeGain: fx.mistakeGain });
+		const probs = passProbabilities(c, m, c.pos, to, opp, { wall: false, outputMult: fx.outputMult, mistakeGain: fx.mistakeGain, gravityMps2: state.rs.gravityMps2 });
 		const pInt = 1 - probs.interceptors.reduce((acc, i) => acc * (1 - i.p), 1);
 		const pC = probs.pComplete * (1 - pInt);
 		const value = receiverValue(state, c, m, to);
@@ -183,6 +183,7 @@ export const decide = (state: MatchState, c: PlayerLive, rng: Rng): Decision => 
 					wallPoint: vecOf(refl.point),
 					outputMult: fx.outputMult,
 					mistakeGain: fx.mistakeGain,
+					gravityMps2: state.rs.gravityMps2,
 				});
 				const wInt = 1 - wp.interceptors.reduce((acc, i) => acc * (1 - i.p), 1);
 				const wC = wp.pComplete * (1 - wInt);

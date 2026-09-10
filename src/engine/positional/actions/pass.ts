@@ -73,19 +73,22 @@ export const passProbabilities = (
 	from: Vec2,
 	to: Vec2,
 	defenders: readonly PlayerLive[],
-	opts: { wall: boolean; legs?: [number, number]; wallPoint?: Vec2; outputMult: number; mistakeGain: number },
+	opts: { wall: boolean; legs?: [number, number]; wallPoint?: Vec2; outputMult: number; mistakeGain: number; gravityMps2?: number },
 ): PassProbabilities => {
 	const d = opts.wall && opts.legs ? opts.legs[0] + opts.legs[1] : hypot(to.x - from.x, to.y - from.y);
 	const receiverSpeed = hypot(receiver.vel.x, receiver.vel.y);
 	const err = passError(passer.attrs, passer.fatigue, d, receiverSpeed, opts.wall);
+	// The estimator has no `rs`, so the league's gravity rides in with the rest of the
+	// posture. Absent is Earth, which keeps every existing caller where it was.
+	const gravity = opts.gravityMps2 ?? BALL_GRAVITY;
 	const reach = reachOf(receiver.attrs);
 	// Lateral: the yaw spread over the whole flight against the receiver's reach.
 	const pLat = pWithin(reach.radiusM, Math.max(0.02, err.yawSd * d));
 	// Vertical: a flat pass arrives about hand height; a wall pass arrives where the bounce puts it.
-	const wallAim = opts.wall && opts.wallPoint ? solveWallAim(from, HAND_HEIGHT, opts.wallPoint, to, HAND_HEIGHT, PASS_SPEED, BALL_COR, WALL_TANGENT, BALL_GRAVITY) : null;
+	const wallAim = opts.wall && opts.wallPoint ? solveWallAim(from, HAND_HEIGHT, opts.wallPoint, to, HAND_HEIGHT, PASS_SPEED, BALL_COR, WALL_TANGENT, gravity) : null;
 	const arriveZ = opts.wall ? (wallAim ? wallAim.arriveZ : 0) : HAND_HEIGHT;
 	const flightSec = wallAim ? wallAim.legSec[0] + wallAim.legSec[1] : opts.wall && opts.legs ? opts.legs[0] / PASS_SPEED + opts.legs[1] / (PASS_SPEED * BALL_COR) : d / PASS_SPEED;
-	const sigmaZ = Math.max(0.05, hypot(d * err.pitchSd, ((BALL_GRAVITY * d * d) / (PASS_SPEED * PASS_SPEED)) * err.speedSdFrac));
+	const sigmaZ = Math.max(0.05, hypot(d * err.pitchSd, ((gravity * d * d) / (PASS_SPEED * PASS_SPEED)) * err.speedSdFrac));
 	const pZ = pBetween(0.3, reach.heightM, arriveZ, sigmaZ);
 	// The catch itself, in the posture the passer expects: the ball at the hands (no
 	// extension), from the lane's direction against the receiver's run (blind), in the

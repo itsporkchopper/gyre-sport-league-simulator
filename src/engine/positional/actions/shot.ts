@@ -84,8 +84,8 @@ export const shotProbabilities = (
 	const lateral = pLateral(err.yawSd, d, arrival, rs.cone, rs.ballDiameterM, leadErrorRad * d);
 	const from = { x: 0, y: d };
 	const aim = { x: 0, y: KEEP_RADIUS_M - rs.throatDepthM / 2 };
-	const launch = solveLaunch(from, HAND_HEIGHT, aim, WINDOW_SILL_M + WINDOW_HEIGHT_M / 2, speed) ?? flatThrow(from, aim, speed);
-	const vertical = pVertical(err, d - KEEP_RADIUS_M + rs.throatDepthM / 2, launch, rs.ballDiameterM);
+	const launch = solveLaunch(from, HAND_HEIGHT, aim, WINDOW_SILL_M + WINDOW_HEIGHT_M / 2, speed, rs.gravityMps2) ?? flatThrow(from, aim, speed);
+	const vertical = pVertical(err, d - KEEP_RADIUS_M + rs.throatDepthM / 2, launch, rs.ballDiameterM, rs.gravityMps2);
 
 	let pBlockWarden = 0;
 	let wardenInReach = false;

@@ -54,6 +54,21 @@ export interface LeagueConfig {
 	validateInvariants: boolean;
 	/** Switch on the engine's intel, adaptive and night-form layers for every league fixture. */
 	matchIntelligence: boolean;
+	/**
+	 * Gravity every fixture in this league is played under, m/s^2. Absent is Earth
+	 * and is the off state: no ruleset reaches the engine at all, so a league that
+	 * never sets it is byte-identical to one written before the setting existed.
+	 * `MOON_GRAVITY` is the moon-physics preset. Optional rather than defaulted on
+	 * purpose -- `LEAGUE_SAVE_VERSION` has no migration path, so a required field
+	 * would land in every save already on disk as `undefined`.
+	 */
+	gravityMps2?: number;
+	/**
+	 * Elevation of the Spout's exit line above the horizontal, deg. Absent -- and 0 --
+	 * is TDD 4.1's ground-level roll. Above 0 the ejection is launched into the air
+	 * and is live the whole way out. Optional for the same reason as `gravityMps2`.
+	 */
+	spoutElevationDeg?: number;
 	/** Absent means every club is CPU-run and nothing ever pends. */
 	humanTeamId?: string;
 }
@@ -112,6 +127,17 @@ export const resolveLeagueConfig = (input?: LeagueConfigInput): LeagueConfig => 
 	// "One ODD entry per playoff round": an even series has no last game.
 	const even = config.bestOf.filter((b) => b % 2 === 0 || b < 1);
 	if (even.length > 0) throw new Error(`LeagueConfig: every bestOf entry must be an odd number of games, got ${config.bestOf.join(", ")}`);
+	// Both physics settings are validated here as well as at the engine seam. The seam
+	// catches them per match; this catches them when the league is made, which is where
+	// a person can still be told which setting they got wrong.
+	if (input?.gravityMps2 !== undefined) {
+		if (!Number.isFinite(input.gravityMps2) || input.gravityMps2 <= 0) throw new Error(`LeagueConfig: gravityMps2 must be a finite number above zero, got ${input.gravityMps2}`);
+		config.gravityMps2 = input.gravityMps2;
+	}
+	if (input?.spoutElevationDeg !== undefined) {
+		if (!Number.isFinite(input.spoutElevationDeg) || input.spoutElevationDeg < 0 || input.spoutElevationDeg >= 90) throw new Error(`LeagueConfig: spoutElevationDeg must be at least 0 and below 90, got ${input.spoutElevationDeg}`);
+		config.spoutElevationDeg = input.spoutElevationDeg;
+	}
 	if (input?.humanTeamId !== undefined) config.humanTeamId = input.humanTeamId;
 	return config;
 };

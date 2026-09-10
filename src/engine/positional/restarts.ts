@@ -273,10 +273,10 @@ export const advanceProcedure = (state: MatchState, sink: EventSink, rng: Rng, d
 	const err = stillShotError(shooter.attrs, clutchAdj(state, shooter));
 	const aim = windowPoint(bearing, state.rs.throatDepthM / 2);
 	const speed = ballSpeedForDistance(radiusOf(shooter.pos));
-	const ideal = solveLaunch(shooter.pos, HAND_HEIGHT, aim, WINDOW_SILL_M + WINDOW_HEIGHT_M / 2, speed) ?? { x: 0, y: 0, z: 0 };
+	const ideal = solveLaunch(shooter.pos, HAND_HEIGHT, aim, WINDOW_SILL_M + WINDOW_HEIGHT_M / 2, speed, state.rs.gravityMps2) ?? { x: 0, y: 0, z: 0 };
 	const v = perturbLaunch(ideal, { yaw: rng.gauss(0, err.yawSd), pitch: rng.gauss(0, err.pitchSd), speedFrac: rng.gauss(0, err.speedSdFrac) });
-	const toFloor = timeToHeight(HAND_HEIGHT, v.z, state.rs.ballDiameterM / 2) ?? 0.5;
-	const segment = segmentFromVelocity(shooter.pos, HAND_HEIGHT, v, start, start + Math.max(0.05, toFloor));
+	const toFloor = timeToHeight(HAND_HEIGHT, v.z, state.rs.ballDiameterM / 2, state.rs.gravityMps2) ?? 0.5;
+	const segment = segmentFromVelocity(shooter.pos, HAND_HEIGHT, v, start, start + Math.max(0.05, toFloor), state.rs.gravityMps2);
 	state.ball = { kind: "flight", by: shooter.id, side, purpose: "shot", from: { ...shooter.pos }, to: { ...segment.to },
 		releaseT: start, arriveT: segment.endT, intended: null, copingBearing: null,
 		...(context === "shootout" ? { timeBase: "elapsed" as const } : {}),

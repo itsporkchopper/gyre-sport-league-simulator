@@ -26,7 +26,10 @@ import type { BallContact } from "./pneumatic";
 
 /** Gravity, for a floor test: a segment that ends at ball-radius height ended on the floor. */
 const FLOOR_TOLERANCE = 1e-3;
-const GRAVITY = 9.81;
+/** Earth, and only the fallback: the weight of a resting ball is the league's gravity,
+ * read off the flights the ledger has already seen rather than assumed. Until the first
+ * throw of a match there is nothing to read and this is what a ball weighs. */
+const EARTH_GRAVITY = 9.81;
 /** How much of a caught ball's speed goes into the ball rather than the hands: a catch
  * is cushioned, and the engine's own block loses the same share (`BLOCK_COR` .35). */
 const CATCH_GIVE = .35;
@@ -46,12 +49,16 @@ export class ContactLedger {
 	private sustained: BallContact[] = [];
 	private seen = new Set<string>();
 	private last = Number.NaN;
+	/** The gravity the last flight was arced under. A ball sitting on the floor has no
+	 * trajectory to read one from, and its weight is the one force the tissue feels from
+	 * it, so under moon physics a constant here would press six times too hard. */
+	private gravity = EARTH_GRAVITY;
 	/** The flight last seen in the air, and the offset that puts its clock on the
 	 * presentation clock, so a catch or a landing that happens between two frames is
 	 * still closed when the flight record has already gone. */
 	private open: { trajectory: readonly BallTrajectorySegment[]; key: string; offset: number } | null = null;
 
-	reset(): void { this.keyed = []; this.sustained = []; this.seen.clear(); this.last = Number.NaN; this.open = null; }
+	reset(): void { this.keyed = []; this.sustained = []; this.seen.clear(); this.last = Number.NaN; this.gravity = EARTH_GRAVITY; this.open = null; }
 
 	/** Fold one observed frame in. */
 	fold(snapshot: MatchSnapshot, grip: Grip | null): void {
@@ -60,6 +67,7 @@ export class ContactLedger {
 		this.last = now;
 		const flight = snapshot.ball.flight;
 		if (flight?.trajectory?.length) {
+			this.gravity = flight.trajectory[0]!.gravity;
 			const offset = flight.timeBase === "elapsed" ? 0 : snapshot.elapsedSec - snapshot.t;
 			const key = `${flight.by}:${flight.releaseT}`;
 			if (this.open && this.open.key !== key) this.relaunched(flight.trajectory[0]!, offset, key);
@@ -76,7 +84,7 @@ export class ContactLedger {
 		}
 		this.keyed = this.keyed.filter(c => now - c.t <= BALL_RING_SEC);
 		this.sustained = [];
-		if (snapshot.ball.kind === "ground") this.sustained.push({ t: now, normal: [0, 1, 0], speed: 0, force: BALL_MASS_KG * GRAVITY });
+		if (snapshot.ball.kind === "ground") this.sustained.push({ t: now, normal: [0, 1, 0], speed: 0, force: BALL_MASS_KG * this.gravity });
 		if (grip && Number.isFinite(grip.force) && grip.force > 0) this.sustained.push({ t: now, normal: grip.axis, speed: 0, force: grip.force });
 	}
 

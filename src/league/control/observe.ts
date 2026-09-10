@@ -535,6 +535,10 @@ export const saveInfoOf = (state: LeagueState, engine: string): SaveInfo => {
 		seasonsPlayed: state.history.seasons.length,
 	};
 	if (state.active) info.matchday = state.active.matchday;
+	// Both are reported only when set: a league on Earth with a rolling Spout says
+	// nothing about either, which is how it reads today and how it should keep reading.
+	if (state.config.gravityMps2 !== undefined) info.gravityMps2 = state.config.gravityMps2;
+	if (state.config.spoutElevationDeg !== undefined) info.spoutElevationDeg = state.config.spoutElevationDeg;
 	if (state.config.humanTeamId) info.humanTeamId = state.config.humanTeamId;
 	if (state.pending) info.pendingKind = state.pending.kind;
 	return info;

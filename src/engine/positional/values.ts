@@ -110,7 +110,7 @@ export const receiverValue = (state: MatchState, passer: PlayerLive, m: PlayerLi
 		const flight = dist(to, k.pos) / PASS_SPEED;
 		const kTo = predicted(k, flight);
 		if (dist(to, kTo) > PASS_MAX_M || !laneClearsKeep(to, kTo)) continue;
-		const probs = passProbabilities(m, k, to, kTo, opp, { wall: false, outputMult: 1, mistakeGain: 1 });
+		const probs = passProbabilities(m, k, to, kTo, opp, { wall: false, outputMult: 1, mistakeGain: 1, gravityMps2: state.rs.gravityMps2 });
 		const pInt = 1 - probs.interceptors.reduce((acc, i) => acc * (1 - i.p), 1);
 		const v = probs.pComplete * (1 - pInt) * locationValue(state, k, kTo);
 		if (v > best) best = v;

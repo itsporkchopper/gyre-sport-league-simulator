@@ -1,12 +1,20 @@
 /**
  * demo:match [--seed s] [--highlights] [--n N] [--no-pbp] [--json]
+ *              [--moon | --gravity g] [--spout-elevation deg]
  *
  * Generates two teams from the seed, simulates, prints the summary, both box
  * scores and the play-by-play. With --n plays N nights of mirrored pairs from
  * a generated pool and prints the calibration band report.
+ *
+ * The two physics flags are for looking at the sport under other conditions,
+ * one match at a time. They apply to the single-match path only: the --n path
+ * measures against the TDD 14 bands, which are Earth's, and a moon night
+ * measured against them would be reporting a FAIL for having been asked for.
  */
 
 import { gyreEngine } from "../engine/engine";
+import { MOON_GRAVITY } from "../engine/positional/constants";
+import type { GyreRuleset } from "../engine/ruleset";
 import { orUsage, parseFlags, UsageError } from "../cli/args";
 import { buildRequest } from "./request";
 import { playByPlayText } from "../pbp/render";
@@ -21,12 +29,15 @@ import { GYRE_TARGETS, summarizeReport } from "../calibrate/targets";
 import type { Role } from "../engine/types";
 import type { Team } from "../team/types";
 
-const USAGE = "demo:match [--seed s] [--highlights] [--n N] [--no-pbp] [--json]";
+const USAGE = "demo:match [--seed s] [--highlights] [--n N] [--no-pbp] [--json] [--moon | --gravity g] [--spout-elevation deg]";
 const opts = orUsage(USAGE, () => {
-	const a = parseFlags(process.argv.slice(2), { strings: ["seed"], numbers: ["n"], booleans: ["highlights", "no-pbp", "json"] });
+	const a = parseFlags(process.argv.slice(2), { strings: ["seed"], numbers: ["n", "gravity", "spout-elevation"], booleans: ["highlights", "no-pbp", "json", "moon"] });
 	const n = a.num("n", 0);
 	if (!Number.isInteger(n) || n < 0) throw new UsageError(`--n expects a whole number of nights, got ${n}`);
-	return { seed: a.str("seed", "gyre"), n, highlights: a.bool("highlights"), pbp: !a.bool("no-pbp"), json: a.bool("json") };
+	const gravity = a.num("gravity") ?? (a.bool("moon") ? MOON_GRAVITY : undefined);
+	const spoutElevationDeg = a.num("spout-elevation");
+	if (n > 0 && (gravity !== undefined || spoutElevationDeg !== undefined)) throw new UsageError("--moon, --gravity and --spout-elevation apply to a single match; they cannot be combined with --n, whose bands are Earth's");
+	return { seed: a.str("seed", "gyre"), n, highlights: a.bool("highlights"), pbp: !a.bool("no-pbp"), json: a.bool("json"), gravity, spoutElevationDeg };
 });
 const { seed, n } = opts;
 
@@ -50,7 +61,12 @@ if (n > 0) {
 	const rng = new Rng(seed);
 	const home = generateTeam(rng.fork(labels.genTeam("home")), { id: "home", name: "Harbour Gyre", abbrev: "HAR" });
 	const away = generateTeam(rng.fork(labels.genTeam("away")), { id: "away", name: "Northgate Keep", abbrev: "NOR" });
-	const request = buildRequest(`demo:${seed}`, home, away);
+	const ruleset: GyreRuleset = {
+		...(opts.gravity === undefined ? {} : { gravityMps2: opts.gravity }),
+		...(opts.spoutElevationDeg === undefined ? {} : { spoutElevationDeg: opts.spoutElevationDeg }),
+	};
+	// Absent stays absent: no flags means the request is the one it always was.
+	const request = buildRequest(`demo:${seed}`, home, away, Object.keys(ruleset).length > 0 ? { ruleset } : {});
 	const { result, telemetry } = gyreEngine.simulateDetailed!(request, rng.fork(labels.match(`demo:${seed}`)));
 	if (opts.json) {
 		console.log(stableStringify(result));

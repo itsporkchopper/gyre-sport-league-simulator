@@ -72,6 +72,20 @@ Phase pipeline: `preseason -> regularSeason -> playoffs -> awards -> draftLotter
    what lets both sides of a trade clear the acceptance margin; a
    club-independent value made mutual acceptance impossible.
 8. **Awards draw no RNG.** Ties break by id; a race that cannot be held is omitted.
+9. **Physics settings are absent by default and reach the engine as a ruleset.**
+   `LeagueConfig.gravityMps2` and `LeagueConfig.spoutElevationDeg` are the moon
+   physics and angled-Spout knobs. Both are *optional* rather than defaulted, on
+   purpose: `LEAGUE_SAVE_VERSION` has no migration path, so a required field with
+   a default would land in every save already on disk as `undefined`. A league
+   that sets neither sends no `ruleset` at all (`rulesetFor`), which is the same
+   request the layer sent before the settings existed. `SaveInfo` reports each
+   only when set, so an Earth league with a rolling Spout reads exactly as it did.
+   `gm new` takes `--moon`, `--gravity g` and `--spout-elevation deg`; `--gravity`
+   wins over `--moon` so a stated value is never silently overridden. Note that a
+   league on either setting is outside the TDD 14 calibration bands by
+   construction — `calibrate:match` measures the specified sport on Earth, and a
+   moon league measured against those bands is reporting a FAIL for having been
+   asked for.
 
 ## Economy (abstract units)
 

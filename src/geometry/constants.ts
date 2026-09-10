@@ -51,6 +51,12 @@ export const PRACTICAL_HALF_ANGLE_DEG = 30;
 
 /** Spout ejection speed, m/s, and transit window, s (section 4.1). */
 export const SPOUT_SPEED_MPS = 1.5;
+/** Spout ejection elevation above the horizontal, deg. Zero is the sport as
+ * specified: TDD 4.1 ejects the ball "along the Spout axis at ~1.5 m/s as a
+ * roll", ground level, and the readable exit line is the point of the lip.
+ * A league may angle the lip upward instead; zero keeps the roll exactly as it
+ * was, which is what makes this safe to leave in the resolved ruleset. */
+export const SPOUT_ELEVATION_DEG = 0;
 export const SPOUT_TRANSIT_MIN_S = 1.2;
 export const SPOUT_TRANSIT_MAX_S = 1.8;
 /** Heading drift of the Spout during transit, deg (section 4.2). */

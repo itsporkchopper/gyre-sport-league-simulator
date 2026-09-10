@@ -15,6 +15,7 @@ import {
 	PITCH_RADIUS_M,
 	RING_RADIUS_M,
 	ROTATION_DEG_PER_SEC,
+	SPOUT_ELEVATION_DEG,
 	SPOUT_SPEED_MPS,
 	THROAT_DEPTH_M,
 	VERGE_RADIUS_M,
@@ -22,6 +23,7 @@ import {
 } from "../geometry/constants";
 import { acceptanceHalfAngle, practicalHalfAngle, type ConeSpec } from "../geometry/cone";
 import type { ZoneRadii } from "../geometry/zones";
+import { BALL_GRAVITY } from "./positional/constants";
 
 export type RulesVariant = "base" | "street" | "fast" | "twoWindow";
 
@@ -44,6 +46,10 @@ export interface GyreRuleset {
 	possessionSteps?: number; // 3.3: 4
 	exclusionSeconds?: number; // 7.8: 120
 	spoutSpeedMps?: number; // 4.1: 1.5 (14: 2.5)
+	/** Elevation of the Spout's exit line above the horizontal, deg. 4.1: 0 (a roll). */
+	spoutElevationDeg?: number;
+	/** Gravity, m/s^2. Absent is Earth; `MOON_GRAVITY` is the moon-physics preset. */
+	gravityMps2?: number;
 	outsidePoints?: number; // 4.2: 2 (14: 3)
 	insidePoints?: number; // 4.2: 1 (14: 2)
 	transitSeconds?: number; // 4.1: 1.5 (1.2-1.8)
@@ -69,6 +75,8 @@ export interface ResolvedRuleset {
 	possessionSteps: number;
 	exclusionSeconds: number;
 	spoutSpeedMps: number;
+	spoutElevationDeg: number;
+	gravityMps2: number;
 	outsidePoints: number;
 	insidePoints: number;
 	transitSeconds: number;
@@ -77,6 +85,13 @@ export interface ResolvedRuleset {
 	limitHalfAngleDeg: number;
 	practicalHalfAngleDeg: number;
 	zones: ZoneRadii;
+}
+
+export class GyreRulesetInvalid extends Error {
+	constructor(message: string) {
+		super(`Ruleset: ${message}`);
+		this.name = "GyreRulesetInvalid";
+	}
 }
 
 export class GyreVariantNotImplemented extends Error {
@@ -90,6 +105,16 @@ export const resolveRuleset = (r?: GyreRuleset): ResolvedRuleset => {
 	const variant = r?.variant ?? "base";
 	if (variant !== "base") throw new GyreVariantNotImplemented(variant);
 	const rotationRpm = r?.rotationRpm ?? 1.0;
+	// Gravity divides everywhere it is used -- airtimes, launch solutions, the
+	// ballistic estimator -- so a zero or a negative is not a strange league, it
+	// is a division by zero and a NaN trajectory a hundred ticks later. Reject it
+	// at the seam, where the message can still say what was wrong.
+	const gravityMps2 = r?.gravityMps2 ?? BALL_GRAVITY;
+	if (!(gravityMps2 > 0) || !Number.isFinite(gravityMps2)) throw new GyreRulesetInvalid(`gravityMps2 must be a finite number above zero, got ${gravityMps2}`);
+	// Past vertical the Spout would be firing backwards down its own axis, and the
+	// horizontal component the exit line is read from would reverse with it.
+	const spoutElevationDeg = r?.spoutElevationDeg ?? SPOUT_ELEVATION_DEG;
+	if (!Number.isFinite(spoutElevationDeg) || spoutElevationDeg < 0 || spoutElevationDeg >= 90) throw new GyreRulesetInvalid(`spoutElevationDeg must be at least 0 and below 90, got ${spoutElevationDeg}`);
 	const cone: ConeSpec = {
 		windowWidthM: r?.windowWidthM ?? WINDOW_WIDTH_M,
 		throatDepthM: r?.throatDepthM ?? THROAT_DEPTH_M,
@@ -121,6 +146,8 @@ export const resolveRuleset = (r?: GyreRuleset): ResolvedRuleset => {
 		possessionSteps: r?.possessionSteps ?? 4,
 		exclusionSeconds: r?.exclusionSeconds ?? 120,
 		spoutSpeedMps: r?.spoutSpeedMps ?? SPOUT_SPEED_MPS,
+		spoutElevationDeg,
+		gravityMps2,
 		outsidePoints: r?.outsidePoints ?? 2,
 		insidePoints: r?.insidePoints ?? 1,
 		transitSeconds: r?.transitSeconds ?? 1.5,

@@ -5,7 +5,7 @@ A deterministic, headless match engine for Gyre: seven-a-side, hands-only, playe
 ## Commands
 
 - `node --run typecheck` / `node --run test` (vitest; `npx vitest run tests/scenarios.test.ts -t "B.6"` for one case)
-- `node --run demo:match -- --seed x [--highlights] [--n 20] [--json]`
+- `node --run demo:match -- --seed x [--highlights] [--n 20] [--json] [--moon | --gravity 1.62] [--spout-elevation 0]`
 - `node --run calibrate:match -- gyre 400 [--shards=k]` (exit 1 on any FAIL)
 - `node --run probe:attributes -- --games 60 [--only throwAccuracy]` (paired-arm wiring test)
 - `node --run probe:centers` (measured population centres for `src/attributes/centers.ts`)
@@ -13,7 +13,7 @@ A deterministic, headless match engine for Gyre: seven-a-side, hands-only, playe
 - `node --run probe:physics -- [--n 400]` (the flight resolver against the estimator, on a grid of shot and pass postures)
 - `node --run probe:motion -- [--games 3]` (the gait mix and the leap rate, read off the presentation snapshot)
 - `node --run probe:catching -- [--games 20]` (completion, drops, break-ups, bobbles, one-handed and aerial loose catches, off the event stream)
-- `node --run gm -- help` / `node --run gm -- new league.json --seed x --team t01 [--engine quick]` / `node --run gm -- advance league.json season` / `node --run gm -- repl league.json` (the GM driver; `tests/gmCli.test.ts`)
+- `node --run gm -- help` / `node --run gm -- new league.json --seed x --team t01 [--engine quick] [--moon | --gravity 1.62] [--spout-elevation 0]` / `node --run gm -- advance league.json season` / `node --run gm -- repl league.json` (the GM driver; `tests/gmCli.test.ts`)
 
 ## Invariants (load-bearing)
 
@@ -21,7 +21,7 @@ A deterministic, headless match engine for Gyre: seven-a-side, hands-only, playe
 2. The seam (`src/engine/types.ts`) is frozen and value-only. Only `src/index.ts` and `src/cli/engines.ts` name `gyreEngine`/`quickEngine`; the league takes a `MatchEngine` by injection and tests inject `quickEngine`.
 3. Events are the single source of truth: never add a stat that `foldEvents` cannot derive from the stream; add the event instead. The engine folds its own stream.
 4. Observation never draws: events, telemetry and the play-by-play renderer read resolved state only. `simulateDetailed` is bit-identical to `simulate`.
-5. Presence-gated additive layers: an absent optional key is the off state and is byte-identical to the baseline (`tests/gates.test.ts`); the golden fingerprint guards it. `TeamInput.coach` follows the same rule: `NEUTRAL_COACH` (every lean 0.5, imprint 0) is byte-identical to no coach, and the neutral front office (absent) reproduces the pre-identity league policy.
+5. Presence-gated additive layers: an absent optional key is the off state and is byte-identical to the baseline (`tests/gates.test.ts`, `tests/physicsSettings.test.ts`); the golden fingerprint guards it. The physics settings (`gravityMps2`, `spoutElevationDeg`) follow the same rule at both seams: absent on `GyreRuleset` is Earth and a rolling Spout, and absent on `LeagueConfig` means no ruleset is sent at all. `TeamInput.coach` follows the same rule: `NEUTRAL_COACH` (every lean 0.5, imprint 0) is byte-identical to no coach, and the neutral front office (absent) reproduces the pre-identity league policy.
 6. Zero runtime dependencies.
 7. Every TDD number lives in `src/geometry/constants.ts`, `src/engine/ruleset.ts` or `src/calibrate/targets.ts` with its section cited beside it. Engine knobs live in `src/engine/positional/constants.ts`, banner-organised, each with its rationale.
 8. Levers are mean-zero against MEASURED centres (`src/attributes/centers.ts`), never against 50.

@@ -73,9 +73,9 @@ export const sampleBall = (s: MatchState, timeSec?: number): BallSample => {
 		if (b.purpose === "wallPass" && b.copingBearing !== null) {
 			const wall = toVec({ r: s.rs.pitchRadiusM, bearing: b.copingBearing });
 			const bounceT = b.releaseT + dist(b.from, wall) / 12;
-			return sampleTrajectory([trajectorySegment(b.from, wall, b.releaseT, bounceT), trajectorySegment(wall, b.to, bounceT, b.arriveT)], t);
+			return sampleTrajectory([trajectorySegment(b.from, wall, b.releaseT, bounceT, HAND_HEIGHT, 1.5, s.rs.gravityMps2), trajectorySegment(wall, b.to, bounceT, b.arriveT, HAND_HEIGHT, 1.5, s.rs.gravityMps2)], t);
 		}
-		return sampleTrajectory([trajectorySegment(b.from, b.to, b.releaseT, b.arriveT)], t);
+		return sampleTrajectory([trajectorySegment(b.from, b.to, b.releaseT, b.arriveT, HAND_HEIGHT, 1.5, s.rs.gravityMps2)], t);
 	}
 	if (b.kind === "transit") {
 		const a = Math.max(0, Math.min(1, (t - b.enteredT) / (b.exitT - b.enteredT)));
@@ -121,8 +121,14 @@ export const looseHands = (s: MatchState, startT: number, spilledBy: string | nu
 /** Continue from the actual contact, retaining momentum until the floor contact.
  * `spilledBy` is the athlete whose hands the ball just left (a fumble, a knock, a palm), or null for a surface. */
 export const launchRebound = (s: MatchState, at: Vec2, height: number, velocity: BallSample["velocity"], origin: GroundOrigin, by: string, side: Side, bounced = true, startT: number = s.t, spilledBy: string | null = null): void => {
+	const g = s.rs.gravityMps2;
+	// A ball still owed to the Spout stays owed to it through a knock or a bobble:
+	// the collection is settled by whoever finally gathers it, not by whoever got a
+	// hand on it first. Read off the ball being replaced rather than passed in, so
+	// no call site can drop it by forgetting to.
+	const spout = s.ball.kind === "flight" && s.ball.resolution.kind === "loose" ? s.ball.resolution.spout : undefined;
 	const vz = bounced ? Math.max(0.6, Math.abs(velocity.z) * BALL_COR) : velocity.z;
-	const duration = Math.max(0.01, (vz + Math.sqrt(vz * vz + 2 * GRAVITY * Math.max(0, height - BALL_RADIUS))) / GRAVITY);
+	const duration = Math.max(0.01, (vz + Math.sqrt(vz * vz + 2 * g * Math.max(0, height - BALL_RADIUS))) / g);
 	let vx = velocity.x * (bounced ? BALL_COR : 1);
 	let vy = velocity.y * (bounced ? BALL_COR : 1);
 	const r = hypot(at.x, at.y);
@@ -137,9 +143,9 @@ export const launchRebound = (s: MatchState, at: Vec2, height: number, velocity:
 	s.ball = {
 		kind: "flight", purpose: "rebound", by, side, from: { ...at }, to,
 		releaseT: startT, arriveT: startT + duration, intended: null, copingBearing: null,
-		trajectory: [trajectorySegment(at, to, startT, startT + duration, height, BALL_RADIUS)],
+		trajectory: [trajectorySegment(at, to, startT, startT + duration, height, BALL_RADIUS, g)],
 		hands: looseHands(s, startT, spilledBy),
-		resolution: { kind: "loose", origin },
+		resolution: { kind: "loose", origin, ...(spout ? { spout } : {}) },
 	};
 	constrainFlight(s);
 };

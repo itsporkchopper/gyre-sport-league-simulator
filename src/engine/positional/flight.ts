@@ -27,8 +27,8 @@ import { contactAt, reachOf, type Reach } from "../physics/reach";
 import { reflect } from "../physics/surfaces";
 import { reachM } from "./actions/shot";
 import { constrainFlight, launchRebound, sampleTrajectory, trajectorySegment } from "./ballMotion";
-import { BLOCK_COR, BLOCK_TANGENT, BOUNCE_TANGENT, FINGER_R, FUMBLE_COR, GROUND_DECEL, HAND_SETTLE_SEC, HAND_SPEED, HAND_UP_M, LEAP_ARC_STEP, LEAP_GRAVITY, LEAP_HAND_PENALTY, LEAP_LOAD_SEC, LEAP_MIN_NOTICE, LEAP_REACH_BASE, LEAP_REACH_GAIN, PALM_R, PASS_BOUNCES, PLUG_P, REACQUIRE_HAND, TIP_DEFLECT_RAD, WARDEN_SET_RANGE } from "./constants";
-import { dist, leapHeightAt, onPitchPlayers, otherSide, player, radiusOf, type BallTrajectorySegment, type CatchRecord, type FlightContactKind, type FlightState, type GroundOrigin, type MatchState, type PlayerLive, type ShotAttempt, type ShotOutcomeKind, type Vec2 } from "./state";
+import { BLOCK_COR, BLOCK_TANGENT, BOUNCE_TANGENT, FINGER_R, FUMBLE_COR, GROUND_DECEL, HAND_SETTLE_SEC, HAND_SPEED, HAND_UP_M, LEAP_ARC_STEP, LEAP_GRAVITY, LEAP_HAND_PENALTY, LEAP_LOAD_SEC, LEAP_MIN_NOTICE, LEAP_REACH_BASE, LEAP_REACH_GAIN, PALM_R, PASS_BOUNCES, PLUG_P, REACQUIRE_HAND, SPOUT_DECEL, TIP_DEFLECT_RAD, WARDEN_SET_RANGE } from "./constants";
+import { dist, leapHeightAt, onPitchPlayers, otherSide, player, radiusOf, type BallTrajectorySegment, type CatchRecord, type FlightContactKind, type FlightState, type GroundOrigin, type MatchState, type PlayerLive, type ShotAttempt, type ShotOutcomeKind, type SpoutBall, type Vec2 } from "./state";
 
 export type FlightOutcome =
 	/** A shot (or a blocked shot's rebound) through the Window. */
@@ -37,7 +37,7 @@ export type FlightOutcome =
 	| { kind: "shot"; outcome: ShotOutcomeKind; blocker: string | null; overCoping: boolean }
 	/** A receiver held a pass, or -- `loose` -- somebody took a ball nobody threw to him out of the air;
 	 * a scavenged blocked or missed shot carries its waiting `shot` so the loop can emit it. */
-	| { kind: "caught"; by: string; catch: CatchRecord; loose?: { origin: GroundOrigin; shot?: { attempt: ShotAttempt; outcome: ShotOutcomeKind; blocker: string | null } } }
+	| { kind: "caught"; by: string; catch: CatchRecord; loose?: { origin: GroundOrigin; shot?: { attempt: ShotAttempt; outcome: ShotOutcomeKind; blocker: string | null }; spout?: SpoutBall } }
 	| { kind: "intercepted"; by: string }
 	| { kind: "fumbled"; by: string }
 	| { kind: "knocked"; by: string }
@@ -108,10 +108,18 @@ const handReach = (p: PlayerLive, role: Candidate["role"], t: number): Reach => 
 };
 
 /** How high this athlete's leap goes, m, and how long it lasts. One number under
- * gravity: a peak and an airtime cannot be chosen independently. */
-export const leapArc = (attrs: PlayerLive["attrs"]): { peakM: number; durationSec: number } => {
-	const peakM = LEAP_REACH_BASE + LEAP_REACH_GAIN * (attrs.acceleration / 100);
-	return { peakM, durationSec: 2 * Math.sqrt((2 * peakM) / LEAP_GRAVITY) };
+ * gravity: a peak and an airtime cannot be chosen independently.
+ *
+ * The peak is the league's gravity acting on the same push off the floor, not a
+ * height picked per gravity. What an athlete owns is the speed he leaves the
+ * ground at -- that is muscle, and the moon does not give him more of it -- so
+ * the Earth peak fixes `v0 = sqrt(2 g0 h0)` once and every other gravity gets
+ * the height that take-off actually buys there. On the moon that is six times
+ * as high and six times as long, which is the whole point of the setting. */
+export const leapArc = (attrs: PlayerLive["attrs"], gravity: number = LEAP_GRAVITY): { peakM: number; durationSec: number } => {
+	const earthPeak = LEAP_REACH_BASE + LEAP_REACH_GAIN * (attrs.acceleration / 100);
+	const peakM = (earthPeak * LEAP_GRAVITY) / gravity;
+	return { peakM, durationSec: 2 * Math.sqrt((2 * peakM) / gravity) };
 };
 
 /**
@@ -147,7 +155,7 @@ export const commitLeaps = (s: MatchState, t: number): void => {
 		const role = roleOf(f, s, p);
 		if (!role) continue;
 		const standing = handReach(p, role, t);
-		const arc = leapArc(p.attrs);
+		const arc = leapArc(p.attrs, s.rs.gravityMps2);
 		if (t + LEAP_MIN_NOTICE > f.arriveT + EPS) continue;
 		// Both questions are asked against where he will be, which in the air is where
 		// his own velocity puts him: he carries it and steers nothing.
@@ -314,7 +322,7 @@ const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, p
 			truncateAt(f, c.t);
 			const res = f.resolution;
 			const held = catchRecord(grade, posture, loose);
-			if (res.kind === "loose") return { outcome: { kind: "caught", by: c.p.id, catch: held, loose: { origin: res.origin, ...(res.shot ? { shot: res.shot } : {}) } }, changed: true };
+			if (res.kind === "loose") return { outcome: { kind: "caught", by: c.p.id, catch: held, loose: { origin: res.origin, ...(res.shot ? { shot: res.shot } : {}), ...(res.spout ? { spout: res.spout } : {}) } }, changed: true };
 			return { outcome: { kind: "caught", by: c.p.id, catch: held }, changed: true };
 		}
 		record(f, c.p.id, c.t, "fumble");
@@ -360,8 +368,8 @@ const resolveContact = (s: MatchState, rng: Rng, f: FlightState, c: Candidate, p
 
 /** Continue the same flight from a contact point with a new velocity. */
 const relaunch = (s: MatchState, f: FlightState, at: Vec2, height: number, v: Vec3, t: number): void => {
-	const toFloor = timeToHeight(height, v.z, s.rs.ballDiameterM / 2) ?? 0.01;
-	const seg = segmentFromVelocity(at, height, v, t, t + Math.max(0.01, toFloor));
+	const toFloor = timeToHeight(height, v.z, s.rs.ballDiameterM / 2, s.rs.gravityMps2) ?? 0.01;
+	const seg = segmentFromVelocity(at, height, v, t, t + Math.max(0.01, toFloor), s.rs.gravityMps2);
 	f.from = { ...at };
 	f.to = { ...seg.to };
 	f.releaseT = t;
@@ -389,7 +397,12 @@ const surfaceBounce = (s: MatchState, f: FlightState, now: number): void => {
 
 const ground = (s: MatchState, f: FlightState, now: number, origin: "miss" | "drop" | "block" | "stillMiss" | "loose" | "spout" | "spin"): void => {
 	const at = sampleTrajectory(f.trajectory!, f.arriveT);
-	s.ball = { kind: "ground", pos: at.pos, vel: { x: at.velocity.x, y: at.velocity.y }, lastTouch: f.by, lastTouchSide: f.side, sinceT: now, fromSpout: null, decel: GROUND_DECEL, origin };
+	// An angled ejection nobody took out of the air lands and rolls on, and it is
+	// still the Spout's ball when it does: it keeps the side that scored, the lip
+	// clock the arrival gap is measured from, and the Spout's own gentler roll.
+	const spout = f.resolution.kind === "loose" ? f.resolution.spout : undefined;
+	s.ball = { kind: "ground", pos: at.pos, vel: { x: at.velocity.x, y: at.velocity.y }, lastTouch: f.by, lastTouchSide: f.side, sinceT: now,
+		fromSpout: spout?.afterScoreBy ?? null, decel: spout ? SPOUT_DECEL : GROUND_DECEL, origin, ...(spout ? { lipT: spout.lipT } : {}) };
 };
 
 const missKind = (crossing: Crossing, s: MatchState): ShotOutcomeKind => {

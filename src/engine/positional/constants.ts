@@ -26,8 +26,19 @@ export const DT = 1 / SIM_HZ;
 export const MAX_TICKS_PER_TURN = 120_000;
 
 // --- Renderable ball motion -------------------------------------------------------
-/** Earth gravity, m/s^2; flight heights follow the ballistic model in TDD 8.4. */
+/** Earth gravity, m/s^2; flight heights follow the ballistic model in TDD 8.4.
+ * This is the DEFAULT only: the live value is `rs.gravityMps2`, and every
+ * production launch, arc and leap reads it off the ruleset rather than off
+ * this constant. The constant stays because a default has to live somewhere
+ * and because the physics helpers keep it as their parameter default, which is
+ * what lets their unit tests go on omitting the argument. */
 export const BALL_GRAVITY = 9.81;
+/** Lunar surface gravity, m/s^2. The preset behind the league's moon-physics
+ * setting: one sixth of Earth, so a shot hangs two and a half times as long and
+ * a leap goes six times as high for the same push off the floor. Not a TDD
+ * number -- the sport is specified on Earth -- which is exactly why it is a
+ * setting and not a rule. */
+export const MOON_GRAVITY = 1.62;
 /** Neutral hand attachment height; release animation may lower it for a roll. */
 export const BALL_HAND_HEIGHT = 1.7;
 /** Time to gather a caught or loose ball into the hands before the next decision. */

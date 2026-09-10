@@ -158,7 +158,7 @@ export const probePasses = (cell: { distanceM: number; lanePerpM: number }, n: n
 		loop.hold(from);
 		if (i === 0) {
 			const fx = fatigueEffects(from.fatigue);
-			const est = passProbabilities(from, to, from.pos, to.pos, [...onPitchPlayers(s, otherSide(from.side))], { wall: false, outputMult: fx.outputMult, mistakeGain: fx.mistakeGain });
+			const est = passProbabilities(from, to, from.pos, to.pos, [...onPitchPlayers(s, otherSide(from.side))], { wall: false, outputMult: fx.outputMult, mistakeGain: fx.mistakeGain, gravityMps2: s.rs.gravityMps2 });
 			estComplete = est.pComplete;
 			estIntercept = 1 - est.interceptors.reduce((acc, x) => acc * (1 - x.p), 1);
 		}

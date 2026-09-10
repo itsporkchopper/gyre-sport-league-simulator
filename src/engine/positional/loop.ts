@@ -40,7 +40,7 @@ import { BALL_COR, KEEP_RADIUS_M, WINDOW_HEIGHT_M, WINDOW_SILL_M } from "../../g
 import { blockReactionSec, laneReactionSec, passError, shotError } from "../physics/execution";
 import { flatThrow, perturbLaunch, segmentFromVelocity, solveLaunch, solveWallAim, timeToHeight, type Vec3 } from "../physics/launch";
 import { firstSurfaceHit, reflect } from "../physics/surfaces";
-import { BALL_RADIUS, HAND_HEIGHT, canContactBall, constrainFlight, launchRebound, sampleBall, sampleTrajectory, trajectorySegment, windowPoint } from "./ballMotion";
+import { BALL_RADIUS, HAND_HEIGHT, canContactBall, constrainFlight, launchRebound, looseHands, sampleBall, sampleTrajectory, trajectorySegment, windowPoint } from "./ballMotion";
 import { shotProbabilities, reachM } from "./actions/shot";
 import { commitLeaps, passHands, shotHands, stepFlight, type FlightOutcome } from "./flight";
 import {
@@ -114,6 +114,7 @@ import {
 	type MatchState,
 	type PlayerLive,
 	type ShotAttempt,
+	type SpoutBall,
 	type TeamLive,
 	type Vec2,
 } from "./state";
@@ -178,6 +179,21 @@ const situationFor = (state: MatchState, side: Side): Situation => {
 		unansweredAgainst: team.unansweredAgainst,
 		oppHot: hottest(team.intel, opp.onPitch).heat,
 	};
+};
+
+/**
+ * What the chase is for, and whose Spout it is.
+ *
+ * A ball on the floor is chased where it lies. An ejection still in the air is
+ * chased where it will land, which is what `ballPos` already gives a flight, so
+ * the two cases agree about where everyone is running. Anything else -- a pass, a
+ * shot, a ball in the hands -- is nobody's chase.
+ */
+const chaseTarget = (s: MatchState): { pos: Vec2; fromSpout: Side | null } | null => {
+	const b = s.ball;
+	if (b.kind === "ground") return { pos: b.pos, fromSpout: b.fromSpout };
+	if (b.kind === "flight" && b.resolution.kind === "loose" && b.resolution.spout) return { pos: b.to, fromSpout: b.resolution.spout.afterScoreBy };
+	return null;
 };
 
 export class MatchLoop {
@@ -708,7 +724,7 @@ export class MatchLoop {
 					kind: "flight", purpose: "recover", by: c.id, side: c.side,
 					from: { ...c.pos }, to: { ...c.pos }, releaseT: s.t, arriveT: s.t + 0.85,
 					intended: c.id, copingBearing: null, resolution: { kind: "recover", player: c.id }, releasePlay,
-					trajectory: [trajectorySegment(c.pos, c.pos, s.t, s.t + 0.43, HAND_HEIGHT, BALL_RADIUS), trajectorySegment(c.pos, c.pos, s.t + 0.43, s.t + 0.85, BALL_RADIUS, 0.75)],
+					trajectory: [trajectorySegment(c.pos, c.pos, s.t, s.t + 0.43, HAND_HEIGHT, BALL_RADIUS, s.rs.gravityMps2), trajectorySegment(c.pos, c.pos, s.t + 0.43, s.t + 0.85, BALL_RADIUS, 0.75, s.rs.gravityMps2)],
 				};
 				return;
 			case "pass":
@@ -732,8 +748,8 @@ export class MatchLoop {
 		let vel = v;
 		let t = startT;
 		for (let leg = 0; leg < 2; leg++) {
-			const toFloor = timeToHeight(z, vel.z, BALL_RADIUS) ?? 0.05;
-			const seg = segmentFromVelocity(at, z, vel, t, t + Math.max(0.05, toFloor));
+			const toFloor = timeToHeight(z, vel.z, BALL_RADIUS, s.rs.gravityMps2) ?? 0.05;
+			const seg = segmentFromVelocity(at, z, vel, t, t + Math.max(0.05, toFloor), s.rs.gravityMps2);
 			const hit = firstSurfaceHit(seg, s.rs);
 			if (!hit || hit.kind !== "coping" || hit.overCoping) {
 				legs.push(seg);
@@ -765,11 +781,11 @@ export class MatchLoop {
 		const err = passError(c.attrs, c.fatigue, distanceM, hypot(to.vel.x, to.vel.y), !!wall);
 		const draw = { yaw: this.rng.gauss(0, err.yawSd), pitch: this.rng.gauss(0, err.pitchSd), speedFrac: this.rng.gauss(0, err.speedSdFrac) };
 		const aim = wall ? wall.point : target;
-		const wallAim = wall ? solveWallAim(c.pos, HAND_HEIGHT, wall.point, target, HAND_HEIGHT, PASS_SPEED, BALL_COR, WALL_TANGENT) : null;
+		const wallAim = wall ? solveWallAim(c.pos, HAND_HEIGHT, wall.point, target, HAND_HEIGHT, PASS_SPEED, BALL_COR, WALL_TANGENT, s.rs.gravityMps2) : null;
 		// A receiver against the Verge is passed to low: at hand height the yaw and pitch spread puts too many misses over the 0.9 m coping.
 		const flatAim = !wall && radiusOf(target) > s.rs.pitchRadiusM - PASS_VERGE_BAND ? PASS_VERGE_AIM : HAND_HEIGHT;
 		const aimHeight = wall ? (wallAim?.aimZ ?? WALL_AIM_HEIGHT) : flatAim;
-		const ideal = solveLaunch(c.pos, HAND_HEIGHT, aim, aimHeight, PASS_SPEED) ?? flatThrow(c.pos, aim, PASS_SPEED);
+		const ideal = solveLaunch(c.pos, HAND_HEIGHT, aim, aimHeight, PASS_SPEED, s.rs.gravityMps2) ?? flatThrow(c.pos, aim, PASS_SPEED);
 		const v = perturbLaunch(ideal, draw);
 		const thrown = this.throwLegs(c.pos, HAND_HEIGHT, v, s.t);
 		const last = thrown.legs[thrown.legs.length - 1]!;
@@ -844,10 +860,10 @@ export class MatchLoop {
 		const aimHeading = s.keepStopped ? s.heading : s.heading + s.omega * flightSec * compensation;
 		const aim = windowPoint(aimHeading, s.rs.throatDepthM / 2);
 		const err = shotError(c.attrs, c.fatigue, cp.r, { nightForm, clutchAdj: clutch });
-		const ideal = solveLaunch(c.pos, HAND_HEIGHT, aim, WINDOW_SILL_M + WINDOW_HEIGHT_M / 2, speed) ?? flatThrow(c.pos, aim, speed);
+		const ideal = solveLaunch(c.pos, HAND_HEIGHT, aim, WINDOW_SILL_M + WINDOW_HEIGHT_M / 2, speed, s.rs.gravityMps2) ?? flatThrow(c.pos, aim, speed);
 		const v = perturbLaunch(ideal, { yaw: this.rng.gauss(0, err.yawSd), pitch: this.rng.gauss(0, err.pitchSd), speedFrac: this.rng.gauss(0, err.speedSdFrac) });
-		const toFloor = timeToHeight(HAND_HEIGHT, v.z, BALL_RADIUS) ?? 0.5;
-		const seg = segmentFromVelocity(c.pos, HAND_HEIGHT, v, s.t, s.t + Math.max(0.05, toFloor));
+		const toFloor = timeToHeight(HAND_HEIGHT, v.z, BALL_RADIUS, s.rs.gravityMps2) ?? 0.5;
+		const seg = segmentFromVelocity(c.pos, HAND_HEIGHT, v, s.t, s.t + Math.max(0.05, toFloor), s.rs.gravityMps2);
 		s.possession.shots += 1;
 		if (this.tel) this.tel.shotDistancesM.push(cp.r);
 		s.ball = {
@@ -1016,6 +1032,14 @@ export class MatchLoop {
 						if (team.intel) recordShotResult(team.intel, shooter.id, false);
 						if (oppTeam.intel) recordShotResult(oppTeam.intel, shooter.id, false);
 					}
+					// A ball still owed to the Spout, taken out of the air: it is a collection,
+					// not a loose ball, and it is settled exactly as one off the floor would be.
+					if (o.loose.spout) {
+						const contested = onPitchPlayers(s, otherSide(r.side)).some((op) => dist(op.pos, r.pos) <= SPOUT_CONTEST_RANGE);
+						this.collectSpout(r, o.loose.spout, r.pos, contested);
+						this.takePossession(r, "ground", o.catch);
+						return;
+					}
 					this.sink.emit({ kind: "catch", side: r.side, player: r.id, radiusM: rp.r, bearing: rp.bearing, loose: true, air: true, ...graded });
 					if (this.tel) this.tel.looseBalls += 1;
 					if (o.loose.origin === "drop" && ctx.by !== "" && ctx.side !== r.side) {
@@ -1078,35 +1102,80 @@ export class MatchLoop {
 
 	// --- ground balls and the Spout ----------------------------------------------
 
+	/**
+	 * The ball leaving the Spout.
+	 *
+	 * TDD 4.1 ejects it "along the Spout axis at ~1.5 m/s as a roll" -- ground level,
+	 * a readable exit line, and a ground ball from the instant it clears the lip.
+	 * That is what a zero elevation does here, unchanged and byte for byte. A league
+	 * that angles the lip instead gets a real launch: the same exit speed split into
+	 * a horizontal and a vertical component, arced under the league's own gravity,
+	 * and live in the air the whole way -- gettable off a leap, off the bounce, or on
+	 * the roll it settles into. The Spout travels with it either way (`SpoutBall`),
+	 * so the collection is the same sporting event whichever state the ball is in.
+	 */
 	private spoutExit(): void {
 		const s = this.state;
 		if (s.ball.kind !== "transit") return;
+		const scoredBy = s.ball.scoredBy;
 		const exitHeading = wrapDeg(s.heading + 180);
 		const dirv = vecOf({ r: 1, bearing: exitHeading });
+		const lip = vecOf({ r: 0.85, bearing: exitHeading });
+		const elevation = s.rs.spoutElevationDeg;
+		if (elevation <= 0) {
+			s.ball = {
+				kind: "ground",
+				pos: lip,
+				vel: { x: dirv.x * s.rs.spoutSpeedMps, y: dirv.y * s.rs.spoutSpeedMps },
+				lastTouch: "",
+				lastTouchSide: scoredBy,
+				sinceT: s.t,
+				fromSpout: scoredBy,
+				decel: SPOUT_DECEL,
+				origin: "spout",
+			};
+			return;
+		}
+		const rad = elevation * Math.PI / 180;
+		const flat = s.rs.spoutSpeedMps * Math.cos(rad);
+		const v = { x: dirv.x * flat, y: dirv.y * flat, z: s.rs.spoutSpeedMps * Math.sin(rad) };
+		const fromZ = BALL_RADIUS;
+		const toFloor = timeToHeight(fromZ, v.z, BALL_RADIUS, s.rs.gravityMps2) ?? 0.05;
+		const seg = segmentFromVelocity(lip, fromZ, v, s.t, s.t + Math.max(0.05, toFloor), s.rs.gravityMps2);
 		s.ball = {
-			kind: "ground",
-			pos: vecOf({ r: 0.85, bearing: exitHeading }),
-			vel: { x: dirv.x * s.rs.spoutSpeedMps, y: dirv.y * s.rs.spoutSpeedMps },
-			lastTouch: "",
-			lastTouchSide: s.ball.scoredBy,
-			sinceT: s.t,
-			fromSpout: s.ball.scoredBy,
-			decel: SPOUT_DECEL,
-			origin: "spout",
+			kind: "flight",
+			purpose: "rebound",
+			by: "",
+			side: scoredBy,
+			from: { ...lip },
+			to: { ...seg.to },
+			releaseT: s.t,
+			arriveT: seg.endT,
+			intended: null,
+			copingBearing: null,
+			trajectory: [seg],
+			hands: looseHands(s, s.t, null),
+			resolution: { kind: "loose", origin: "spout", spout: { afterScoreBy: scoredBy, lipT: s.t } },
 		};
+		constrainFlight(s);
 	}
 
-	/** Nearest one (or two under a Spout press) per side chase a ground ball. */
+	/** Nearest one (or two under a Spout press) per side chase a ground ball -- and,
+	 * once the Spout may be angled, an ejection still in the air, chased to where it
+	 * will land. Without this an angled ejection would fly out with nobody moving to
+	 * it: `assignChasers` only ever knew about balls on the floor, and the Spout press
+	 * would have gone quiet for exactly the seconds it is supposed to be loudest. */
 	private assignChasers(): void {
 		const s = this.state;
-		if (s.ball.kind !== "ground") {
+		const chase = chaseTarget(s);
+		if (!chase) {
 			for (const p of s.players.values()) if (p.mode === "ball") p.mode = "formation";
 			return;
 		}
-		const pos = s.ball.pos;
+		const pos = chase.pos;
 		for (const side of ["home", "away"] as const) {
 			const team = s.teams[side];
-			const press = s.ball.fromSpout !== null && s.ball.fromSpout !== side && team.defenceCall.spoutPress;
+			const press = chase.fromSpout !== null && chase.fromSpout !== side && team.defenceCall.spoutPress;
 			const n = press ? 2 : 1;
 			const suspended = s.t < team.occupancySuspendedUntilT;
 			const ballInside = radiusOf(pos) <= s.rs.cinderRadiusM;
@@ -1127,6 +1196,29 @@ export class MatchLoop {
 		}
 	}
 
+	/**
+	 * Settling an ejection: the Spout's own bookkeeping, wherever the ball was taken.
+	 *
+	 * This used to live inside `resolveGround`, because a ground-level ejection could
+	 * only ever be collected off the floor. An angled Spout can be claimed out of the
+	 * air instead, and that is the same sporting event -- the same `spout` event, the
+	 * same arrival gap, the same `spout_lost` turnover when the scoring side loses its
+	 * own ball, the same intel the opponent's press reads next time. One place, so the
+	 * two routes to it cannot drift apart.
+	 */
+	private collectSpout(picker: PlayerLive, spout: SpoutBall, at: Vec2, contested: boolean): void {
+		const s = this.state;
+		const gap = s.t - spout.lipT;
+		this.sink.emit({ kind: "spout", side: picker.side, player: picker.id, contested, secondsLipToFirstTouch: gap, afterScoreBy: spout.afterScoreBy });
+		const oppTeam = s.teams[otherSide(spout.afterScoreBy)];
+		if (oppTeam.intel) recordOppSpout(oppTeam.intel, contested);
+		if (this.tel) this.tel[spout.afterScoreBy].spoutArrivalGapSec.push(gap);
+		if (picker.side !== spout.afterScoreBy) {
+			const loser = nearestOf(s, spout.afterScoreBy, at);
+			if (loser) this.sink.emit({ kind: "turnover", side: spout.afterScoreBy, player: loser.id, cause: "spout_lost", by: picker.id });
+		}
+	}
+
 	private resolveGround(): void {
 		const s = this.state;
 		if (s.ball.kind !== "ground") return;
@@ -1137,16 +1229,7 @@ export class MatchLoop {
 		const collector = picker;
 		if (b.fromSpout !== null) {
 			const contested = res.contested || onPitchPlayers(s, otherSide(picker.side)).some((o) => dist(o.pos, b.pos) <= SPOUT_CONTEST_RANGE);
-			this.sink.emit({ kind: "spout", side: picker.side, player: picker.id, contested, secondsLipToFirstTouch: s.t - b.sinceT, afterScoreBy: b.fromSpout });
-			const scoringTeam = s.teams[b.fromSpout];
-			const oppTeam = s.teams[otherSide(b.fromSpout)];
-			if (oppTeam.intel) recordOppSpout(oppTeam.intel, contested);
-			if (this.tel) this.tel[b.fromSpout].spoutArrivalGapSec.push(s.t - b.sinceT);
-			if (picker.side !== b.fromSpout) {
-				const loser = nearestOf(s, b.fromSpout, b.pos);
-				if (loser) this.sink.emit({ kind: "turnover", side: b.fromSpout, player: loser.id, cause: "spout_lost", by: picker.id });
-			}
-			void scoringTeam;
+			this.collectSpout(picker, { afterScoreBy: b.fromSpout, lipT: b.lipT ?? b.sinceT }, b.pos, contested);
 		} else {
 			const pp = polarOf(picker.pos);
 			this.sink.emit({ kind: "catch", side: picker.side, player: picker.id, radiusM: pp.r, bearing: pp.bearing, loose: true });
@@ -1382,7 +1465,7 @@ export class MatchLoop {
 		}
 		// With the ball inside the Keep, dead, or still rolling out of the Spout, there is nothing to restart:
 		// the Spout hand-off is the sanction and whoever reaches the ball plays on.
-		if (s.ball.kind === "transit" || s.ball.kind === "dead" || (s.ball.kind === "ground" && s.ball.fromSpout !== null)) return;
+		if (s.ball.kind === "transit" || s.ball.kind === "dead" || chaseTarget(s)?.fromSpout != null) return;
 		if (s.ball.kind === "held" && player(s, s.ball.by).side === side) {
 			observePossessionEnd(this.tel, s, "foul");
 		}

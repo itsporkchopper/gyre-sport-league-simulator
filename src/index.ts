@@ -22,7 +22,9 @@ export type {
 export type { MatchEvent, MatchEventKind, TurnLine } from "./engine/events";
 export { MATCH_EVENT_KINDS } from "./engine/events";
 export type { GyreRuleset, ResolvedRuleset } from "./engine/ruleset";
-export { resolveRuleset, GyreVariantNotImplemented } from "./engine/ruleset";
+export { resolveRuleset, GyreRulesetInvalid, GyreVariantNotImplemented } from "./engine/ruleset";
+/** Gravity presets for the moon-physics setting: `BALL_GRAVITY` is Earth, the default. */
+export { BALL_GRAVITY, MOON_GRAVITY } from "./engine/positional/constants";
 export type { MatchTelemetry } from "./engine/telemetry";
 export { Rng, type RngState } from "./rng/Rng";
 export { labels } from "./rng/labels";

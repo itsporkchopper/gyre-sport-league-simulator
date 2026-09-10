@@ -9,6 +9,7 @@
  */
 
 import { resolveComposites } from "../attributes/composites";
+import type { GyreRuleset } from "../engine/ruleset";
 import type { CoachInput, MatchRequest, PlayerInput, TeamInput } from "../engine/types";
 import { buildDepthChart, lineupIds } from "../team/roles";
 import type { TacticsOverride } from "../tactics/types";
@@ -62,6 +63,22 @@ const sideInput = (state: LeagueState, teamId: string, opponentId: string, squad
 	};
 };
 
+/**
+ * The league's physics as a ruleset, or nothing at all.
+ *
+ * Nothing is the point: a league that sets neither knob sends no `ruleset` to the
+ * engine, which is the same request it sent before either setting existed, which
+ * is what keeps every save already on disk reproducing bit for bit.
+ */
+export const rulesetFor = (state: LeagueState): GyreRuleset | undefined => {
+	const { gravityMps2, spoutElevationDeg } = state.config;
+	if (gravityMps2 === undefined && spoutElevationDeg === undefined) return undefined;
+	return {
+		...(gravityMps2 === undefined ? {} : { gravityMps2 }),
+		...(spoutElevationDeg === undefined ? {} : { spoutElevationDeg }),
+	};
+};
+
 export const keepsEvents = (state: LeagueState, fixture: Fixture): boolean =>
 	state.config.eventWindow > 0 && (isHuman(state, fixture.home) || isHuman(state, fixture.away));
 
@@ -69,10 +86,12 @@ export const keepsEvents = (state: LeagueState, fixture: Fixture): boolean =>
 export const prepareFixture = (state: LeagueState, fixture: Fixture, stage: MatchStage): Omit<PreparedMatch, "rngState"> => {
 	const home = matchdaySquad(state, fixture.home);
 	const away = matchdaySquad(state, fixture.away);
+	const ruleset = rulesetFor(state);
 	const request: MatchRequest = {
 		matchId: fixture.id,
 		home: sideInput(state, fixture.home, fixture.away, home),
 		away: sideInput(state, fixture.away, fixture.home, away),
+		...(ruleset ? { ruleset } : {}),
 		...(keepsEvents(state, fixture) ? {} : { options: { events: false } }),
 	};
 	return { fixtureId: fixture.id, stage, matchday: fixture.matchday, request, lineups: { home: home.lineup, away: away.lineup } };

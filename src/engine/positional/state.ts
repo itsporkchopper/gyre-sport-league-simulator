@@ -166,7 +166,14 @@ export interface TeamLive {
 export type BallState =
 	| { kind: "held"; by: string; heldSinceT: number; steps: number; releaseUsed: boolean; actionEndT: number | null; action: HeldAction | null; gather?: Gather }
 	| FlightState
-	| { kind: "ground"; pos: Vec2; vel: Vec2; lastTouch: string; lastTouchSide: Side; sinceT: number; fromSpout: Side | null; decel: number; origin: GroundOrigin }
+	| { kind: "ground"; pos: Vec2; vel: Vec2; lastTouch: string; lastTouchSide: Side; sinceT: number; fromSpout: Side | null; decel: number; origin: GroundOrigin;
+		/** When the ball cleared the Spout's lip, if it did. Absent means `sinceT` is
+		 * the lip -- true of every ground-level ejection, which becomes a ground ball
+		 * at the lip and never leaves the floor. An angled ejection flies first, so
+		 * the two instants come apart and `sinceT` alone would under-report the gap
+		 * by the whole airtime. Everything else about a ground ball still dates from
+		 * `sinceT`, including the stalled-ball re-spin. */
+		lipT?: number }
 	| { kind: "transit"; enteredT: number; exitT: number; entryHeading: number; scoredBy: Side }
 	| { kind: "dead"; reason: ClockStopReason };
 
@@ -235,6 +242,24 @@ export interface FlightState {
 
 export type GroundOrigin = "spin" | "spout" | "drop" | "miss" | "block" | "stillMiss" | "loose";
 
+/**
+ * A ball still owed to the Spout.
+ *
+ * A ground-level ejection never needed this: the ground ball carried `fromSpout`
+ * and `sinceT`, and the pickup read both off it. An angled Spout puts the ball in
+ * the AIR, where a ground ball's fields do not exist, and a flight that landed
+ * used to come down as `fromSpout: null` -- which would have quietly cost the
+ * `spout` event, the `spout_lost` turnover, the arrival-gap telemetry and every
+ * meaning `spoutPress` has. So the two facts the collection needs travel with the
+ * ball whatever state it is in: which side put it through the Keep, and when it
+ * cleared the lip.
+ */
+export interface SpoutBall {
+	afterScoreBy: Side;
+	/** When the ball left the lip: `secondsLipToFirstTouch` is measured from here (12). */
+	lipT: number;
+}
+
 export interface BallTrajectorySegment {
 	from: Vec2;
 	to: Vec2;
@@ -283,7 +308,7 @@ export type FlightResolution =
 	 * A blocked shot keeps its attempt so that a rebound through the Window is
 	 * the defender's point conceded (4.4) and the `shot` event waits for its fate.
 	 */
-	| { kind: "loose"; origin: GroundOrigin; shot?: { attempt: ShotAttempt; outcome: ShotOutcomeKind; blocker: string | null } }
+	| { kind: "loose"; origin: GroundOrigin; shot?: { attempt: ShotAttempt; outcome: ShotOutcomeKind; blocker: string | null }; spout?: SpoutBall }
 	| { kind: "recover"; player: string }
 	| { kind: "stillShot"; side: Side; shooter: string; context: "major" | "shootout"; bearing: number };
 
