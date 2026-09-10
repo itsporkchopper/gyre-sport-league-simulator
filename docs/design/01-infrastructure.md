@@ -153,7 +153,7 @@ export type RulesVariant = "base" | "street" | "fast" | "twoWindow";
 /** Every field optional; `resolveRuleset` fills TDD Rev 1.0 defaults. */
 export interface GyreRuleset {
 	variant?: RulesVariant;
-	rotationRpm?: number;            // §4.1  1.0   (§14: try 1.25)
+	rotationRpm?: number;            // §4.1  1.0   (§14: try 1.25; §13.2 Fast Gyre 1.5; range 0.05-10)
 	throatDepthM?: number;           // §4.1  0.30  (§14: 0.25 / 0.35)
 	windowWidthM?: number;           // §4.1  0.45
 	ballDiameterM?: number;          // §5    0.18
@@ -177,7 +177,16 @@ export interface GyreRuleset {
 }
 ```
 
-**Physics settings.** The last two are not TDD numbers — the sport is specified
+`rotationRpm` is the one pre-existing knob that is now validated: it scales
+`rotationDegPerSec`, and `timeUntilOpen`/`timeUntilClose` divide by that rate, so
+a zero returns `Infinity` for a closed bearing and `NaN` for an open one and the
+NaN reaches every shot and pass EV. §14.1 does fix the drum, but only for
+half-Keep shooting drills — never for a match — so `resolveRuleset` now rejects
+anything outside `ROTATION_RPM_MIN..MAX` (0.05–10) instead of accepting it
+silently. Both edges of that band were played out and terminate in regulation
+with finite scores; the band is guard rails, not a rule.
+
+**Physics settings.** `spoutElevationDeg` and `gravityMps2` are not TDD numbers — the sport is specified
 on Earth with a ball that rolls out of the Keep — which is why they are settings
 rather than laws, and why both default to the specified sport and gate on
 absence: an unset `gravityMps2` and an unset `spoutElevationDeg` reproduce the
@@ -194,7 +203,8 @@ friction, not gravity. `BALL_GRAVITY` and `LEAP_GRAVITY` remain as the defaults
 the physics helpers fall back to, which is what lets their unit tests go on
 omitting the argument.
 
-`spoutElevationDeg` angles the Spout's exit line. At 0 the ejection is TDD 4.1's
+`spoutElevationDeg` angles the Spout's exit line; with the existing
+`spoutSpeedMps` it is the whole ejection velocity — a speed along an exit line. At 0 the ejection is TDD 4.1's
 ground-level roll, a ground ball from the instant it clears the lip. Above 0 the
 same exit speed is split into a horizontal and a vertical component and the ball
 is launched — live in the air the whole way out, gettable off a leap, off the

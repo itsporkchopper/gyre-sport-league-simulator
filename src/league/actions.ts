@@ -15,6 +15,7 @@ import type { TacticsOverride } from "../tactics/types";
 import { SLOT_IDS } from "../team/types";
 import { labels } from "../rng/labels";
 import { BENCH_MAX, CONTRACT_YEARS_MAX, FA_ROUNDS, SPOUT_SPEED_MAX } from "./constants";
+import { ROTATION_RPM_MAX, ROTATION_RPM_MIN } from "../geometry/constants";
 import { canSign, contractSeasonOf, makeContract, signContract } from "./contracts";
 import { cpuPick } from "./draft";
 import { makeDraftPick, remainingProspects, stepDraft } from "./effects/draft";
@@ -76,7 +77,7 @@ export const setAutoMode = (state: LeagueState, on: boolean): ActionResult => {
  * gravity does not have to restate the Spout. Both are validated here as well as
  * at the engine seam, because this is the one that a person is looking at.
  */
-export const setMatchPhysics = (state: LeagueState, patch: { gravityMps2?: number | null; spoutElevationDeg?: number | null; spoutSpeedMps?: number | null }): ActionResult => {
+export const setMatchPhysics = (state: LeagueState, patch: { gravityMps2?: number | null; spoutElevationDeg?: number | null; spoutSpeedMps?: number | null; rotationRpm?: number | null }): ActionResult => {
 	if (patch.gravityMps2 !== undefined && patch.gravityMps2 !== null && (!Number.isFinite(patch.gravityMps2) || patch.gravityMps2 <= 0)) {
 		return fail("physicsInvalid", `Gravity must be a number above zero, got ${patch.gravityMps2}.`);
 	}
@@ -85,6 +86,9 @@ export const setMatchPhysics = (state: LeagueState, patch: { gravityMps2?: numbe
 	}
 	if (patch.spoutSpeedMps !== undefined && patch.spoutSpeedMps !== null && (!Number.isFinite(patch.spoutSpeedMps) || patch.spoutSpeedMps <= 0 || patch.spoutSpeedMps > SPOUT_SPEED_MAX)) {
 		return fail("physicsInvalid", `Spout speed must be above zero and at most ${SPOUT_SPEED_MAX} m/s, got ${patch.spoutSpeedMps}.`);
+	}
+	if (patch.rotationRpm !== undefined && patch.rotationRpm !== null && (!Number.isFinite(patch.rotationRpm) || patch.rotationRpm < ROTATION_RPM_MIN || patch.rotationRpm > ROTATION_RPM_MAX)) {
+		return fail("physicsInvalid", `Keep rotation must be between ${ROTATION_RPM_MIN} and ${ROTATION_RPM_MAX} rev/min, got ${patch.rotationRpm}.`);
 	}
 	if (patch.gravityMps2 !== undefined) {
 		if (patch.gravityMps2 === null) delete state.config.gravityMps2;
@@ -97,6 +101,10 @@ export const setMatchPhysics = (state: LeagueState, patch: { gravityMps2?: numbe
 	if (patch.spoutSpeedMps !== undefined) {
 		if (patch.spoutSpeedMps === null) delete state.config.spoutSpeedMps;
 		else state.config.spoutSpeedMps = patch.spoutSpeedMps;
+	}
+	if (patch.rotationRpm !== undefined) {
+		if (patch.rotationRpm === null) delete state.config.rotationRpm;
+		else state.config.rotationRpm = patch.rotationRpm;
 	}
 	return succeed(undefined);
 };

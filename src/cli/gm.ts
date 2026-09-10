@@ -44,9 +44,9 @@ const main = async (): Promise<void> => {
 	if (!file) fail(`${verb} needs a save path. Usage: ${doc!.usage}`, EXIT_CODES.usage);
 	const rest = argv.slice(2);
 	// Global flags are parsed loosely here and again, strictly, by the verb.
-	const globals = parseFlags(rest.filter((a, i, arr) => ["--engine", "--shards", "--json-indent", "--seed", "--team", "--teams", "--pbp-window", "--force", "--strict", "--moon", "--gravity", "--spout-elevation"].some((f) => a.startsWith(f) || arr[i - 1] === f)), {
+	const globals = parseFlags(rest.filter((a, i, arr) => ["--engine", "--shards", "--json-indent", "--seed", "--team", "--teams", "--pbp-window", "--force", "--strict", "--moon", "--gravity", "--spout-elevation", "--spout-speed", "--rotation-rpm"].some((f) => a.startsWith(f) || arr[i - 1] === f)), {
 		strings: ["engine", "seed", "team", "pbp-window"],
-		numbers: ["shards", "json-indent", "teams", "gravity", "spout-elevation"],
+		numbers: ["shards", "json-indent", "teams", "gravity", "spout-elevation", "spout-speed", "rotation-rpm"],
 		booleans: ["force", "strict", "moon"],
 	});
 	const indent = globals.num("json-indent", 2);
@@ -70,6 +70,10 @@ const main = async (): Promise<void> => {
 			if (gravity !== undefined) config.gravityMps2 = gravity;
 			const elevation = globals.num("spout-elevation");
 			if (elevation !== undefined) config.spoutElevationDeg = elevation;
+			const spoutSpeed = globals.num("spout-speed");
+			if (spoutSpeed !== undefined) config.spoutSpeedMps = spoutSpeed;
+			const rotation = globals.num("rotation-rpm");
+			if (rotation !== undefined) config.rotationRpm = rotation;
 			const human = globals.str("team", "t01");
 			const controller = GameController.newLeague({ seed: seed!, humanTeamId: human, config, engineName: engine.name }, engine);
 			writeAtomic(file!, controller.save());

@@ -10,6 +10,7 @@
 import { SLOT_IDS, type SlotId } from "../../team/types";
 import { HINTS } from "./hints";
 import type { DraftPick } from "../types";
+import { ROTATION_RPM_MAX, ROTATION_RPM_MIN } from "../../geometry/constants";
 import { SPOUT_SPEED_MAX } from "../constants";
 import type { GameAction, GameActionType, TradeInput } from "./types";
 
@@ -70,7 +71,12 @@ export const validateAction = (input: unknown): Validation => {
 				if (v !== null && (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > SPOUT_SPEED_MAX)) return shapeError(t, `spoutSpeedMps must be a number above zero and at most ${SPOUT_SPEED_MAX}, or null for the specified 1.5 m/s`);
 				action.spoutSpeedMps = v as number | null;
 			}
-			if (action.gravityMps2 === undefined && action.spoutElevationDeg === undefined && action.spoutSpeedMps === undefined) return shapeError(t, "give gravityMps2, spoutElevationDeg, spoutSpeedMps, or any combination");
+			if (input.rotationRpm !== undefined) {
+				const r = input.rotationRpm;
+				if (r !== null && (typeof r !== "number" || !Number.isFinite(r) || r < ROTATION_RPM_MIN || r > ROTATION_RPM_MAX)) return shapeError(t, `rotationRpm must be a number between ${ROTATION_RPM_MIN} and ${ROTATION_RPM_MAX}, or null for the specified 1 rev/min`);
+				action.rotationRpm = r as number | null;
+			}
+			if (action.gravityMps2 === undefined && action.spoutElevationDeg === undefined && action.spoutSpeedMps === undefined && action.rotationRpm === undefined) return shapeError(t, "give gravityMps2, spoutElevationDeg, spoutSpeedMps, rotationRpm, or any combination");
 			return { ok: true, action };
 		}
 		case "hireCoach":

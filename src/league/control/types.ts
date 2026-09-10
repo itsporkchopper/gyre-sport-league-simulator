@@ -52,7 +52,7 @@ export type GameAction =
 	 * so the two knobs can be changed independently without one carrying the
 	 * other's current value along in the payload.
 	 */
-	| { type: "setMatchPhysics"; gravityMps2?: number | null; spoutElevationDeg?: number | null; spoutSpeedMps?: number | null };
+	| { type: "setMatchPhysics"; gravityMps2?: number | null; spoutElevationDeg?: number | null; spoutSpeedMps?: number | null; rotationRpm?: number | null };
 
 export type GameActionType = GameAction["type"];
 
@@ -424,6 +424,8 @@ export interface SaveInfo {
 	spoutElevationDeg?: number;
 	/** Present only when this league ejects at something other than TDD 4.1's 1.5 m/s. */
 	spoutSpeedMps?: number;
+	/** Present only when this league turns the Keep at something other than TDD 4.1's 1 rev/min. */
+	rotationRpm?: number;
 }
 
 export type { LineupInput, TacticsOverride, HumanOffer, FaOfferOutcome, FaRoundResult, TradeEvaluation };

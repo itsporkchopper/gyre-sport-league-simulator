@@ -35,7 +35,7 @@ export const HINTS: Record<GameActionType, ActionHint> = {
 	respondTradeOffer: { hint: "Answer a CPU club's open offer { offerId, accept }; see observe sections offers", example: { type: "respondTradeOffer", offerId: "o1-001", accept: true } },
 	hireCoach: { hint: "Appoint a coach from the offseason pool { coachId }; see observe sections coaches", example: { type: "hireCoach", coachId: "c2-01" } },
 	setAutoMode: { hint: "Let CPU policy answer your pending decisions so advance never stops { on }", example: { type: "setAutoMode", on: true } },
-	setMatchPhysics: { hint: "Physics for every future fixture: gravity, m/s^2 (Earth 9.81, moon 1.62) and the Spout's ejection velocity -- exit elevation, deg (0 rolls the ball out) and exit speed, m/s (4.1 is 1.5). A number sets one, null clears it, an absent key leaves it alone { gravityMps2?, spoutElevationDeg?, spoutSpeedMps? }", example: { type: "setMatchPhysics", gravityMps2: 1.62 } },
+	setMatchPhysics: { hint: "Physics for every future fixture: gravity, m/s^2 (Earth 9.81, moon 1.62) and the Spout's ejection velocity -- exit elevation, deg (0 rolls the ball out) and exit speed, m/s (4.1 is 1.5). and how fast the Keep turns, rev/min (4.1 is 1). A number sets one, null clears it, an absent key leaves it alone { gravityMps2?, spoutElevationDeg?, spoutSpeedMps?, rotationRpm? }", example: { type: "setMatchPhysics", gravityMps2: 1.62 } },
 };
 
 export const actionHint = (type: GameActionType): ActionHint => HINTS[type];

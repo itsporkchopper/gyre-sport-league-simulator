@@ -143,8 +143,13 @@ export const legalActionsOf = (state: LeagueState): ObsLegalAction[] => {
 	}
 	if (human && types.includes("executeTrade") && (state.tradeOffers ?? []).length > 0) types.push("respondTradeOffer");
 	if (human) types.push("setAutoMode");
-	// The physics are the commissioner's, not a club's: always offered, human seat or not.
-	types.push("setMatchPhysics");
+	// `setMatchPhysics` is deliberately NOT listed. `legalActions` is the menu of moves
+	// in the competition, read on every turn by an agent paying for every byte of it,
+	// and the physics are a league setting you touch once rather than a matchday
+	// decision -- the same reasoning that keeps the commissioner's `editPlayer` out of
+	// `GameAction`. It stays callable through `act` and documented in `HINTS`, so
+	// `gm help setMatchPhysics` still describes it; it just does not bill every
+	// observation 396 bytes for a knob nobody sets twice.
 	return types.map((type) => ({ type, ...HINTS[type] }));
 };
 
@@ -542,6 +547,7 @@ export const saveInfoOf = (state: LeagueState, engine: string): SaveInfo => {
 	if (state.config.gravityMps2 !== undefined) info.gravityMps2 = state.config.gravityMps2;
 	if (state.config.spoutElevationDeg !== undefined) info.spoutElevationDeg = state.config.spoutElevationDeg;
 	if (state.config.spoutSpeedMps !== undefined) info.spoutSpeedMps = state.config.spoutSpeedMps;
+	if (state.config.rotationRpm !== undefined) info.rotationRpm = state.config.rotationRpm;
 	if (state.config.humanTeamId) info.humanTeamId = state.config.humanTeamId;
 	if (state.pending) info.pendingKind = state.pending.kind;
 	return info;

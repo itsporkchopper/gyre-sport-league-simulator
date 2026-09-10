@@ -20,7 +20,9 @@ import type { startBroadcast } from "./broadcast";
 import type { CourtOccasion } from "../arena";
 import { ARENAS, normalizeArena, readArenaPreference, saveArenaPreference } from "../arenas/catalog";
 import { BALL_GRAVITY as EARTH_GRAVITY, MOON_GRAVITY } from "../../../src/engine/positional/constants";
-import { SPOUT_SPEED_MPS } from "../../../src/geometry/constants";
+import { ROTATION_RPM_MAX, ROTATION_RPM_MIN, SPOUT_SPEED_MPS } from "../../../src/geometry/constants";
+/** TDD 4.1: the Keep turns once a minute. The number the panel resets to. */
+const STANDARD_RPM=1;
 import { SPOUT_SPEED_MAX } from "../../../src/league/constants";
 let arena = readArenaPreference();
 const app=document.querySelector<HTMLDivElement>("#app")!;
@@ -96,11 +98,14 @@ function worldOf(g:number|undefined):string{if(g===undefined)return String(EARTH
 function physicsPanel(v:LeagueView){
 	const g=v.state.config.gravityMps2, world=worldOf(g), custom=world==="custom";
 	const elevation=v.state.config.spoutElevationDeg ?? 0, speed=v.state.config.spoutSpeedMps ?? SPOUT_SPEED_MPS;
+	const rotation=v.state.config.rotationRpm ?? STANDARD_RPM;
 	const angled=elevation>0;
 	// Earth with a rolling Spout is the sport as specified; anything else is worth saying out loud,
 	// because it moves scoring far enough that the league's numbers stop being comparable to a normal one.
-	const altered=g!==undefined || v.state.config.spoutElevationDeg!==undefined || v.state.config.spoutSpeedMps!==undefined;
+	const altered=g!==undefined || v.state.config.spoutElevationDeg!==undefined || v.state.config.spoutSpeedMps!==undefined || v.state.config.rotationRpm!==undefined;
 	return panel("Match physics",`<form id="physics-form" class="panel-pad">
+		<label class="field">Keep rotation (rev/min)<input name="rotation" type="number" min="${ROTATION_RPM_MIN}" max="${ROTATION_RPM_MAX}" step="0.05" value="${rotation}"></label>
+		<p class="panel-help">The unit of Gyre time is one revolution of the Keep, so this is the game's master clock. ${STANDARD_RPM} rev/min sweeps a shooter's cone in about 12 seconds and comes back every 60; 1.5 is "Fast Gyre" — shorter windows, more chaos. Slower makes possessions long and static; much faster turns long shots into a lottery.</p>
 		<label class="field">Gravity<select name="world">${WORLDS.map(([name,value])=>`<option value="${value}" ${world===String(value) ? "selected" : ""}>${name} · ${value.toFixed(2)} m/s²</option>`).join("")}<option value="custom" ${custom ? "selected" : ""}>Custom</option></select></label>
 		<label class="field" id="gravity-custom" ${custom ? "" : "hidden"}>Custom gravity (m/s²)<input name="gravity" type="number" min="0.05" max="40" step="0.01" value="${(g ?? EARTH_GRAVITY).toFixed(2)}"></label>
 		<p class="panel-help">Moon gravity makes the ball hang and lets athletes leap roughly six times as high. Scoring falls sharply and the Warden's job changes completely. Applies to every match from here on; results already played are untouched.</p>
@@ -108,7 +113,7 @@ function physicsPanel(v:LeagueView){
 		<label class="field" id="spout-angle" ${angled ? "" : "hidden"}>Ejection elevation (degrees above the horizontal)<input name="elevation" type="number" min="1" max="89" step="1" value="${angled ? elevation : 30}"></label>
 		<label class="field">Ejection speed (m/s)<input name="speed" type="number" min="0.1" max="${SPOUT_SPEED_MAX}" step="0.1" value="${speed}"></label>
 		<p class="panel-help">The Spout normally rolls the ball out along the ground at ${SPOUT_SPEED_MPS} m/s, and the team that just scored is on the wrong side of the Keep to collect it. Angling the lip launches it instead, so the ejection is live in the air and much harder to retain.</p>
-		${altered ? `<div class="notice">This league is not playing the standard sport. Its scoring will not compare to a league on Earth with a rolling Spout.</div>` : ""}
+		${altered ? `<div class="notice">This league is not playing the sport as specified. Its scoring and pace will not compare to a standard league.</div>` : ""}
 		<div class="form-actions"><button class="button">Apply physics</button>${altered ? `<button class="button secondary" type="button" data-reset-physics>Reset to standard</button>` : ""}</div>
 	</form>`);
 }
@@ -138,7 +143,7 @@ document.addEventListener("click",e=>{const b=(e.target as HTMLElement).closest<
 	if(d.advance || b.id==="advance-button"){send({kind:"advance",mode:d.advance ?? el<HTMLSelectElement>("advance-mode").value,engine});return;}
 	if(d.watch){send({kind:"watch",fixtureId:d.watch,engine});return;}
 	if(d.currentDay!==undefined){filters.day=view?.state.active?.matchday ?? 0;render();return;}
-	if(d.resetPhysics!==undefined){act({type:"setMatchPhysics",gravityMps2:null,spoutElevationDeg:null,spoutSpeedMps:null});return;}
+	if(d.resetPhysics!==undefined){act({type:"setMatchPhysics",gravityMps2:null,spoutElevationDeg:null,spoutSpeedMps:null,rotationRpm:null});return;}
 	if(d.simple){act({type:d.simple} as GameAction);return;}
 	if(d.draft){act({type:"draftPick",playerId:d.draft});return;}
 	if(d.resign){act({type:"resignDecision",playerId:d.resign,keep:d.keep==="true"});return;}
@@ -173,7 +178,9 @@ document.addEventListener("submit",e=>{const form=e.target as HTMLFormElement;if
 		const elevation=values.angled ? Number(values.elevation) : 0;
 		const speed=Number(values.speed);
 		const standardSpeed=Math.abs(speed-SPOUT_SPEED_MPS)<1e-9;
-		act({type:"setMatchPhysics",gravityMps2:standardGravity ? null : gravity,spoutElevationDeg:elevation>0 ? elevation : null,spoutSpeedMps:standardSpeed ? null : speed});
+		const rpm=Number(values.rotation);
+		const standardRpm=Math.abs(rpm-STANDARD_RPM)<1e-9;
+		act({type:"setMatchPhysics",gravityMps2:standardGravity ? null : gravity,spoutElevationDeg:elevation>0 ? elevation : null,spoutSpeedMps:standardSpeed ? null : speed,rotationRpm:standardRpm ? null : rpm});
 		break;}
 	case "new-form":send({kind:"new",seed:values.seed,teamId:values.teamId});renderSetup();break;case "control-form":filters.team="";act({type:"setHumanTeam",teamId:String(values.teamId)||null});break;case "lineup-form":{const slots=values as Record<SlotId,string>;const ids=new Set(Object.values(slots));const club=view!.clubs[filters.team || view!.state.config.humanTeamId!]!;act({type:"setLineup",slots,bench:club.roster.filter(p=>!ids.has(p.id)).slice(0,5).map(p=>p.id)});break;}case "tactics-form":act({type:"setTactics",tactics:Object.fromEntries(Object.entries(values).filter(([,v])=>v!==""))});break;case "sign-form":{const playerId=form.dataset.playerId!;closeModal();if(view!.observation.pending?.kind==="freeAgency")act({type:"submitFaOffers",offers:[{playerId,amount:Number(values.amount),years:Number(values.years)}]});else act({type:"signFreeAgent",playerId,years:Number(values.years)});break;}case "trade-form":trade={partnerTeamId:String(values.partnerTeamId),send:[String(values.send)],receive:[String(values.receive)]};act({type:"evalTrade",trade});break;
 	case "edit-player-form":{const player=view?.players.find(p=>p.id===form.dataset.playerId);if(!player)break;const patch=playerEditFrom(player,Object.fromEntries(Object.entries(values).map(([k,val])=>[k,String(val)])));if(!patch){toast("Nothing changed.");break;}closeModal();edit(patch);break;}}

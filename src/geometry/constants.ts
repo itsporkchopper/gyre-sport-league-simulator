@@ -46,6 +46,17 @@ export const BALL_DIAMETER_M = 0.18;
 
 /** Rotation: 1.00 rev/min = 6 deg/s (section 4.1). */
 export const ROTATION_DEG_PER_SEC = 6.0;
+/**
+ * How far a league may turn the Keep, rev/min. Rev 1.0 is 1.00 (section 4.1);
+ * section 13.2's Fast Gyre is 1.50 and section 14 suggests trying 1.25, so the
+ * designed band is narrow and these are guard rails well outside it rather than
+ * a rule. The floor is not zero: section 14.1 does fix the drum, but only for
+ * half-Keep shooting drills, and at zero the "time until this bearing opens"
+ * geometry divides by a rate of nothing. The ceiling is where the Window sweeps
+ * a shooter's whole cone in under a second and long shots stop being a skill.
+ */
+export const ROTATION_RPM_MIN = 0.05;
+export const ROTATION_RPM_MAX = 10;
 /** Practical shooting half-angle, deg (section 8.1). */
 export const PRACTICAL_HALF_ANGLE_DEG = 30;
 

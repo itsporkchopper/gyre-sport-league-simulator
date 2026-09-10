@@ -28,6 +28,7 @@ import {
 	SPOUT_SPEED_MAX,
 	TRADE_DEADLINE_SHARE,
 } from "./constants";
+import { ROTATION_RPM_MAX, ROTATION_RPM_MIN } from "../geometry/constants";
 
 export interface LeagueConfig {
 	teams: number;
@@ -70,6 +71,13 @@ export interface LeagueConfig {
 	 * and is live the whole way out. Optional for the same reason as `gravityMps2`.
 	 */
 	spoutElevationDeg?: number;
+	/**
+	 * How fast the Keep turns, rev/min. Absent is TDD 4.1's 1.00 (6.0 deg/s); 13.2's
+	 * Fast Gyre is 1.50 and 14 suggests 1.25. This is the sport's master clock -- the
+	 * unit of Gyre time is the revolution -- so it moves possession length, shot
+	 * selection and the Warden's orbit load all at once. Optional like the others.
+	 */
+	rotationRpm?: number;
 	/**
 	 * Speed the ball leaves the Spout at, m/s. Absent is TDD 4.1's 1.5 (section 14
 	 * suggests 2.5 as the variant worth trying). With `spoutElevationDeg` this is the
@@ -144,6 +152,10 @@ export const resolveLeagueConfig = (input?: LeagueConfigInput): LeagueConfig => 
 	if (input?.spoutElevationDeg !== undefined) {
 		if (!Number.isFinite(input.spoutElevationDeg) || input.spoutElevationDeg < 0 || input.spoutElevationDeg >= 90) throw new Error(`LeagueConfig: spoutElevationDeg must be at least 0 and below 90, got ${input.spoutElevationDeg}`);
 		config.spoutElevationDeg = input.spoutElevationDeg;
+	}
+	if (input?.rotationRpm !== undefined) {
+		if (!Number.isFinite(input.rotationRpm) || input.rotationRpm < ROTATION_RPM_MIN || input.rotationRpm > ROTATION_RPM_MAX) throw new Error(`LeagueConfig: rotationRpm must be between ${ROTATION_RPM_MIN} and ${ROTATION_RPM_MAX}, got ${input.rotationRpm}`);
+		config.rotationRpm = input.rotationRpm;
 	}
 	if (input?.spoutSpeedMps !== undefined) {
 		if (!Number.isFinite(input.spoutSpeedMps) || input.spoutSpeedMps <= 0 || input.spoutSpeedMps > SPOUT_SPEED_MAX) throw new Error(`LeagueConfig: spoutSpeedMps must be above zero and at most ${SPOUT_SPEED_MAX}, got ${input.spoutSpeedMps}`);

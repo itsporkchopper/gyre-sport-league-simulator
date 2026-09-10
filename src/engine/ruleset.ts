@@ -15,6 +15,8 @@ import {
 	PITCH_RADIUS_M,
 	RING_RADIUS_M,
 	ROTATION_DEG_PER_SEC,
+	ROTATION_RPM_MAX,
+	ROTATION_RPM_MIN,
 	SPOUT_ELEVATION_DEG,
 	SPOUT_SPEED_MPS,
 	THROAT_DEPTH_M,
@@ -104,7 +106,15 @@ export class GyreVariantNotImplemented extends Error {
 export const resolveRuleset = (r?: GyreRuleset): ResolvedRuleset => {
 	const variant = r?.variant ?? "base";
 	if (variant !== "base") throw new GyreVariantNotImplemented(variant);
+	// Nothing validated this before, and a zero is not a slow Keep: `timeUntilOpen`
+	// and `timeUntilClose` divide by the rate, so a stopped drum returns Infinity for
+	// a closed bearing and NaN for an open one, and that NaN goes straight into every
+	// shot and pass EV. TDD 14.1 does use a fixed drum, but only for half-Keep
+	// shooting drills -- never for a match.
 	const rotationRpm = r?.rotationRpm ?? 1.0;
+	if (!Number.isFinite(rotationRpm) || rotationRpm < ROTATION_RPM_MIN || rotationRpm > ROTATION_RPM_MAX) {
+		throw new GyreRulesetInvalid(`rotationRpm must be between ${ROTATION_RPM_MIN} and ${ROTATION_RPM_MAX}, got ${rotationRpm}`);
+	}
 	// Gravity divides everywhere it is used -- airtimes, launch solutions, the
 	// ballistic estimator -- so a zero or a negative is not a strange league, it
 	// is a division by zero and a NaN trajectory a hundred ticks later. Reject it
