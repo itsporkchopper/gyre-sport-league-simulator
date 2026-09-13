@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { GYRE_COMPOSITE_KEYS, type GyreCompositeKey } from "../src/attributes/composites";
 import { quickEngine } from "../src/engine/quick";
 import { buildRequest } from "../src/demo/request";
 import { Rng } from "../src/rng/Rng";
@@ -74,4 +75,43 @@ describe("quick engine", () => {
 		for (let i = 0; i < 240; i++) quickEngine.simulate(buildRequest(`p${i}`, league[i % 16]!, league[(i * 5 + 1) % 16]!), new Rng(`p${i}`));
 		expect(performance.now() - t0).toBeLessThan(1000);
 	});
+});
+
+/*
+ * Every composite must be consulted, or half the rating sheet is decoration.
+ *
+ * `attackOf`/`defenceOf` once read eight of the seventeen composites, so a
+ * quick-sim season could not tell a fast, sure-handed, disciplined roster from
+ * a clumsy one: catching, ballSecurity, groundBall, speed, acceleration,
+ * endurance, orbitEndurance, discipline, aggression, workRate, strength and
+ * height all resolved to nothing. This pins the inverse - lifting any single
+ * composite on one side moves that side's scoring - and pins the two
+ * exclusions as deliberate rather than forgotten.
+ */
+describe("quick engine composite coverage", () => {
+	const INERT_BY_DESIGN: ReadonlySet<GyreCompositeKey> = new Set(["steadiness", "robustness"]);
+
+	const meanMarginWith = (key: GyreCompositeKey, delta: number): number => {
+		let total = 0;
+		const n = 120;
+		for (let i = 0; i < n; i++) {
+			const req = fixtureRequest(`cov${i}`);
+			const home = {
+				...req.home,
+				roster: req.home.roster.map((p) => ({ ...p, composites: { ...p.composites, [key]: p.composites[key] + delta } })),
+			};
+			const r = quickEngine.simulate({ ...req, home }, new Rng(`cov${i}`));
+			total += r.score.home - r.score.away;
+		}
+		return total / n;
+	};
+
+	for (const key of GYRE_COMPOSITE_KEYS) {
+		const inert = INERT_BY_DESIGN.has(key);
+		it(`${inert ? "deliberately ignores" : "reads"} ${key}`, () => {
+			const swing = meanMarginWith(key, 12) - meanMarginWith(key, -12);
+			if (inert) expect(swing).toBe(0);
+			else expect(swing, `${key} moved the margin by ${swing.toFixed(3)}`).toBeGreaterThan(0.25);
+		});
+	}
 });

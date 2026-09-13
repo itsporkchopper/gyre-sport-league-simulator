@@ -66,8 +66,32 @@ interface SideModel {
 
 const mean = (xs: readonly number[]): number => (xs.length === 0 ? 0 : xs.reduce((s, x) => s + x, 0) / xs.length);
 
-const attackOf = (c: GyreComposites): number => 0.35 * c.shooting + 0.2 * c.range + 0.15 * c.passing + 0.15 * c.timing + 0.15 * c.playmaking;
-const defenceOf = (c: GyreComposites): number => 0.4 * c.ringDefence + 0.3 * c.lanePlay + 0.3 * c.fieldDefence;
+/*
+ * Attack and defence read FIFTEEN of the seventeen composites between them.
+ *
+ * They used to read eight - shooting/range/passing/timing/playmaking and
+ * ringDefence/lanePlay/fieldDefence - which meant `handling`, `pace`,
+ * `conditioning`, `lateral`, `poise`, `temperament` and `frame` were never
+ * consulted, and so catching, ballSecurity, groundBall, speed, acceleration,
+ * endurance, orbitEndurance, discipline, aggression, workRate, strength and
+ * height had literally no effect on a quick-sim season. A league that
+ * quick-sims some matches and plays others must not tell them apart by the box
+ * score, and it certainly must not tell them apart by which half of the rating
+ * sheet it believes in. The original eight keep their relative ordering
+ * (shooting still dominates attack, ringDefence still dominates defence); the
+ * new terms are small because they are contributory, not decisive.
+ *
+ * The two composites still unread are deliberate, not oversights.
+ * `steadiness` carries `consistency`, which buys within-roster spread rather
+ * than a margin (night form is re-centred to a team mean of zero on purpose),
+ * and this engine has no per-player variance channel to spend it in.
+ * `robustness` carries `durability`, which is a between-match injury input
+ * and is never read inside a match by either engine.
+ */
+const attackOf = (c: GyreComposites): number =>
+	0.28 * c.shooting + 0.15 * c.range + 0.12 * c.passing + 0.12 * c.timing + 0.12 * c.playmaking + 0.1 * c.handling + 0.07 * c.pace + 0.02 * c.conditioning + 0.02 * c.poise;
+const defenceOf = (c: GyreComposites): number =>
+	0.3 * c.ringDefence + 0.23 * c.lanePlay + 0.23 * c.fieldDefence + 0.08 * c.lateral + 0.06 * c.frame + 0.04 * c.conditioning + 0.03 * c.temperament + 0.03 * c.poise;
 
 const sideModel = (input: TeamInput): SideModel => {
 	const byId = new Map(input.roster.map((p) => [p.playerId, p]));
