@@ -170,9 +170,26 @@ export const VISION_EV = 0.02;
 /** Vision lowers the perceived risk of a pass (the playmaker sees the lane), per unit z50. */
 export const VISION_RISK = 0;
 /** Work-rate swing on chase speed. */
-export const WORKRATE_CHASE = 0.3;
+export const WORKRATE_CHASE = 0.4;
 /** Ground-ball skill swing on chase speed. */
-export const GROUNDBALL_CHASE = 2.0;
+export const GROUNDBALL_CHASE = 1.6;
+/**
+ * The loose-ball chase multiplier: base, floor and ceiling.
+ *
+ * This was `min(1, 1 + swings)`, which made the whole lever a penalty - a
+ * player above the centre in workRate or groundBall got nothing at all, which
+ * is why neither attribute could move its own Spout claim. Raising the ceiling
+ * above 1 is not the fix: a chaser would then outrun his own sprint speed, and
+ * `movementRealism.test.ts` rightly refuses that. So the base sits BELOW the
+ * cap instead. Nobody chases a bouncing ball at a clean sprint - you are
+ * reading the bounce and adjusting your feet - and what ground-ball skill buys
+ * is the right to do it at something near full speed. Roughly a standard
+ * deviation above the role centre reaches the cap; the floor is a long way
+ * below, because being slow to a loose ball costs more than being quick gains.
+ */
+export const CHASE_MULT_BASE = 0.9;
+export const CHASE_MULT_MIN = 0.68;
+export const CHASE_MULT_MAX = 1.0;
 /** Fixed EV cost of any pass: a pass is a risk and a beat, not free. */
 export const PASS_EV_COST = 0.35;
 /** Ground-contest pushing foul probability at discipline centre. */

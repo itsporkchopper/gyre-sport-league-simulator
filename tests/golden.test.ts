@@ -84,7 +84,7 @@ import { goldenRequests } from "./fixtures/teams";
 // balls off) and a 60-match sample on fresh seeds (2.67 against 3.10 before)
 // move it both ways. "Mean possession revolutions" was already failing at
 // the head of this branch.
-export const GOLDEN = "dec5423d";
+export const GOLDEN = "8f488a19";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

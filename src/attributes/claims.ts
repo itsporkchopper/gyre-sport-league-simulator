@@ -42,6 +42,21 @@ export interface Claim {
 	metric: ClaimMetric;
 	/** Expected sign of the paired difference when the attribute goes UP. */
 	sign: 1 | -1;
+	/**
+	 * What kind of movement the claim is about. A "mean" claim expects the
+	 * metric's level to move, and the probe reads a paired t on it. A "spread"
+	 * claim expects the metric's match-to-match VARIANCE to shrink while its
+	 * level stays put - `consistency` is the only one, and it is a different
+	 * question needing a different statistic. Absent means "mean".
+	 *
+	 * A spread claim also carries no margin expectation. Night form is
+	 * re-centred to a minutes-weighted team mean of zero on purpose
+	 * (tactics/nightForm.ts), so a steadier roster gets a narrower spread
+	 * around the same total and CANNOT win more matches for it. Reading such an
+	 * attribute as DEAD because the margin did not move is the probe being
+	 * wrong, not the engine.
+	 */
+	kind?: "mean" | "spread";
 }
 
 export const CLAIMS: Record<RawKey, readonly Claim[]> = {
@@ -72,7 +87,7 @@ export const CLAIMS: Record<RawKey, readonly Claim[]> = {
 		{ metric: "foulsCommitted", sign: 1 },
 	],
 	workRate: [{ metric: "spoutSteal", sign: 1 }],
-	consistency: [{ metric: "coneConversionSd", sign: -1 }],
+	consistency: [{ metric: "coneConversionSd", sign: -1, kind: "spread" }],
 	strength: [{ metric: "groundBallWinRate", sign: 1 }],
 	// No in-match claim. Durability's only composite is `robustness`, and the
 	// match engine never reads it: `robustness` is consumed by the league

@@ -48,33 +48,41 @@ describe("physical procedures", () => {
 		// setup is dead air -- fourteen bodies standing perfectly still while the
 		// presentation clock runs on. This is read at the live seam because that is where
 		// it was seen: the same snapshots the broadcast renders.
-		const request = fixtureRequest("live", { ruleset: { turnSeconds: 300 } });
-		const match = createLiveMatch(request, new Rng("m7"));
-		let time = 0, foul = 0, still = 0, longest = 0;
-		let previous = match.advanceTo(0).snapshot;
-		for (let i = 0; i < 2000; i++) {
-			const frame = match.advanceTo((time = Math.round((time + 0.05) * 1000) / 1000));
-			const snapshot = frame.snapshot;
-			if (foul) {
-				const moved = snapshot.players.some((p, index) => dist(p.pos, previous.players[index]!.pos) > 1e-9);
-				still = moved ? 0 : still + 0.05;
-				longest = Math.max(longest, still);
-			}
-			for (const event of frame.events) {
-				if (event.kind === "foul" && event.class === "major") foul = time;
-				if (event.kind === "stillShot" && foul) {
-					expect(time - foul).toBeLessThanOrEqual(10);
-					// The Still Shot has a floor of STILL_SHOT_WALL_SEC + RESTART_READY_SEC (5.8 s) from the whistle, so
-					// the stillness is whatever the setup leaves of it. Measured 8 Sep 2026 on this seed after the spatial
-					// movement pass: everyone settled 3.75 s after the whistle and stood 2.05 s. Half a second of slack over
-					// the original 2 s bound; a setup that takes under 3.3 s would still fail, which is the dead air this guards.
-					expect(longest).toBeLessThanOrEqual(2.5);
-					return;
+		// Majors run about two a match, so one fixed seed scanned for a hundred
+		// seconds found one only by luck, and any change that moved the seeded
+		// foul sequence emptied the window. Walk seeds until a major lands: the
+		// test is about what the picture does WHEN one lands, not about when.
+		const attempt = (seed: string): boolean => {
+			const request = fixtureRequest("live", { ruleset: { turnSeconds: 300 } });
+			const match = createLiveMatch(request, new Rng(seed));
+			let time = 0, foul = 0, still = 0, longest = 0;
+			let previous = match.advanceTo(0).snapshot;
+			for (let i = 0; i < 6000; i++) {
+				const frame = match.advanceTo((time = Math.round((time + 0.05) * 1000) / 1000));
+				const snapshot = frame.snapshot;
+				if (foul) {
+					const moved = snapshot.players.some((p, index) => dist(p.pos, previous.players[index]!.pos) > 1e-9);
+					still = moved ? 0 : still + 0.05;
+					longest = Math.max(longest, still);
 				}
+				for (const event of frame.events) {
+					if (event.kind === "foul" && event.class === "major") foul = time;
+					if (event.kind === "stillShot" && foul) {
+						expect(time - foul).toBeLessThanOrEqual(10);
+						// The Still Shot has a floor of STILL_SHOT_WALL_SEC + RESTART_READY_SEC (5.8 s) from the whistle, so
+						// the stillness is whatever the setup leaves of it. Measured 8 Sep 2026 after the spatial movement
+						// pass: everyone settled 3.75 s after the whistle and stood 2.05 s. Half a second of slack over the
+						// original 2 s bound; a setup that takes under 3.3 s would still fail, which is the dead air this guards.
+						expect(longest).toBeLessThanOrEqual(2.5);
+						return true;
+					}
+				}
+				previous = snapshot;
 			}
-			previous = snapshot;
-		}
-		throw new Error("no major foul in the sampled window");
+			return false;
+		};
+		for (const seed of ["m7", "m8", "m9", "m10", "m11", "m12"]) if (attempt(seed)) return;
+		throw new Error("no major foul into a Still Shot across six sampled matches");
 	});
 
 	it("clears free passes to reachable legal positions with the running clock active", () => {

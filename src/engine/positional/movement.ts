@@ -26,7 +26,7 @@ import { zoneOf } from "../../geometry/zones";
 import { accrueMovement, accrueOrbit, fatigueEffects, recoverBench } from "../../tactics/fatigue";
 import type { FormationTarget } from "../../tactics/formations";
 import { shooterTendency } from "../../tactics/intel";
-import { SLOT_IDS, type SlotId } from "../../team/types";
+import { SLOT_IDS, SLOT_ROLE, type SlotId } from "../../team/types";
 import type { Side } from "../events";
 import {
 	ACCEL_BASE,
@@ -68,6 +68,9 @@ import {
 	WARDEN_REST_OFFSET_DEG,
 	WARDEN_TARGET_HYSTERESIS_DEG,
 	WORKRATE_CHASE,
+	CHASE_MULT_BASE,
+	CHASE_MULT_MAX,
+	CHASE_MULT_MIN,
 	GROUNDBALL_CHASE,
 } from "./constants";
 import { interceptPoint, reachOf } from "../physics/reach";
@@ -595,7 +598,23 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 		let vmax = vmaxOf(p);
 		if (p.isWarden && inRing) vmax = Math.min(vmax, ringCap(p));
 		if (carrierId === p.id) vmax *= CARRY_SPEED_MULT;
-		if (p.mode === "ball") vmax *= Math.max(0.65, Math.min(1, 1 + WORKRATE_CHASE * z50(p.attrs.workRate, centerOf("workRate")) + GROUNDBALL_CHASE * z50(p.attrs.groundBall, centerOf("groundBall"))));
+		// The chase bonus is allowed to be a bonus. Clamping the top at 1 made
+		// this a pure penalty: a player above the centre in workRate or
+		// groundBall got nothing, only those below it were slowed. This is the
+		// named lever for workRate's Spout-steal claim and groundBall's
+		// Spout-retention claim, so both attributes were half-dead here.
+		if (p.mode === "ball") {
+			// Against the centre of the role, not of the league. Anchors centre at
+			// 57.1 on groundBall where the population centres at 52.7, so a
+			// league-centred lever hands every Anchor a standing bonus - which is
+			// exactly the Spout the Anchor is standing in to collect, and it showed
+			// up as Spout retention drifting over its band.
+			const role = p.slot === null ? "any" : SLOT_ROLE[p.slot];
+			vmax *= Math.max(
+				CHASE_MULT_MIN,
+				Math.min(CHASE_MULT_MAX, CHASE_MULT_BASE + WORKRATE_CHASE * z50(p.attrs.workRate, centerOf("workRate", role)) + GROUNDBALL_CHASE * z50(p.attrs.groundBall, centerOf("groundBall", role))),
+			);
+		}
 		const amax = amaxOf(p) * (runningClock && p.rootedUntilT !== undefined && state.t < p.rootedUntilT ? ROOTED_ACCEL : 1);
 		let desired: Vec2 = { x: 0, y: 0 };
 		if (p.target) {

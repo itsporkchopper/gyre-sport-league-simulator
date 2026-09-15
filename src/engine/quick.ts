@@ -91,7 +91,7 @@ const mean = (xs: readonly number[]): number => (xs.length === 0 ? 0 : xs.reduce
 const attackOf = (c: GyreComposites): number =>
 	0.28 * c.shooting + 0.15 * c.range + 0.12 * c.passing + 0.12 * c.timing + 0.12 * c.playmaking + 0.1 * c.handling + 0.07 * c.pace + 0.02 * c.conditioning + 0.02 * c.poise;
 const defenceOf = (c: GyreComposites): number =>
-	0.3 * c.ringDefence + 0.23 * c.lanePlay + 0.23 * c.fieldDefence + 0.08 * c.lateral + 0.06 * c.frame + 0.04 * c.conditioning + 0.03 * c.temperament + 0.03 * c.poise;
+	0.29 * c.ringDefence + 0.22 * c.lanePlay + 0.22 * c.fieldDefence + 0.08 * c.lateral + 0.06 * c.frame + 0.05 * c.conditioning + 0.05 * c.temperament + 0.03 * c.poise;
 
 const sideModel = (input: TeamInput): SideModel => {
 	const byId = new Map(input.roster.map((p) => [p.playerId, p]));

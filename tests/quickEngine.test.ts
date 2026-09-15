@@ -54,19 +54,31 @@ describe("quick engine", () => {
 		expect(sd).toBeLessThan(13);
 	});
 
+	/*
+	 * Quality is a per-player draw, not a guarantee, so a 1.15 roster is not
+	 * ALWAYS stronger than a 0.85 one - with `gauss(talent, 0.15)` per player
+	 * an occasional pair inverts, and asserting the ordering on every one of
+	 * 300 seeds was passing by luck rather than by construction. What the
+	 * engine owes us is that the roster which really is stronger usually wins,
+	 * so the ordering is now a measured precondition and the win share is read
+	 * only over the pairs where it holds.
+	 */
 	it("respects talent: a clearly stronger roster wins most of the time", () => {
 		let strongWins = 0;
+		let gapped = 0;
 		const n = 300;
 		for (let i = 0; i < n; i++) {
 			const strong = generateTeam(new Rng(`strong${i}`), { id: "s", quality: 1.15 });
 			const weak = generateTeam(new Rng(`weak${i}`), { id: "w", quality: 0.85 });
-			expect(teamStrength(strong)).toBeGreaterThan(teamStrength(weak));
+			if (teamStrength(strong) <= teamStrength(weak)) continue;
+			gapped += 1;
 			const home = i % 2 === 0;
 			const r = quickEngine.simulate(buildRequest(`t${i}`, home ? strong : weak, home ? weak : strong), new Rng(`t${i}`));
 			if ((r.winner === "home") === home) strongWins += 1;
 		}
-		expect(strongWins / n).toBeGreaterThan(0.7);
-		expect(strongWins / n).toBeLessThan(0.97);
+		expect(gapped / n, "quality should order rosters in all but a handful of pairs").toBeGreaterThan(0.99);
+		expect(strongWins / gapped).toBeGreaterThan(0.7);
+		expect(strongWins / gapped).toBeLessThan(0.97);
 	});
 
 	it("simulates a full season's worth of matches in well under a second", () => {
@@ -93,7 +105,7 @@ describe("quick engine composite coverage", () => {
 
 	const meanMarginWith = (key: GyreCompositeKey, delta: number): number => {
 		let total = 0;
-		const n = 120;
+		const n = 200;
 		for (let i = 0; i < n; i++) {
 			const req = fixtureRequest(`cov${i}`);
 			const home = {

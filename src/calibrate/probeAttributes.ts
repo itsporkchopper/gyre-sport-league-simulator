@@ -9,6 +9,15 @@
  * moves margin but not its claim is laundered through the wrong composite;
  * one that moves its claim the wrong way is a bug; one that moves nothing
  * is dead.
+ *
+ * One claim is not about a level at all. `consistency` promises a narrower
+ * match-to-match SPREAD, and night form is re-centred to a team mean of zero
+ * on purpose, so a steadier roster cannot win more matches for it - reading
+ * the margin at all is a category error there. Spread claims are measured
+ * per player: each player's own cone conversion has a standard deviation
+ * across the arm's matches, and the statistic is a paired t over players of
+ * how much that shrinks. That is both the right question and a far better
+ * powered one than the single team-level spread it replaces.
  */
 
 import { CLAIMS, type ClaimMetric } from "../attributes/claims";
@@ -109,7 +118,11 @@ for (const key of keys) {
 	const minus = shifted(subjectBase, key, -shift);
 	const dMargin: number[] = [];
 	const dClaim: Record<string, number[]> = {};
-	const claimSds: Record<string, number[]> = {};
+	// Spread claims only: per player, that player's cone conversion in each
+	// match of each arm. sd over matches, then a paired t over players.
+	const spreadPlus = new Map<string, number[]>();
+	const spreadMinus = new Map<string, number[]>();
+	const wantsSpread = CLAIMS[key].some((c) => c.kind === "spread");
 	for (let g = 0; g < games; g++) {
 		const home = g % 2 === 0;
 		const seedFor = (): Rng => new Rng("probe-arm").fork(labels.probe(key, g));
@@ -123,9 +136,19 @@ for (const key of keys) {
 		const mm = metricsOf(rm, side);
 		dMargin.push(mp.margin - mm.margin);
 		for (const c of CLAIMS[key]) {
+			if (c.kind === "spread") continue;
 			(dClaim[c.metric] ??= []).push((mp[c.metric] - mm[c.metric]) * c.sign);
-			(claimSds[`${c.metric}+`] ??= []).push(mp[c.metric]);
-			(claimSds[`${c.metric}-`] ??= []).push(mm[c.metric]);
+		}
+		if (wantsSpread) {
+			for (const [result, into] of [
+				[rp, spreadPlus],
+				[rm, spreadMinus],
+			] as const) {
+				for (const line of result.players) {
+					if (line.side !== side || line.shotsInCone < 1) continue;
+					(into.get(line.playerId) ?? into.set(line.playerId, []).get(line.playerId)!).push(line.scoresInCone / line.shotsInCone);
+				}
+			}
 		}
 	}
 	const tMargin = pairedT(dMargin);
@@ -137,13 +160,34 @@ for (const key of keys) {
 	}
 	for (const c of CLAIMS[key]) {
 		let tClaim: number;
-		if (c.metric === "coneConversionSd") {
-			// Consistency claims a smaller between-match spread, not a mean shift: report the relative sd gap times sqrt(n).
-			const plusVals = claimSds[`${c.metric}+`] ?? [];
-			const minusVals = claimSds[`${c.metric}-`] ?? [];
-			tClaim = ((sd(minusVals) - sd(plusVals)) / Math.max(1e-9, (sd(plusVals) + sd(minusVals)) / 2)) * Math.sqrt(plusVals.length / 2);
+		if (c.kind === "spread") {
+			// Per player: how much narrower is his own conversion across matches in
+			// the steadier arm? One paired difference per player who shot at all.
+			const diffs: number[] = [];
+			for (const [pid, plusVals] of spreadPlus) {
+				const minusVals = spreadMinus.get(pid);
+				if (minusVals === undefined || plusVals.length < 3 || minusVals.length < 3) continue;
+				diffs.push((sd(minusVals) - sd(plusVals)) * c.sign * -1);
+			}
+			tClaim = pairedT(diffs);
 		} else tClaim = pairedT(dClaim[c.metric] ?? []);
-		const verdict = Math.abs(tClaim) >= 2 && tClaim > 0 ? "LIVE" : tClaim <= -2 ? "WRONG-SIGN" : Math.abs(tMargin) >= 2 ? "OFF-CHANNEL" : "DEAD";
+		// A spread claim makes no promise about the margin, so margin cannot
+		// convict it of anything: it is LIVE or it is texture the engine carries
+		// without it deciding matches.
+		const verdict =
+			c.kind === "spread"
+				? tClaim >= 2
+					? "LIVE"
+					: tClaim <= -2
+						? "WRONG-SIGN"
+						: "TEXTURE-ONLY"
+				: Math.abs(tClaim) >= 2 && tClaim > 0
+					? "LIVE"
+					: tClaim <= -2
+						? "WRONG-SIGN"
+						: Math.abs(tMargin) >= 2
+							? "OFF-CHANNEL"
+							: "DEAD";
 		console.log(`${key.padEnd(16)} ${tMargin.toFixed(2).padStart(9)}  ${c.metric.padEnd(26)} ${tClaim.toFixed(2).padStart(8)}  ${verdict}`);
 	}
 }

@@ -6,6 +6,19 @@
  * re-weight keys here without touching the persisted schema or the frozen
  * seam. Two players with identical composites get identical derived
  * attributes; every key is 50 when every composite is 50.
+ *
+ * The weights here are half of the ownership rule documented in
+ * composites.ts: a raw attribute reaches a derived key as (its weight in the
+ * composite) x (that composite's weight here), and a derived key that carries
+ * an attribute's name must be led by that attribute. Several keys were
+ * re-weighted for that reason rather than for meaning - `stripping` leans
+ * harder on `lanePlay` and less on `temperament` so raw stripping outweighs
+ * raw aggression in it; `interception` gives up some `lanePlay` for
+ * `fieldDefence` so raising stripping's share of lanePlay does not hand
+ * interception to it; `decision` trades `poise` for `timing`; `wallPass`
+ * leans to `passing`; and `security`/`groundBall` take more `handling` for
+ * signal even though, as composites.ts explains, they can never outrank
+ * `catching` on it.
  */
 
 import { makeComposites, type GyreComposites } from "./composites";
@@ -78,19 +91,19 @@ export const deriveAttributes = (c: GyreComposites): GyreAttributes => ({
 		[c.timing, 0.3],
 	]),
 	wallPass: blend([
-		[c.passing, 0.5],
-		[c.playmaking, 0.5],
+		[c.passing, 0.6],
+		[c.playmaking, 0.4],
 	]),
 	vision: c.playmaking,
 	catching: c.handling,
 	security: blend([
-		[c.handling, 0.7],
-		[c.poise, 0.3],
+		[c.handling, 0.85],
+		[c.poise, 0.15],
 	]),
 	groundBall: blend([
-		[c.handling, 0.5],
-		[c.pace, 0.25],
-		[c.frame, 0.25],
+		[c.handling, 0.6],
+		[c.pace, 0.2],
+		[c.frame, 0.2],
 	]),
 	spoutRead: blend([
 		[c.timing, 0.5],
@@ -99,8 +112,8 @@ export const deriveAttributes = (c: GyreComposites): GyreAttributes => ({
 	]),
 	speed: c.pace,
 	acceleration: blend([
-		[c.pace, 0.7],
-		[c.lateral, 0.3],
+		[c.pace, 0.6],
+		[c.lateral, 0.4],
 	]),
 	lateral: c.lateral,
 	stamina: c.conditioning,
@@ -113,16 +126,16 @@ export const deriveAttributes = (c: GyreComposites): GyreAttributes => ({
 		[c.robustness, 0.4],
 	]),
 	workRate: blend([
-		[c.temperament, 0.5],
-		[c.conditioning, 0.5],
+		[c.temperament, 0.55],
+		[c.conditioning, 0.45],
 	]),
 	reach: blend([
 		[c.frame, 0.6],
 		[c.ringDefence, 0.4],
 	]),
 	blockTiming: blend([
-		[c.ringDefence, 0.6],
-		[c.timing, 0.4],
+		[c.ringDefence, 0.65],
+		[c.timing, 0.35],
 	]),
 	shadowing: blend([
 		[c.fieldDefence, 0.5],
@@ -130,12 +143,13 @@ export const deriveAttributes = (c: GyreComposites): GyreAttributes => ({
 		[c.ringDefence, 0.2],
 	]),
 	stripping: blend([
-		[c.lanePlay, 0.6],
-		[c.temperament, 0.4],
+		[c.lanePlay, 0.78],
+		[c.temperament, 0.22],
 	]),
 	interception: blend([
-		[c.lanePlay, 0.7],
-		[c.timing, 0.3],
+		[c.lanePlay, 0.4],
+		[c.fieldDefence, 0.35],
+		[c.timing, 0.25],
 	]),
 	laneReading: blend([
 		[c.lanePlay, 0.5],
@@ -144,9 +158,9 @@ export const deriveAttributes = (c: GyreComposites): GyreAttributes => ({
 	]),
 	windowTiming: c.timing,
 	decision: blend([
-		[c.playmaking, 0.5],
-		[c.poise, 0.3],
-		[c.timing, 0.2],
+		[c.playmaking, 0.45],
+		[c.timing, 0.4],
+		[c.poise, 0.15],
 	]),
 	composure: c.poise,
 	discipline: 0.7 * c.poise + 0.3 * (100 - c.temperament),

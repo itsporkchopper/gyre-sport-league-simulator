@@ -27,9 +27,17 @@ export const blend = (terms: ReadonlyArray<readonly [value: number, weight: numb
 export const z50 = (rating: number, center: number): number => (rating - center) / 50;
 
 /**
- * The single talent-to-outcome scalar. Calibration tunes TALENT_RESPECT so a
- * one-sd roster gap wins the target share of matches; per-lever `gain`
- * values set the shape, this sets the level.
+ * The intended single talent-to-outcome scalar: calibration would tune
+ * TALENT_RESPECT so a one-sd roster gap wins the target share of matches,
+ * per-lever `gain` values setting the shape and this the level.
+ *
+ * It does not currently do that. Nothing in `src/` calls `talentSwing`, so
+ * nothing reads TALENT_RESPECT either - every lever in the engine hand-rolls
+ * `gain * z50(attr, centerOf(key, role))` instead. The knob is therefore
+ * inert, and the `stronger roster win share` band is held by the individual
+ * gains rather than by anything global. Do not reach for this constant
+ * expecting it to move talent respect; wiring it would mean routing roughly
+ * thirty call sites through `talentSwing`, which moves the golden.
  */
 export const TALENT_RESPECT = 1.0;
 
