@@ -1,0 +1,25 @@
+{
+	"from": "sports-league-kit/clients/web",
+	"commit": "f0b74271e3add0fc9e07437d986e6ffce08372c4",
+	"files": {
+		"src/led/kit/art.js": "453a2c573e9f3d03cadc376a6a61e00c22b30adbd896a8512825d65dfa73547b",
+		"src/led/kit/fonts.js": "624dbd297f522825a0a7e0c9862ee6904ef61b5548d5459435ae5b7ef53e6c99",
+		"src/led/kit/glsl.js": "f289b1ee9823405973cb5e5c57aa1186baf48c469d1316a738295a1d5f390d19",
+		"public/led/led_kanit.woff2": "a0167efce388ca14cee98968fa0ea23d86d23d543c293221a10acfe8e761ea28",
+		"public/led/led_orbitron.woff2": "6e5b2d5a75b48b6df947978eff27049476502785f8dbae02fa410187c028c4ba",
+		"public/led/led_doto.woff2": "558a7d80f7e076156bac6a4087b66801c1cf31f6c3d031b634e391f3d898c282",
+		"public/led/led_teko.woff2": "12b44582c880aaddae80575117f721188475b6754e2e316effe5e63539009ac6",
+		"public/led/led_bungee.woff2": "12967d744bb0811af26a8bed1f6734238ba9bbca6e2e70dfdc677fcffa882905",
+		"public/led/led_glitch.woff2": "17a411606c021c6c410b8be24f952dc7506ab9d97021c19ffa53cbf9ef540b03",
+		"public/led/led_monoton.woff2": "b7967c18b0fd51c816ac0e631b9f9c9adab68bcde045c2ae0f7430515faf5de7",
+		"public/led/led_audiowide.woff2": "2da113c9964a66eeab098d816dd4c13af85d902a733a4df30493f454151b9180",
+		"public/led/led_michroma.woff2": "b12098180dae0e6c6fed94c13fcf7a12a9d3c19b499ca3fbed118f19cc7756cf",
+		"public/led/led_cinzel.woff2": "4b6ed4773d9753e7cf45838b0a4b9c8c9ff8c7109c63744b0e70bc87f2a8da4f",
+		"public/led/led_righteous.woff2": "17bb3e21ead29ad20cb4e9ffbfa6eac5dbed184836ae13e5c14cbd6e85ddcce6",
+		"public/led/led_racing.woff2": "93cd431537f2525562751f4cf8b92ebe49cb05c9260f0da86a5f496b280f7ceb",
+		"public/led/led_stencil.woff2": "25f15355101ba092ddaa0236a7360966525bd136a65c3f7a0fb42b2c3e440e0c",
+		"public/led/led_rubikmono.woff2": "e96bdd4d6e609556463390481b07b9e6b8daf8af40265dd3e78cdb226532f201",
+		"public/led/led_syncopate.woff2": "371cfc398e762b5e5467764c6a524f2ef97e5f1f1c314f47849141ca7584b6d7",
+		"public/led/led_pacifico.woff2": "1a47a54e53bbfd3cfb4673636eac5edc98a7ecbf36c41340f48086a4f4796b18"
+	}
+}

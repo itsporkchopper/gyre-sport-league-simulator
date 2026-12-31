@@ -1,0 +1,8 @@
+/** Seasons in IndexedDB: a save runs to ten megabytes, well past what localStorage will hold. */
+export interface SaveRow { id: string; club: string; season: number; phase: string; record: string; at: number }
+const open = (): Promise<IDBDatabase> => new Promise((ok, no) => { const r = indexedDB.open("gyre-seasons", 1); r.onupgradeneeded = () => { r.result.createObjectStore("rows", { keyPath: "id" }); r.result.createObjectStore("text"); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const run = async <T,>(mode: IDBTransactionMode, f: (t: IDBTransaction) => IDBRequest<T> | void): Promise<T> => { const db = await open(); return new Promise<T>((ok, no) => { const t = db.transaction(["rows", "text"], mode), r = f(t); t.oncomplete = () => { db.close(); ok((r as IDBRequest<T> | undefined)?.result as T); }; t.onerror = t.onabort = () => { db.close(); no(t.error ?? new Error("The season could not be saved.")); }; }); };
+export const listSaves = async (): Promise<SaveRow[]> => (await run<SaveRow[]>("readonly", (t) => t.objectStore("rows").getAll())).sort((a, b) => b.at - a.at);
+export const writeSave = (row: SaveRow, text: string): Promise<void> => run<void>("readwrite", (t) => { t.objectStore("rows").put(row); t.objectStore("text").put(text, row.id); });
+export const readSave = async (id: string): Promise<string> => { const s = await run<string | undefined>("readonly", (t) => t.objectStore("text").get(id)); if (!s) throw new Error("That season is no longer stored in this browser."); return s; };
+export const drop = (id: string): Promise<void> => run<void>("readwrite", (t) => { t.objectStore("rows").delete(id); t.objectStore("text").delete(id); });

@@ -1,0 +1,68 @@
+/** What the rig is made of: lasers and where they land, moving heads, the mirror ball, neon on the timber, and the paper that falls on a score. */
+import * as THREE from "three";
+import { REFLECT_LAYER } from "../athlete/squad";
+import { stream } from "../athlete/look";
+import { GLOW_LOOKUP } from "../led/glsl";
+import { CZ_TOOLS } from "./glsl";
+import { CROWN, LASERS, MIRROR, MOVERS, reach, type Desk } from "./desk";
+
+type U = Record<string, { value: any }>;
+const ADD = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide } as const;
+const each = (n: number, w: number): THREE.InstancedBufferAttribute => { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * w), w); a.setUsage(THREE.DynamicDrawUsage); return a; };
+const SPREAD = 0.092;
+
+export class Fixtures {
+	readonly group = new THREE.Group(); readonly mirror = new THREE.Group();
+	private readonly from = each(LASERS, 4); private readonly dir = each(LASERS, 3); private readonly col = each(LASERS, 3); private readonly mFrom = each(MOVERS, 4); private readonly mDir = each(MOVERS, 3); private readonly mCol = each(MOVERS, 3);
+	private readonly lens = { uPx: { value: 0.001 } }; private readonly pop = { uPop: { value: new THREE.Vector4(-1, 0, 0, 0) }, uPopC: { value: [new THREE.Color(), new THREE.Color()] } };
+	private readonly paper: THREE.Mesh; private readonly haze: THREE.Object3D[] = [];
+	constructor(private readonly uniforms: U, glow: U, ribs: THREE.Vector3[], lip: { r: number; y: number }) {
+		const put = (g: THREE.BufferGeometry, m: THREE.Material, order = 0, mirror = false): THREE.Mesh => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.renderOrder = order; if (mirror) o.layers.enable(REFLECT_LAYER); this.group.add(o); return o; };
+		// ---- lasers: a ribbon that always faces the lens, never thinner than a pixel and a half ----
+		{ const g = new THREE.InstancedBufferGeometry(), p: number[] = [], ix: number[] = [], N = 14; for (let i = 0; i <= N; i++) { p.push(-1, i / N, 0, 1, i / N, 0); if (i) { const q = i * 2; ix.push(q - 2, q - 1, q, q - 1, q + 1, q); } } g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.setAttribute("iFrom", this.from); g.setAttribute("iDir", this.dir); g.setAttribute("iCol", this.col); g.instanceCount = LASERS;
+			this.haze.push(put(g, new THREE.ShaderMaterial({ ...ADD, uniforms: { ...uniforms, ...this.lens }, vertexShader: /* glsl */`attribute vec4 iFrom; attribute vec3 iDir; attribute vec3 iCol; uniform float uPx; varying vec3 vC; varying vec3 vP; varying float vX; varying float vT;
+void main(){ float t=position.y; vec3 p=iFrom.xyz+iDir*iFrom.w*t, V=p-cameraPosition; float z=length(V); float w=max(.045,z*uPx*2.2); vec3 s=cross(iDir,V); s/=max(length(s),1e-4); vC=iCol*mix(1.,.045/w,.35)*smoothstep(1.,5.,z); vX=position.x; vT=t*iFrom.w; vP=p; gl_Position=projectionMatrix*viewMatrix*vec4(p+s*position.x*w,1.); }`, fragmentShader: /* glsl */`varying vec3 vC; varying vec3 vP; varying float vX; varying float vT; ${CZ_TOOLS}
+void main(){ float x=vX*vX, k=exp(-x*14.)+.16*exp(-x*2.6)*(1.-x); float smoke=.42+.9*czn(vP.xz*.55+vec2(uCos.w*.35,vP.y*.6))*czn(vP.zy*.9-vec2(uCos.w*.22,0.)+3.); gl_FragColor=vec4((vC+vec3(.12)*exp(-x*40.)*dot(vC,vec3(.4)))*k*smoke*uCos.y*1.7,1.); }` }), 6, true)); }
+		// ---- where they land ----
+		{ const g = new THREE.InstancedBufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.setAttribute("iFrom", this.from); g.setAttribute("iDir", this.dir); g.setAttribute("iCol", this.col); g.instanceCount = LASERS;
+			put(g, new THREE.ShaderMaterial({ ...ADD, uniforms: { ...uniforms, ...this.lens }, vertexShader: /* glsl */`attribute vec4 iFrom; attribute vec3 iDir; attribute vec3 iCol; uniform float uPx; varying vec2 q; varying vec3 vC; void main(){ q=position.xy; vC=iCol; vec3 p=iFrom.xyz+iDir*(iFrom.w-.03); bool ground=p.y<.3; vec4 v=viewMatrix*vec4(p,1.); float s=max(.24,-v.z*uPx*5.); if(ground) v=viewMatrix*vec4(p+vec3(q.x,0.,q.y)*s+vec3(0.,.02,0.),1.); else v.xy+=q*s; gl_Position=projectionMatrix*v; }`, fragmentShader: /* glsl */`varying vec2 q; varying vec3 vC; uniform vec4 uCos; void main(){ float r=dot(q,q); gl_FragColor=vec4((vC+.25*dot(vC,vec3(.4)))*(exp(-r*30.)*2.6+exp(-r*5.)*.35*(1.-r))*step(r,1.)*uCos.y,1.); }` }), 6, true); }
+		// ---- moving heads ----
+		{ const g = new THREE.InstancedBufferGeometry(), p: number[] = [], ix: number[] = [], A = 22, L = 7; for (let i = 0; i <= L; i++) for (let k = 0; k <= A; k++) { p.push(Math.cos((k / A) * Math.PI * 2), Math.sin((k / A) * Math.PI * 2), i / L); if (i && k) { const o = i * (A + 1) + k; ix.push(o - A - 2, o - A - 1, o - 1, o - A - 1, o, o - 1); } } g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.setAttribute("iFrom", this.mFrom); g.setAttribute("iDir", this.mDir); g.setAttribute("iCol", this.mCol); g.instanceCount = MOVERS;
+			this.haze.push(put(g, new THREE.ShaderMaterial({ ...ADD, uniforms, vertexShader: /* glsl */`attribute vec4 iFrom; attribute vec3 iDir; attribute vec3 iCol; varying vec3 vC; varying vec3 vN; varying vec3 vP; varying float vT;
+void main(){ vec3 d=iDir, x=normalize(cross(d,abs(d.y)<.99?vec3(0.,1.,0.):vec3(1.,0.,0.))), y=cross(d,x), n=x*position.x+y*position.y; float l=position.z*iFrom.w; vP=iFrom.xyz+d*l+n*(.10+l*${SPREAD}); vN=n; vC=iCol; vT=position.z; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`, fragmentShader: /* glsl */`varying vec3 vC; varying vec3 vN; varying vec3 vP; varying float vT; ${CZ_TOOLS}
+void main(){ vec3 V=cameraPosition-vP; float z=length(V); V/=z; float e=abs(dot(normalize(vN),V)); float smoke=.35+1.1*czn(vP.xz*.4+vec2(uCos.w*.2,vP.y*.35))*czn(vP.zy*.7-uCos.w*.16); gl_FragColor=vec4(vC*e*e*smoke*(1.-vT)*(1.-vT*.4)*.115*smoothstep(1.,6.,z)*uCos.y,1.); }` }), 5)); }
+		// ---- the mirror ball ----
+		{ const g = new THREE.SphereGeometry(MIRROR.r, 64, 48), m = new THREE.ShaderMaterial({ uniforms: { ...uniforms, ...glow }, vertexShader: `varying vec3 vO; varying vec3 vP; void main(){ vO=normalize(position); vec4 w=modelMatrix*vec4(position,1.); vP=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`, fragmentShader: /* glsl */`varying vec3 vO; varying vec3 vP; ${CZ_TOOLS} uniform vec4 uMir; uniform vec3 uMovP[${MOVERS}]; uniform vec3 uMovC[${MOVERS}]; ${GLOW_LOOKUP}
+// Each tile is flat: it shows one patch of the hall, and the patches do not join up.
+void main(){ const float S=.0787; vec3 d=normalize(vO); float lat=asin(clamp(d.y,-1.,1.))/S, row=floor(lat), n=max(3.,floor(cos((row+.5)*S)*6.2831853/S)), lon=fract(atan(d.x,d.z)/6.2831853)*n, col=floor(lon); vec4 h=czh4(vec2(col,row)+7.);
+ float la=(row+.5)*S+(h.x-.5)*.05, lo=(col+.5)/n*6.2831853+uMir.x+(h.y-.5)*.05; vec3 N=vec3(sin(lo)*cos(la),sin(la),cos(lo)*cos(la)), V=normalize(vP-cameraPosition), R=reflect(V,N);
+ float b=atan(R.x,-R.z); vec3 c=vec3(.020,.012,.055)+czHue(b/6.2831853*2.+R.y)*.05; c+=glow(b,2.)*smoothstep(.30,.0,abs(R.y+.18))*1.5; c+=czHue(floor(b*3.8197)/24.+.1)*step(.75,fract(b*3.8197))*smoothstep(.05,.3,R.y)*.55;
+ for(int i=0;i<${MOVERS};i++){ vec3 l=normalize(uMovP[i]-vP); c+=(uMovC[i]*.8+.5)*pow(max(dot(R,l),0.),190.)*26.; } for(int i=0;i<4;i++){ float a=float(i)*1.5707963+.6; vec3 l=normalize(vec3(sin(a)*.8,.5,cos(a)*.8)); c+=(i==0?vec3(1.2):i==1?vec3(1.5,.15,1.):i==2?vec3(.1,1.,1.4):vec3(1.5,.7,.1))*pow(max(dot(R,l),0.),220.)*30.; }
+ vec2 f=vec2(fract(lon),fract(lat)); float w=fwidth(lat)*.9, e=min(min(f.x,1.-f.x),min(f.y,1.-f.y)); c*=mix(smoothstep(.02,.07+w,e),.8,smoothstep(.25,.7,w)); gl_FragColor=vec4(min(c,vec3(14.))*uCos.y+vec3(.004,.003,.012),1.); }` });
+			const o = new THREE.Mesh(g, m); o.layers.enable(REFLECT_LAYER); const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 3, 6).translate(0, MIRROR.r + 1.5, 0), new THREE.MeshBasicMaterial({ color: "#05040a" })), cap = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, 0.12, 20).translate(0, MIRROR.r + 0.03, 0), new THREE.MeshBasicMaterial({ color: "#0a0814" })); this.mirror.add(o, rod, cap); this.group.add(this.mirror); }
+		// ---- neon, bent to the timber: every rib, the lips of the bowl and the crown ----
+		{ const pos: number[] = [], neon: number[] = [], ix: number[] = []; const tube = (c: THREE.Curve<THREE.Vector3>, seg: number, r: number, kind: number, id: number, closed = false): void => { const g = new THREE.TubeGeometry(c, seg, r, 6, closed), o = pos.length / 3, q = g.getAttribute("position"), uv = g.getAttribute("uv"); pos.push(...(q.array as Float32Array)); for (let i = 0; i < q.count; i++) neon.push(uv.getX(i), id, kind); for (const i of g.index!.array) ix.push(i + o); };
+			const ring = (r: number, y: number): THREE.Curve<THREE.Vector3> => new THREE.CatmullRomCurve3(Array.from({ length: 96 }, (_, i) => new THREE.Vector3(Math.sin((i / 96) * Math.PI * 2) * r, y, -Math.cos((i / 96) * Math.PI * 2) * r)), true);
+			for (let k = 0; k < 24; k++) for (const s of [-1, 1]) { const a = ((k + 0.5) / 24) * Math.PI * 2; tube(new THREE.CatmullRomCurve3(ribs.map((v) => new THREE.Vector3(s * 0.2, v.y - 0.44, v.z).applyAxisAngle(new THREE.Vector3(0, 1, 0), a))), 28, 0.036, 0, (k + 0.5) / 24); }
+			tube(ring(lip.r, lip.y + 0.12), 288, 0.05, 1, 0, true); tube(ring(lip.r - 0.02, lip.y + 3.1), 288, 0.05, 1, 0.5, true); tube(ring(CROWN.r + 0.06, CROWN.y + 3.42), 160, 0.045, 2, 0, true); tube(ring(CROWN.r + 0.06, CROWN.y + 0.02), 160, 0.045, 2, 0.5, true);
+			const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("aNeon", new THREE.Float32BufferAttribute(neon, 3)); g.setIndex(ix);
+			put(g, new THREE.ShaderMaterial({ uniforms, vertexShader: `attribute vec3 aNeon; varying vec3 vN; void main(){ vN=aNeon; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`, fragmentShader: /* glsl */`varying vec3 vN; ${CZ_TOOLS} void main(){ float T=uCos.w, k; vec3 c; if(vN.z<.5){ c=czHue(vN.y*2.+vN.x*.35-T*.02); k=.30+1.5*pow(.5+.5*cos(6.2831853*(vN.x*1.5+T*.5+floor(mod(vN.y*24.,2.))*.5)),6.); } else if(vN.z<1.5){ c=czHue(vN.x*3.+vN.y-T*.03); k=.75+.7*pow(.5+.5*cos(6.2831853*(vN.x*12.-T*.5)),8.); } else { c=vN.y<.25?vec3(1.5,.12,1.):vec3(.06,1.,1.5); k=.8+.5*uCos.z; } gl_FragColor=vec4((c*1.25+.06)*k*uCos.x,1.); }` }), 0, true); }
+		// ---- paper: thrown from the crown, slowed by the air, down in about nine seconds ----
+		{ const n = 1100, r = stream("paper"), seed = new Float32Array(n * 4), g = new THREE.InstancedBufferGeometry(); for (let i = 0; i < n * 4; i++) seed[i] = r(); g.setAttribute("position", new THREE.Float32BufferAttribute([-0.05, -0.028, 0, 0.05, -0.028, 0, 0.05, 0.028, 0, -0.05, 0.028, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.setAttribute("iSeed", new THREE.InstancedBufferAttribute(seed, 4)); g.instanceCount = n;
+			this.paper = put(g, new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { ...uniforms, ...this.pop }, vertexShader: /* glsl */`attribute vec4 iSeed; uniform vec4 uPop; uniform vec3 uPopC[2]; varying vec3 vC; ${CZ_TOOLS}
+mat2 R(float a){ float c=cos(a),s=sin(a); return mat2(c,s,-s,c); }
+void main(){ float t=max(0.,uPop.x-iSeed.x*.35-(uPop.y>1.5?floor(iSeed.w*3.)*.5:0.)); float a=iSeed.y*6.2831853, out_=3.+13.*sqrt(iSeed.z), K=1.5, e=(1.-exp(-K*t))/K, vt=1.15+.7*iSeed.x; vec3 o=vec3(sin(a)*4.6,12.,-cos(a)*4.6); vec3 p=o+vec3(sin(a)*out_*e,(3.+7.*iSeed.w+vt)*e-vt*t,-cos(a)*out_*e); p.xz+=.30*vec2(sin(t*2.1+iSeed.z*40.),cos(t*1.7+iSeed.w*40.))*min(t,1.);
+ bool down=p.y<.02; p.y=max(p.y,.02); vec3 q=position*1.25; if(down) q=vec3(q.x,0.,q.y); else { q.yz=R(t*(5.+6.*iSeed.x)+iSeed.y*9.)*q.yz; q.xz=R(t*(2.+3.*iSeed.z))*q.xz; } q*=1.-smoothstep(8.5,10.,uPop.x); if(t<=0.) q=vec3(0.);
+ vC=(iSeed.w<.45?uPopC[0]:iSeed.w<.75?uPopC[1]:czHue(iSeed.x*5.))*(.75+.6*abs(sin(t*9.+iSeed.y*50.))); gl_Position=projectionMatrix*viewMatrix*vec4(p+q,1.); }`, fragmentShader: `varying vec3 vC; uniform vec4 uCos; void main(){ gl_FragColor=vec4(vC*1.1*uCos.x,1.); }` })); this.paper.visible = false; }
+	}
+	/** `px` is a pixel's size at one metre. */
+	set(d: Desk, cam: THREE.PerspectiveCamera, height: number, drop: number): void {
+		this.lens.uPx.value = Math.tan((cam.fov * Math.PI) / 360) / Math.max(1, height); d.lasers.forEach((b, i) => { this.from.setXYZW(i, ...b.from, reach(b.from, b.dir).len); this.dir.setXYZ(i, ...b.dir); this.col.setXYZ(i, b.col[0] * b.k, b.col[1] * b.k, b.col[2] * b.k); }); d.movers.forEach((b, i) => { this.mFrom.setXYZW(i, ...b.from, reach(b.from, b.dir).len); this.mDir.setXYZ(i, ...b.dir); this.mCol.setXYZ(i, b.col[0] * b.k, b.col[1] * b.k, b.col[2] * b.k); }); for (const a of [this.from, this.dir, this.col, this.mFrom, this.mDir, this.mCol]) a.needsUpdate = true;
+		// It comes down out of the crown on its rod. The camera in the roof looks straight down the rod, so for that one it is not there.
+		const p = cam.position; this.mirror.position.y = MIRROR.y + 3 * (1 - drop); this.mirror.rotation.y = d.mirror.turn; this.mirror.visible = drop > 0.02 && !(p.y > MIRROR.y && Math.hypot(p.x, p.z) < 3);
+	}
+	/** Paper in the air: seconds since it was thrown, for how many points, in whose colours. */
+	throwPaper(age: number, points: number, a: THREE.Color, b: THREE.Color): void { this.paper.visible = age >= 0 && age < 10; this.pop.uPop.value.set(age, points, 0, 0); this.pop.uPopC.value[0].copy(a); this.pop.uPopC.value[1].copy(b); }
+	/** Beams are drawn over whatever is behind them, so a lens inside the haze is better without. */
+	beams(on: boolean): void { for (const o of this.haze) o.visible = on; }
+}
