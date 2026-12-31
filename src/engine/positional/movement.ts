@@ -21,6 +21,7 @@
 import { centerOf, type CenterRole } from "../../attributes/centers";
 import { clamp, z50 } from "../../attributes/scale";
 import { bearingFromOffset, offsetFromHeading, signedDelta, wrapDeg, hypot } from "../../geometry/angles";
+import { laneReactionSec } from "../physics/execution";
 import { timeUntilOpen } from "../../geometry/window";
 import { zoneOf } from "../../geometry/zones";
 import { accrueMovement, accrueOrbit, fatigueEffects, recoverBench } from "../../tactics/fatigue";
@@ -40,11 +41,15 @@ import {
 	CLOSE_LEAD_RANGE_M,
 	CLOSE_LEAD_SEC,
 	CLOSE_LEAD_SWING,
+	CLOSE_HOLD_M,
+	CLOSE_SWAP_M,
+	WARDEN_WAKE_BAND_DEG,
 	COPING_MARGIN_M,
 	GATE_CLEARANCE_M,
 	LEAP_ROOT_SEC,
 	ANCHOR_LEAD_DEG,
-	ARRIVE_TOL,
+	ARRIVE_EASE_SEC,
+	ARRIVE_SETTLE_M,
 	CUT_EVAL_SEC,
 	CUT_TRIGGER_M,
 	DT,
@@ -53,7 +58,10 @@ import {
 	HELP_REACT_SEC,
 	HELP_TRIGGER_M,
 	HOT_MARK_TIGHTEN,
+	BALL_STANDOFF,
+	SHELF_STANDOFF,
 	MARK_STANDOFF,
+	PASS_SPEED,
 	CARRY_SPEED_MULT,
 	COLLAR_CLEARANCE,
 	RING_SPEED_BASE,
@@ -65,7 +73,11 @@ import {
 	SPACING_EVAL_SEC,
 	SPEED_FLOOR,
 	SPRINT_SPEED,
+	DENY_M,
+	DENY_RANGE_M,
+	WARDEN_CHEAT,
 	WARDEN_REST_OFFSET_DEG,
+	WARDEN_THREAT_DEG,
 	WARDEN_TARGET_HYSTERESIS_DEG,
 	WORKRATE_CHASE,
 	CHASE_MULT_BASE,
@@ -75,8 +87,9 @@ import {
 } from "./constants";
 import { interceptPoint, reachOf } from "../physics/reach";
 import { believedPosition, chooseCut, markerOf } from "./marks";
+import { pickUps, runOf, updateRuns } from "./runs";
 import { chooseSpacing } from "./spacing";
-import { dist, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2 } from "./state";
+import { dist, onPitchPlayers, otherSide, player, polarOf, radiusOf, vecOf, type MatchState, type PlayerLive, type Vec2, wardenOf } from "./state";
 
 const atGate = (state: MatchState, p: PlayerLive): boolean =>
 	Math.abs(signedDelta(polarOf(p.pos).bearing, state.teams[p.side].gateBearing)) <= 2;
@@ -95,7 +108,42 @@ export const vmaxOf = (p: PlayerLive): number => {
 
 const amaxOf = (p: PlayerLive): number => ACCEL_BASE + ACCEL_GAIN * (p.attrs.acceleration / 100);
 
-const ringCap = (p: PlayerLive): number => (RING_SPEED_BASE + RING_SPEED_GAIN * (p.attrs.lateral / 100)) * fatigueEffects(p.fatigue).speedCap;
+/**
+ * Where a man will be in `sec`. One on a run (runs.ts) has said where he is going, so he
+ * is led to it: he speeds up toward the spot and stops there. Anyone else is carried on
+ * at the pace he has now, because he picks a new point every half second; leading him to
+ * the point he had put half as many passes again into defenders' hands.
+ */
+export const foresee = (state: MatchState, p: PlayerLive, sec: number): Vec2 => {
+	const run = runOf(state, p);
+	if (!run) return { x: p.pos.x + p.vel.x * sec, y: p.pos.y + p.vel.y * sec };
+	const gap = dist(p.pos, run.at);
+	if (gap < 1e-6) return { ...run.at };
+	const ux = (run.at.x - p.pos.x) / gap;
+	const uy = (run.at.y - p.pos.y) / gap;
+	const v0 = Math.max(0, p.vel.x * ux + p.vel.y * uy);
+	const vmax = Math.max(v0, vmaxOf(p));
+	const amax = amaxOf(p);
+	const ramp = Math.min(sec, (vmax - v0) / amax);
+	const made = Math.min(gap, v0 * ramp + 0.5 * amax * ramp * ramp + vmax * (sec - ramp));
+	return { x: p.pos.x + ux * made, y: p.pos.y + uy * made };
+};
+
+/** How far a Warden gets round the Ring in `sec` from a standing start, m. */
+export const orbitReach = (p: PlayerLive, sec: number): number => {
+	const v = ringCap(p);
+	const a = amaxOf(p);
+	return sec <= v / a ? 0.5 * a * sec * sec : v * sec - (v * v) / (2 * a);
+};
+
+/** Seconds for a man at rest to cover `d`, and stop there. */
+export const runSec = (p: PlayerLive, d: number): number => {
+	const v = vmaxOf(p);
+	const a = amaxOf(p);
+	return d <= (v * v) / a ? 2 * Math.sqrt(d / a) : d / v + v / a;
+};
+
+export const ringCap = (p: PlayerLive): number => (RING_SPEED_BASE + RING_SPEED_GAIN * (p.attrs.lateral / 100)) * fatigueEffects(p.fatigue).speedCap;
 
 const targetVec = (state: MatchState, side: Side, ft: FormationTarget, holdHeading: number, rushing: boolean): Vec2 => {
 	const heading = ft.mode === "hold" && !rushing ? holdHeading : state.heading;
@@ -110,7 +158,7 @@ const slotPlayer = (state: MatchState, side: Side, slot: SlotId): PlayerLive | n
 	return p.onPitch ? p : null;
 };
 
-const goalSideOf = (mark: Vec2, standoff: number): Vec2 => {
+export const goalSideOf = (mark: Vec2, standoff: number): Vec2 => {
 	const r = radiusOf(mark);
 	if (r < 1e-6) return mark;
 	const nr = Math.max(1.6, r - standoff);
@@ -126,6 +174,54 @@ export const leadPoint = (mark: { pos: Vec2; vel: Vec2 }, closer: PlayerLive): V
 	const d = dist(closer.pos, mark.pos);
 	const lead = CLOSE_LEAD_SEC * (1 + CLOSE_LEAD_SWING * z50(closer.attrs.laneReading, centerOf("laneReading"))) * clamp(d / CLOSE_LEAD_RANGE_M, 0, 1);
 	return { x: mark.pos.x + mark.vel.x * lead, y: mark.pos.y + mark.vel.y * lead };
+};
+
+/**
+ * The man the Warden and the closing Pivot play: the carrier, or, while an opponent's
+ * pass is in the air, where it is going. Before this they played the carrier only
+ * while he held the ball, so every pass dropped them back to the formation for the
+ * length of its flight and the catch brought them straight back: two turns of the body
+ * per pass, about 1150 passes a match, and most of the Pivots' and the Warden's
+ * target changes that were undone within 1.5 s.
+ *
+ * It is the receiver they play, where he will be when the ball gets to him. Until
+ * 2026-12-24 it was `flight.to`, which is where the ball would come down if nobody
+ * touched it: the floor or the coping metres past him, on average 30 degrees round
+ * from the catch, so every pass sent the Warden the wrong way. Nothing is drawn.
+ */
+const playedCarrier = (state: MatchState, side: Side, d: PlayerLive): { id: string; pos: Vec2; vel: Vec2 } | null => {
+	const b = state.ball;
+	if (b.kind === "held") return player(state, b.by);
+	if (b.kind === "flight" && b.purpose === "pass" && b.side !== side && b.intended !== null) {
+		// He has to see where it is going first. He used to set off for the receiver on the tick it left the hand.
+		if (state.t - b.releaseT < laneReactionSec(d.attrs)) return player(state, b.by);
+		const m = player(state, b.intended);
+		const left = Math.max(0, dist(b.from, m.pos) / PASS_SPEED - (state.t - b.releaseT));
+		return { id: m.id, pos: { x: m.pos.x + m.vel.x * left, y: m.pos.y + m.vel.y * left }, vel: { x: 0, y: 0 } };
+	}
+	return null;
+};
+
+/**
+ * Where the Warden of `side` wants to stand, as an offset from `heading`, with `c` on the ball: a share of the way to the
+ * carrier (10.4 "own the axis"), shaded to the edge that man likes, and cheated toward the opposing Warden. With the ball too
+ * wide to be shot it is the man beside him who matters, and with nobody there he stays put: null. His own movement and the
+ * price of a pass (`pScoreFrom`) read this one rule; the price used to put him square on the ball, and promised breaks twice
+ * the look they brought. `band` widens the rest line for a Warden already moving.
+ */
+export const wardenPost = (state: MatchState, side: Side, c: { id: string; pos: Vec2 }, heading = state.heading, band = 0): { offset: number; on: string } | null => {
+	const team = state.teams[side];
+	const half = state.rs.practicalHalfAngleDeg;
+	const co = offsetFromHeading(polarOf(c.pos).bearing, heading, state.dir);
+	const rival = wardenOf(state, otherSide(side));
+	const ro = rival && rival.id !== c.id ? offsetFromHeading(polarOf(rival.pos).bearing, heading, state.dir) : null;
+	const threat = rival !== null && ro !== null && Math.abs(ro) <= half + WARDEN_THREAT_DEG;
+	// Nobody can shoot from there, but the ball can be thrown to the man beside him, whom only he can guard (6.2).
+	if (Math.abs(co) > WARDEN_REST_OFFSET_DEG + band) return threat ? { offset: ro, on: rival.id } : null;
+	const shade = Math.max(-half, Math.min(half, co));
+	// He shades by the shooter's own edge tendency once he has seen enough of him.
+	const offset = Math.max(-half, Math.min(half, shade * (1 - 0.6 * team.defenceCall.ownAxis) + EDGE_SHADE_DEG * shooterTendency(team.intel, c.id)));
+	return { offset: threat ? offset + WARDEN_CHEAT * (ro - offset) : offset, on: c.id };
 };
 
 /** Update the rush flag: the formation starts moving when the shelf's target opens within rushLeadSec. */
@@ -170,6 +266,19 @@ const switchOnCrossing = (state: MatchState, side: Side): void => {
 	if ((off(m1) - off(m2)) * (off(d1) - off(d2)) < 0) {
 		team.marks = { ...team.marks, S1: m2.id, S2: m1.id };
 	}
+};
+
+/** The point in the lane from the ball to the opposing Warden that takes the pass away, or null when he is no threat or has the ball. */
+const denySpot = (state: MatchState, side: Side, ball: { id: string; pos: Vec2 }): { at: Vec2; on: string } | null => {
+	const rival = wardenOf(state, otherSide(side));
+	if (!rival || rival.id === ball.id) return null;
+	const ro = offsetFromHeading(polarOf(rival.pos).bearing, state.heading, state.dir);
+	const d = dist(rival.pos, ball.pos);
+	if (Math.abs(ro) > state.rs.practicalHalfAngleDeg + WARDEN_THREAT_DEG || d > DENY_RANGE_M || d < 2 * DENY_M) return null;
+	const at = { x: rival.pos.x + ((ball.pos.x - rival.pos.x) * DENY_M) / d, y: rival.pos.y + ((ball.pos.y - rival.pos.y) * DENY_M) / d };
+	const r = radiusOf(at);
+	const floor = state.rs.ringRadiusM + 0.3;
+	return { at: r >= floor || r < 1e-6 ? at : { x: (at.x / r) * floor, y: (at.y / r) * floor }, on: rival.id };
 };
 
 /**
@@ -228,6 +337,8 @@ export const assignTargets = (state: MatchState): void => {
 			.sort((a, b) => dist(a.pos, spoutPoint) - dist(b.pos, spoutPoint) || a.id.localeCompare(b.id))[0] : null;
 		const attacking = possSide === side;
 		if (attacking) updateRush(state, side);
+		if (attacking) updateRuns(state, side);
+		const picked = attacking ? null : pickUps(state, side);
 		const call = attacking ? team.attackCall : team.defenceCall;
 		const opp = otherSide(side);
 		const ball = ballPos(state);
@@ -235,6 +346,9 @@ export const assignTargets = (state: MatchState): void => {
 		if (!attacking) switchOnCrossing(state, side);
 		const helper = attacking ? null : helperFor(state, side);
 		const helperMark = helper?.slot ? markOf(state, side, helper.slot) : null;
+		// Last tick's closing Pivot, read once; this tick's is decided below.
+		const prevCloser = team.closerId;
+		team.closerId = null;
 		for (const id of team.onPitch) {
 			const p = player(state, id);
 			// A duty is this tick's, and it is recorded where the target is decided, below.
@@ -255,7 +369,7 @@ export const assignTargets = (state: MatchState): void => {
 				const reactAt = state.ball.hands[p.id]!;
 				const now = state.ball.timeBase === "elapsed" ? state.elapsedSec : state.t;
 				if (now >= reactAt - 1e-9 && !(state.ball.contacts ?? []).some((c) => c.by === p.id)) {
-					const meet = interceptPoint(state.ball.trajectory, { pos: p.pos, vmax: vmaxOf(p), reach: reachOf(p.attrs) }, reactAt);
+					const meet = interceptPoint(state.ball.trajectory, { pos: p.pos, vmax: vmaxOf(p), reach: reachOf(p.attrs), motion: { vel: p.vel, amax: amaxOf(p), now } }, reactAt);
 					if (meet) {
 						p.target = meet.pos;
 						continue;
@@ -285,6 +399,11 @@ export const assignTargets = (state: MatchState): void => {
 				continue;
 			}
 			if (attacking) {
+				const run = runOf(state, p);
+				if (run) {
+					p.target = run.at;
+					continue;
+				}
 				const base = targetVec(state, side, ft, team.holdHeading, team.rushing);
 				// A marked shooter on the rush picks a cut along the arc timed to the window (8.2); still formations do not cut.
 				if ((slot === "S1" || slot === "S2") && team.rushing && p.mode === "formation") {
@@ -348,21 +467,27 @@ export const assignTargets = (state: MatchState): void => {
 				continue;
 			}
 			// Defence.
+			const played = playedCarrier(state, side, p);
+			const runner = picked?.get(id);
+			if (runner) {
+				p.target = goalSideOf(leadPoint(runner, p), MARK_STANDOFF);
+				p.duty = { kind: "mark", on: runner.id };
+				continue;
+			}
 			if (slot === "W") {
-				const c = state.ball.kind === "held" ? player(state, state.ball.by) : null;
+				const c = played;
 				let offset = 0;
 				if (c) {
+					// An orbiting Warden (he has a point) rests only past the band: a carrier on the line does not stop and start him.
+					const post = wardenPost(state, side, c, state.heading, p.target ? WARDEN_WAKE_BAND_DEG : 0);
 					// Resting or orbiting, the axis is his and the carrier is what comes down it.
-					p.duty = { kind: "warden", on: c.id };
-					const co = offsetFromHeading(polarOf(c.pos).bearing, state.heading, state.dir);
-					if (Math.abs(co) > WARDEN_REST_OFFSET_DEG) {
+					p.duty = { kind: "warden", on: post?.on ?? c.id };
+					if (!post) {
 						// The threat is far from the Window: hold position rather than orbit (10.2 stillness and rush).
 						p.target = null;
 						continue;
 					}
-					const shade = Math.max(-half, Math.min(half, co));
-					// The Warden shades by the shooter's own edge tendency once he has seen enough of him.
-					offset = Math.max(-half, Math.min(half, shade * (1 - 0.6 * call.ownAxis) + EDGE_SHADE_DEG * shooterTendency(team.intel, c.id)));
+					offset = post.offset;
 				}
 				const want = bearingFromOffset(state.heading, state.dir, offset);
 				// Hysteresis: a Warden does not chase every twitch of the carrier's bearing.
@@ -374,7 +499,13 @@ export const assignTargets = (state: MatchState): void => {
 			}
 			if (slot === "S1" || slot === "S2") {
 				const mark = markOf(state, side, slot);
-				if (mark && !(state.ball.kind === "held" && state.ball.by === mark.id)) {
+				if (mark && state.ball.kind === "held" && state.ball.by === mark.id) {
+					// His man has the ball: stay with him. Until 2026-12-24 the marker went back to his formation point here.
+					p.target = goalSideOf(leadPoint(mark, p), radiusOf(mark.pos) <= state.rs.cinderRadiusM ? BALL_STANDOFF : SHELF_STANDOFF);
+					p.duty = { kind: "close", on: mark.id };
+					continue;
+				}
+				if (mark) {
 					// A hot hand is a defensive fact (intel.ts): the marker tightens on him.
 					const heat = team.intel ? Math.max(0, team.intel.hot.get(mark.id) ?? 0) : 0;
 					const believed = believedPosition(mark, p.attrs.shadowing, state.heading, state.dir, half);
@@ -391,24 +522,39 @@ export const assignTargets = (state: MatchState): void => {
 					continue;
 				}
 			}
-			if ((slot === "P1" || slot === "P2") && state.ball.kind === "held") {
-				const c = player(state, state.ball.by);
+			if ((slot === "P1" || slot === "P2") && played) {
+				const c = played;
 				const cr = radiusOf(c.pos);
+				const held = prevCloser === p.id;
 				// The nearer pivot closes the carrier inside the Cinder; the other holds the formation.
-				if (cr <= state.rs.cinderRadiusM + 1.5) {
+				// The one already closing keeps him until the other is clearly nearer or he is clearly out.
+				if ((team.closerId === null || team.closerId === p.id) && cr <= state.rs.cinderRadiusM + 1.5 + (held ? CLOSE_HOLD_M : 0)) {
 					const other = slot === "P1" ? slotPlayer(state, side, "P2") : slotPlayer(state, side, "P1");
 					const mine = dist(p.pos, c.pos);
-					if (!other || mine <= dist(other.pos, c.pos)) {
+					const margin = held ? CLOSE_SWAP_M : other && prevCloser === other.id ? -CLOSE_SWAP_M : 0;
+					if (!other || mine <= dist(other.pos, c.pos) + margin) {
+						team.closerId = p.id;
 						// While a helper has the carrier, the beaten man recovers to the helper's vacated mark.
 						if (helper && helperMark) {
 							p.target = goalSideOf(believedPosition(helperMark, p.attrs.shadowing, state.heading, state.dir, half), MARK_STANDOFF);
 							p.duty = { kind: "mark", on: helperMark.id };
 							continue;
 						}
-						p.target = goalSideOf(leadPoint(c, p), MARK_STANDOFF);
+						p.target = goalSideOf(leadPoint(c, p), cr <= state.rs.cinderRadiusM ? BALL_STANDOFF : SHELF_STANDOFF);
 						p.duty = { kind: "close", on: c.id };
 						continue;
 					}
+				}
+			}
+			// The Pivot who is not closing takes away the pass to the Warden (10.1), the nearer of the two to the lane.
+			if ((slot === "P1" || slot === "P2") && played && team.closerId !== p.id) {
+				const spot = denySpot(state, side, played);
+				const other = slot === "P1" ? slotPlayer(state, side, "P2") : slotPlayer(state, side, "P1");
+				const otherFree = other !== null && team.closerId !== other.id && prevCloser !== other.id;
+				if (spot && (!otherFree || dist(p.pos, spot.at) < dist(other.pos, spot.at) || (slot === "P1" && dist(p.pos, spot.at) === dist(other.pos, spot.at)))) {
+					p.target = spot.at;
+					p.duty = { kind: "mark", on: spot.on };
+					continue;
 				}
 			}
 			// The wide Pivot picks up the Runner when he comes to the leading edge (10.1: "fills whichever zone has a vacancy").
@@ -622,8 +768,10 @@ const integrateStep = (state: MatchState, dt: number, active: PlayerLive[], runn
 			const dx = target.x - p.pos.x;
 			const dy = target.y - p.pos.y;
 			const d = hypot(dx, dy);
-			if (d > ARRIVE_TOL) {
-				const sp = Math.min(vmax, Math.sqrt(2 * amax * Math.max(0, d - ARRIVE_TOL / 2)), d / dt);
+			// Continuous in the gap: braking curve far out, proportional near in, zero at the settle (ARRIVE_SETTLE_M).
+			const gap = d - ARRIVE_SETTLE_M;
+			if (gap > 0) {
+				const sp = Math.min(vmax, Math.sqrt(2 * amax * gap), gap / ARRIVE_EASE_SEC);
 				desired = { x: (dx / d) * sp, y: (dy / d) * sp };
 			}
 		}

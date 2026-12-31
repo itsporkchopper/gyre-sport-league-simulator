@@ -84,7 +84,39 @@ import { goldenRequests } from "./fixtures/teams";
 // balls off) and a 60-match sample on fresh seeds (2.67 against 3.10 before)
 // move it both ways. "Mean possession revolutions" was already failing at
 // the head of this branch.
-export const GOLDEN = "8f488a19";
+// 2026-12-24, what the ball is worth: a carrier shot from a good look 9% of the
+// time because holding, carrying and passing were priced near three times what
+// they returned, a shot about a third over what it made (the fingertip was
+// left out), and the choice was drawn at a temperature as wide as the prices.
+// Now one value (`ballValue`) prices the ball in anybody's hands off the look
+// he will really have, the tip is in the shot price, a wall pass that bounces
+// is not priced dead, the four seconds are charged for, and the pick is made
+// between kinds of action rather than over a list six teammates long. The same
+// pass made defending matter: a contested release scatters, a marker stays on a
+// man who has the ball, the free Pivot and the Warden guard the opposing Warden,
+// and one attacker at a time runs to a look (`runs.ts`). At 300 matches 9.1's
+// bands pass on seeds gyre and gyre-b (20.0 and 24.6 scores, 25.2 and 31.5
+// points); "cone-open share" (52% against 45%) and "stronger roster win share"
+// (97.5% and 95.1% against 95%) newly fail, "margin sd" fails on gyre-b (13.2).
+// 2026-12-24, the bench goes with its gate (1.3): the teams changed gates after
+// Turn 1 but whoever was off stayed at the old one, so a substitute called later
+// jogged half a lap of the coping and the side played a body short for a median
+// 12.7 s against 0.7 s. The bench now moves in the interval. No far-side entries
+// remain in the twelve matches here (124 before) and the longest wait is 0.9 s.
+// 2026-12-24, movement off the ball that pays: breaks are priced through the pass
+// that finds them, the carrier waits for one, markers are taken along or away, and
+// free defenders pick runners up (`runs.ts`). Three faults under it: defenders set
+// off for a pass on the tick it was thrown, to where it would land rather than to the
+// receiver; the price put the Warden where he does not stand; and a receiver at a run
+// ignored his own momentum in meeting the ball (throws to him came off 82%, now 90%).
+// A side denied runs scores 0.8 +/- 0.5 a match fewer than the same side with them
+// (128 matches); with the first version of runs it scored more. At 300 matches seeds
+// gyre and gyre-b give 20.7 and 25.8 scores, 25.2 and 32.0 points; gyre-b is over
+// 9.1's 25 scores and "margin sd" (12.3); "cone-open share" (51%) still fails and
+// "stronger roster win share" is back on its bound (95.0% and 93.9%).
+// 2026-12-24, a Warden who took the bands in the interval drops his hand-off target;
+// he used to hold the spot, and could stall the interval for good (`roster.ts`).
+export const GOLDEN = "98f199a8";
 
 describe("golden fingerprint", () => {
 	const results = goldenRequests().map((req) => gyreEngine.simulate(req, new Rng("gyre-golden").fork(labels.match(req.matchId))));

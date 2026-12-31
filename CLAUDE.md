@@ -13,6 +13,7 @@ A deterministic, headless match engine for Gyre: seven-a-side, hands-only, playe
 - `node --run probe:physics -- [--n 400]` (the flight resolver against the estimator, on a grid of shot and pass postures)
 - `node --run probe:motion -- [--games 3]` (the gait mix and the leap rate, read off the presentation snapshot)
 - `node --run probe:catching -- [--games 20]` (completion, drops, break-ups, bobbles, one-handed and aerial loose catches, off the event stream)
+- `node --run probe:offball -- [--games 6] [--from k] [--json]` (what the six without the ball do: safe throws open, breaks and what came of them, looks and points by slot)
 - `node --run gm -- help` / `node --run gm -- new league.json --seed x --team t01 [--engine quick] [--moon | --gravity 1.62] [--spout-elevation 0] [--spout-speed 1.5] [--rotation-rpm 1.0]` / `node --run gm -- advance league.json season` / `node --run gm -- repl league.json` (the GM driver; `tests/gmCli.test.ts`)
 
 ## Invariants (load-bearing)

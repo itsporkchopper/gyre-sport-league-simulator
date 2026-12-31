@@ -15,6 +15,7 @@ import { offsetFromHeading } from "../geometry/angles";
 import { orUsage, parseFlags, UsageError } from "../cli/args";
 import { createEventSink } from "../engine/events";
 import { DT } from "../engine/positional/constants";
+import { laneBlocker, releaseContest } from "../engine/positional/contest";
 import { MatchLoop } from "../engine/positional/loop";
 import { passProbabilities } from "../engine/positional/actions/pass";
 import { shotProbabilities } from "../engine/positional/actions/shot";
@@ -90,7 +91,7 @@ const fly = (s: MatchState, loop: Resolver, until = 4): void => {
 };
 
 /** One shot posture: the shooter on the heading + offset, the Warden `gap` off the shot line in the Ring. */
-export const probeShots = (cell: { distanceM: number; offsetDeg: number; wardenGapDeg: number; warden: boolean }, n: number, seed: string): ShotCell => {
+export const probeShots = (cell: { distanceM: number; offsetDeg: number; wardenGapDeg: number; warden: boolean; markerM?: number }, n: number, seed: string): ShotCell => {
 	let scores = 0;
 	let blocks = 0;
 	let estScore = 0;
@@ -104,6 +105,8 @@ export const probeShots = (cell: { distanceM: number; offsetDeg: number; wardenG
 		place(shooter, cell.distanceM, cell.offsetDeg);
 		const w = cell.warden ? wardenOf(s, "away") : null;
 		if (w) place(w, RING_R, cell.offsetDeg + cell.wardenGapDeg);
+		// A marker goal side of the shooter, this far off him.
+		if (cell.markerM !== undefined) place(s.players.get(s.teams.away.slots.S1!)!, cell.distanceM - cell.markerM, cell.offsetDeg);
 		const sink = createEventSink();
 		const loop = new MatchLoop(s, { sink, rng: new Rng(`${seed}:${i}`) }, "probe") as unknown as Resolver;
 		loop.hold(shooter);
@@ -116,11 +119,12 @@ export const probeShots = (cell: { distanceM: number; offsetDeg: number; wardenG
 					distanceM: cp.r,
 					offsetDeg: offsetFromHeading(cp.bearing, s.heading, s.dir),
 					warden: w ? { attrs: w.attrs, bearing: polarOf(w.pos).bearing, r: polarOf(w.pos).r, fatigue: w.fatigue, distM: dist(w.pos, shooter.pos) } : null,
-					otherBlocker: null,
+					otherBlocker: laneBlocker(s, shooter, shooter.pos),
 					shooterBearing: cp.bearing,
 					rotationDegPerSec: s.rs.rotationDegPerSec,
 				},
 				s.rs,
+				{ contest: releaseContest(s, shooter, shooter.pos) },
 			);
 			estScore = est.pScore;
 			estBlock = est.pBlockWarden;

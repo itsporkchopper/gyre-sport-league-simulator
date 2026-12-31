@@ -6,10 +6,11 @@ import { fixtureRequest } from "./fixtures/teams";
 import { snapshotOf } from "../src/engine/live";
 import { resolveRuleset } from "../src/engine/ruleset";
 import { ARRIVE_TOL, HELP_REACT_SEC, MARK_STANDOFF, STEP_LENGTH, STRIP_RANGE } from "../src/engine/positional/constants";
+import { releaseContest } from "../src/engine/positional/contest";
 import { refreshMarks } from "../src/engine/positional/marks";
 import { assignTargets, placeAt } from "../src/engine/positional/movement";
 import { createMatchState } from "../src/engine/positional/setup";
-import { player, vecOf, type MatchState, type PlayerLive } from "../src/engine/positional/state";
+import { dist, player, vecOf, type MatchState, type PlayerLive } from "../src/engine/positional/state";
 
 // The defensive vocabulary the presentation reads. Before it, `block` was the only
 // defensive word in a snapshot: a marker holding his stance, the Pivot closing the
@@ -98,6 +99,8 @@ describe("a defender's duty is recorded where his target is decided", () => {
 		const warden = slotOf(state, "home", "W");
 		assignTargets(state);
 		expect(warden.duty).toEqual({ kind: "warden", on: carrier.id });
+		// The opposing Warden is round the far side of the Ring: no man of his to mind.
+		placeAt(slotOf(state, "away", "W"), 2.25, 180);
 		placeAt(carrier, 8, 120);
 		assignTargets(state);
 		expect(warden.duty, "resting, the axis is still his").toEqual({ kind: "warden", on: carrier.id });
@@ -222,6 +225,7 @@ describe("the snapshot names the defence", () => {
 		expect(set.engage!.weight).toBeCloseTo(1, 6);
 		expect(set.engage!.at).toEqual({ x: carrier.pos.x, y: carrier.pos.y });
 		// The carrier well off the axis: the Warden rests, and stands like anyone standing.
+		placeAt(slotOf(state, "away", "W"), 2.25, 180);
 		placeAt(carrier, 8, 100);
 		assignTargets(state);
 		const resting = actor(state, warden);
@@ -282,5 +286,170 @@ describe("the defence sets up over the first beat of a possession", () => {
 		expect(rising.action).toBe("mark");
 		expect(rising.engage!.weight).toBeGreaterThan(0);
 		expect(rising.engage!.weight).toBeLessThan(1);
+	});
+});
+
+describe("defensive choices hold across a threshold", () => {
+	// Each of these was a threshold read fresh every tick, so a carrier standing on it
+	// flipped the choice at the sim rate and the body under it turned round each time.
+	const closing = (state: MatchState): string[] =>
+		["P1", "P2"].filter((s) => slotOf(state, "home", s as "P1" | "P2").duty?.kind === "close");
+
+	it("the Pivot closing a carrier level between both keeps him while he sways", () => {
+		const state = scene();
+		const carrier = slotOf(state, "away", "R");
+		placeAt(carrier, rs.cinderRadiusM + 1, 0);
+		hold(state, carrier);
+		const c = { ...carrier.pos };
+		const p1 = slotOf(state, "home", "P1");
+		const p2 = slotOf(state, "home", "P2");
+		p1.pos = { x: c.x - 1.5, y: c.y - 0.3 };
+		p2.pos = { x: c.x + 1.5, y: c.y - 0.3 };
+		let swaps = 0;
+		let last: string | null = null;
+		for (let i = 0; i < 40; i++) {
+			carrier.pos = { x: c.x + (i % 2 === 0 ? 0.1 : -0.1), y: c.y };
+			state.t += 0.02;
+			assignTargets(state);
+			const now = closing(state);
+			expect(now.length).toBe(1);
+			if (last !== null && now[0] !== last) swaps += 1;
+			last = now[0]!;
+		}
+		expect(swaps).toBe(0);
+	});
+
+	it("the other Pivot still takes the carrier over once he is clearly nearer", () => {
+		const state = scene();
+		const carrier = slotOf(state, "away", "R");
+		placeAt(carrier, rs.cinderRadiusM + 1, 0);
+		hold(state, carrier);
+		const c = { ...carrier.pos };
+		const p1 = slotOf(state, "home", "P1");
+		const p2 = slotOf(state, "home", "P2");
+		p1.pos = { x: c.x - 1.5, y: c.y - 0.3 };
+		p2.pos = { x: c.x + 1.5, y: c.y - 0.3 };
+		carrier.pos = { x: c.x - 0.1, y: c.y };
+		assignTargets(state);
+		expect(closing(state)).toEqual(["P1"]);
+		carrier.pos = { x: c.x + 0.6, y: c.y };
+		state.t += 0.02;
+		assignTargets(state);
+		expect(closing(state)).toEqual(["P2"]);
+	});
+
+	it("an opponent's pass in the air is played where it is going, not dropped for the flight", () => {
+		// Before, the Warden and the closing Pivot played the carrier only while he held
+		// the ball: every pass sent them back to the formation for its flight and the
+		// catch brought them straight back, two turns of the body per pass.
+		const state = scene();
+		const passer = slotOf(state, "away", "S1");
+		const receiver = slotOf(state, "away", "R");
+		placeAt(passer, rs.cinderRadiusM + 2, 300);
+		placeAt(receiver, rs.cinderRadiusM + 1, 0);
+		hold(state, passer);
+		const p1 = slotOf(state, "home", "P1");
+		const p2 = slotOf(state, "home", "P2");
+		placeAt(p1, rs.cinderRadiusM + 0.5, 10);
+		placeAt(p2, rs.cinderRadiusM + 0.5, 200);
+		// Where the ball would come down if nobody caught it: metres past him, which is where they used to run.
+		const lands = { x: receiver.pos.x * 1.5, y: receiver.pos.y * 1.5 };
+		state.ball = { kind: "flight", by: passer.id, side: "away", purpose: "pass", from: { ...passer.pos }, to: lands, releaseT: state.t, arriveT: state.t + 0.8,
+			intended: receiver.id, copingBearing: null, resolution: { kind: "pass", receiver: receiver.id, distanceM: 6 } };
+		assignTargets(state);
+		// On the tick it leaves the hand nobody has read it yet.
+		expect(slotOf(state, "home", "W").duty).toEqual({ kind: "warden", on: passer.id });
+		state.t += 0.6;
+		assignTargets(state);
+		expect(closing(state)).toEqual(["P1"]);
+		expect(p1.duty).toEqual({ kind: "close", on: receiver.id });
+		expect(dist(p1.target!, receiver.pos)).toBeLessThan(MARK_STANDOFF + 0.2);
+		expect(slotOf(state, "home", "W").duty).toEqual({ kind: "warden", on: receiver.id });
+	});
+
+	it("an orbiting Warden does not rest on the line he woke at", () => {
+		const state = scene();
+		const carrier = slotOf(state, "away", "R");
+		const w = slotOf(state, "home", "W");
+		placeAt(carrier, 10, bearingFromOffset(0, 1, 65));
+		hold(state, carrier);
+		assignTargets(state);
+		expect(w.target).not.toBeNull();
+		let rests = 0;
+		for (let i = 0; i < 20; i++) {
+			placeAt(carrier, 10, bearingFromOffset(0, 1, i % 2 === 0 ? 72 : 68));
+			state.t += 0.02;
+			assignTargets(state);
+			if (w.target === null) rests += 1;
+		}
+		expect(rests).toBe(0);
+		placeAt(slotOf(state, "away", "W"), 2.25, 180);
+		placeAt(carrier, 10, bearingFromOffset(0, 1, 120));
+		assignTargets(state);
+		expect(w.target).toBeNull();
+	});
+});
+
+describe("the defence guards the men who can score", () => {
+	it("a wide ball does not leave the opposing Warden alone in front of the Window", () => {
+		const state = scene();
+		const carrier = slotOf(state, "away", "R");
+		placeAt(carrier, 10, 120);
+		hold(state, carrier);
+		const rival = slotOf(state, "away", "W");
+		placeAt(rival, 2.25, bearingFromOffset(0, 1, 12));
+		const w = slotOf(state, "home", "W");
+		placeAt(w, 2, bearingFromOffset(0, 1, -40));
+		w.target = null;
+		assignTargets(state);
+		expect(w.duty).toEqual({ kind: "warden", on: rival.id });
+		expect(dist(w.target!, rival.pos)).toBeLessThan(0.6);
+	});
+
+	it("a marker stays with his man when his man gets the ball", () => {
+		const state = scene();
+		refreshMarks(state, "home");
+		const marker = slotOf(state, "home", "S1");
+		const man = player(state, state.teams.home.marks.S1!);
+		placeAt(man, 10, 20);
+		placeAt(marker, 8, 20);
+		hold(state, man);
+		assignTargets(state);
+		expect(marker.duty).toEqual({ kind: "close", on: man.id });
+		expect(dist(marker.target!, man.pos)).toBeLessThan(2);
+	});
+
+	it("the Pivot with nobody to close stands in the lane to the opposing Warden", () => {
+		const state = scene();
+		const carrier = slotOf(state, "away", "S1");
+		placeAt(carrier, 11, 40);
+		hold(state, carrier);
+		const rival = slotOf(state, "away", "W");
+		placeAt(rival, 2.25, 0);
+		assignTargets(state);
+		const denier = (["P1", "P2"] as const).map((s) => slotOf(state, "home", s)).find((p) => p.duty?.on === rival.id);
+		expect(denier).toBeDefined();
+		const t = denier!.target!;
+		// On the line from the ball to the Warden, near the Warden's end of it.
+		expect(dist(t, rival.pos) + dist(t, carrier.pos)).toBeLessThan(dist(rival.pos, carrier.pos) + 0.3);
+		expect(dist(t, rival.pos)).toBeLessThan(dist(t, carrier.pos));
+	});
+
+	it("a contested release scatters more, and only from a man between the shooter and the Window", () => {
+		const state = scene();
+		const shooter = slotOf(state, "away", "S1");
+		placeAt(shooter, 9, 0);
+		for (const id of state.teams.home.onPitch) placeAt(player(state, id), 16, 180);
+		const d = slotOf(state, "home", "S1");
+		expect(releaseContest(state, shooter, shooter.pos)).toBe(0);
+		placeAt(d, 8, 0);
+		const front = releaseContest(state, shooter, shooter.pos);
+		expect(front).toBeGreaterThan(0.6);
+		placeAt(d, 10, 0);
+		expect(releaseContest(state, shooter, shooter.pos)).toBe(0);
+		placeAt(d, 5, 0);
+		expect(releaseContest(state, shooter, shooter.pos)).toBe(0);
+		// Given the time to get there he is a contest again.
+		expect(releaseContest(state, shooter, shooter.pos, 2)).toBeGreaterThan(0.5);
 	});
 });

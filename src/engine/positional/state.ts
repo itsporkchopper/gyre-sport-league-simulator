@@ -8,6 +8,7 @@
  * fatigue reaches the resolvers only through multipliers.
  */
 
+import type { Run } from "./runs";
 import type { GyreAttributes } from "../../attributes/derive";
 import { hypot, toPolar, toVec, type Polar, type RotationDir, type Vec2 } from "../../geometry/angles";
 import { emptyZoneSeconds } from "../../geometry/zones";
@@ -150,6 +151,11 @@ export interface TeamLive {
 	marks: Partial<Record<SlotId, string>>;
 	/** When the carrier's man was first seen beaten this possession, or -1: help fires after a beat. */
 	helpSinceT: number;
+	/** Who is on the move off the ball and why (runs.ts), and when the side next looks. */
+	runs: Run[];
+	runNextT: number;
+	/** The Pivot closing the carrier last tick, or null: the other takes it over only when clearly nearer (CLOSE_SWAP_M). */
+	closerId: string | null;
 	/** The opponent's slot the coach wants attacked through (the game plan's exploit), if any. */
 	exploitSlot: SlotId | null;
 	/** Where the possession stands against the accordion spot: setting up, in its window, or past it. */

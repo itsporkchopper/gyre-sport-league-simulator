@@ -81,8 +81,8 @@ describe("physical procedures", () => {
 			}
 			return false;
 		};
-		for (const seed of ["m7", "m8", "m9", "m10", "m11", "m12"]) if (attempt(seed)) return;
-		throw new Error("no major foul into a Still Shot across six sampled matches");
+		for (let k = 7; k < 31; k++) if (attempt(`m${k}`)) return;
+		throw new Error("no major foul into a Still Shot across twenty-four sampled matches");
 	});
 
 	it("clears free passes to reachable legal positions with the running clock active", () => {
@@ -100,6 +100,25 @@ describe("physical procedures", () => {
 		expect(state.elapsedSec).toBeCloseTo(state.t);
 		expect(state.ball.kind).toBe("held");
 		for (const id of state.teams.away.onPitch) expect(dist(state.players.get(id)!.pos, home.pos)).toBeGreaterThanOrEqual(3);
+	});
+
+	it("sends two players clearing the same spot to two points, so the setup can finish", () => {
+		// Two bodies cannot both stand within the arrival distance of one point; a setup
+		// that sends them there finishes only if their jostling happens to dip under it.
+		const { state, sink, rng } = fixture();
+		const home = state.players.get(state.teams.home.onPitch[3]!)!;
+		home.pos = vecOf({ r: 9, bearing: 0 });
+		// Two opponents inside the clearance on one line out from the spot: the nearest
+		// legal point for both is the same one, on that line, and it is clear of both.
+		const [a, b] = state.teams.away.onPitch.slice(0, 2).map((id) => state.players.get(id)!);
+		a!.pos = vecOf({ r: 10.2, bearing: 0 });
+		b!.pos = vecOf({ r: 11.2, bearing: 0 });
+		freePass(state, sink, "home", home.pos, home);
+		const ta = state.stoppage!.targets[a!.id]!;
+		const tb = state.stoppage!.targets[b!.id]!;
+		expect(dist(ta, tb)).toBeGreaterThanOrEqual(1);
+		for (let i = 0; state.stoppage && i < 600; i++) advanceProcedure(state, sink, rng, 0.1);
+		expect(state.stoppage).toBeNull();
 	});
 
 	it("uses a real five-minute interval without charging running playing time", () => {

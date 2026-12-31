@@ -84,12 +84,19 @@ export interface Runner {
 	pos: Vec2;
 	vmax: number;
 	reach: Reach;
+	/** How he is moving now, how hard he can push, and when now is. Absent, he is a point that moves at vmax in any direction from `reactAt`. */
+	motion?: { vel: Vec2; amax: number; now: number };
 }
 
 /**
  * The earliest point of the flight the runner can reach before the ball,
  * starting to move at `reactAt`, or null. Sampled at the simulation step
  * along each segment, so the answer is a point the loop will actually see.
+ *
+ * With `motion` he keeps the pace he has and can only bend it: the point must be
+ * within what his push makes of the distance off his present line. Without it a man
+ * at a run was sent back for a ball he had already run past, and throws to moving men
+ * priced at 95% came off 80% of the time.
  */
 export const interceptPoint = (segments: readonly BallTrajectorySegment[], runner: Runner, reactAt: number): { pos: Vec2; t: number } | null => {
 	for (const seg of segments) {
@@ -100,7 +107,13 @@ export const interceptPoint = (segments: readonly BallTrajectorySegment[], runne
 			if (heightAt(seg, at) > runner.reach.heightM) continue;
 			const p = posAt(seg, at);
 			const travel = Math.max(0, hypot(p.x - runner.pos.x, p.y - runner.pos.y) - runner.reach.radiusM);
-			if (reactAt + travel / Math.max(1e-6, runner.vmax) <= at + 1e-9) return { pos: p, t: at };
+			const m = runner.motion;
+			if (m) {
+				const left = at - Math.max(m.now, reactAt);
+				if (left < -1e-9 || travel > runner.vmax * left + 1e-9) continue;
+				const off = hypot(p.x - runner.pos.x - m.vel.x * left, p.y - runner.pos.y - m.vel.y * left) - runner.reach.radiusM;
+				if (off <= 0.5 * m.amax * left * left + 1e-9) return { pos: p, t: at };
+			} else if (reactAt + travel / Math.max(1e-6, runner.vmax) <= at + 1e-9) return { pos: p, t: at };
 			if (at >= seg.endT) break;
 		}
 	}

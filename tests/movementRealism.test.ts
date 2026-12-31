@@ -321,4 +321,48 @@ describe("physical player movement", () => {
 			expect(dist(before, p!.vel)).toBeLessThanOrEqual(limit + 1e-9);
 		}
 	});
+
+	it("a body held off its point by a neighbour settles beside it instead of hunting the tolerance edge", () => {
+		// Two athletes whose points sit inside each other's yielding range. Before the
+		// arrival was continuous the wanted speed stepped from nothing to a jog at the
+		// tolerance edge, so the push held one exactly on the edge and every tick that
+		// crossed it lurched him back in: a jolt every half second, for as long as the
+		// pair stood there. On a floor where the points drift it is a reversal.
+		const { s, ps: [a, b] } = scene(2);
+		a!.pos = { x: 0.3, y: 9 }; a!.target = { x: 0, y: 9 };
+		b!.pos = { x: 1.0, y: 9 }; b!.target = { x: 0.7, y: 9 };
+		// A body standing on its point that lurches into motion in one tick is the step at the edge.
+		let jolts = 0;
+		const was = new Map<string, number>();
+		for (let i = 0; i < 250; i++) {
+			integrateMovement(s, 0.02);
+			for (const p of [a!, b!]) {
+				const sp = Math.hypot(p.vel.x, p.vel.y);
+				if (i >= 100 && (was.get(p.id) ?? 1) < 0.03 && sp > 0.08) jolts += 1;
+				was.set(p.id, sp);
+			}
+		}
+		expect(jolts).toBe(0);
+		for (const p of [a!, b!]) expect(Math.hypot(p.vel.x, p.vel.y)).toBeLessThan(0.03);
+		for (const p of [a!, b!]) expect(dist(p.pos, p.target!)).toBeLessThan(0.6);
+	});
+
+	it("a point drifting at the Keep's rotation is walked with, not chased in surges", () => {
+		// A formation point on the arc moves at the rotation (6 deg/s at 8 m is 0.84 m/s).
+		// A wanted speed that is zero inside the tolerance and a jog outside it can only
+		// follow that by stopping and lunging; a continuous one walks.
+		const { s, ps: [a] } = scene(1);
+		const at = (t: number) => vecOf({ r: 8.5, bearing: 6 * t });
+		a!.pos = at(0);
+		const speeds: number[] = [];
+		for (let i = 0; i < 400; i++) {
+			const t = i * 0.02;
+			a!.target = at(t);
+			integrateMovement(s, 0.02);
+			if (t > 3) speeds.push(Math.hypot(a!.vel.x, a!.vel.y));
+		}
+		const rotation = (6 * Math.PI / 180) * 8.5;
+		expect(Math.min(...speeds)).toBeGreaterThan(rotation * 0.7);
+		expect(Math.max(...speeds)).toBeLessThan(rotation * 1.3);
+	});
 });

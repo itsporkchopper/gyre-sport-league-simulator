@@ -119,8 +119,11 @@ describe("match film", () => {
 
 	it("records a complete match independently of playback and associates events with elapsed time", () => {
 		const request = fixtureRequest("recorded", { ruleset: { turnSeconds: 5, suddenTurnMaxSeconds: 3 } });
-		const film = createMatchFilm(request, new Rng("recorded"));
-		expect(film.result).toEqual(gyreEngine.simulate(request, new Rng("recorded")));
+		// The test wants every phase on film, and only a match level after its Turns has a shootout: walk seeds until one is.
+		const seed = Array.from({ length: 20 }, (_, i) => `recorded:${i}`).find((k) => gyreEngine.simulate(request, new Rng(k)).method === "shootout");
+		if (!seed) throw new Error("no shootout across twenty sampled matches");
+		const film = createMatchFilm(request, new Rng(seed));
+		expect(film.result).toEqual(gyreEngine.simulate(request, new Rng(seed)));
 		expect(film.frames.length).toBeGreaterThan(30);
 		expect(film.frames.at(-1)!.phase).toBe("finished");
 		expect(film.frames.some((f) => f.phase === "interval")).toBe(true);

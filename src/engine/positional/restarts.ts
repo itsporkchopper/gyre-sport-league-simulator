@@ -100,7 +100,15 @@ export const nearestOf = (state: MatchState, side: Side, at: Vec2, except: strin
 	return best;
 };
 
-const clearanceTarget = (state: MatchState, p: PlayerLive, spot: Vec2, clearance: number): Vec2 => {
+/**
+ * A point `clearance` from the spot for `p` to stand on. It used to avoid where the
+ * others stood but not where they had already been sent, so two players clearing the
+ * same spot could be given the same point. Two bodies cannot both stand within
+ * SETUP_ARRIVAL_M of one point (their discs are BODY_DIAMETER_M wide), so the setup
+ * only ever finished when the jostling happened to dip both under it; a restart that
+ * waits for that can wait the whole Turn.
+ */
+const clearanceTarget = (state: MatchState, p: PlayerLive, spot: Vec2, clearance: number, taken: Record<string, Vec2>): Vec2 => {
 	let best = p.pos;
 	let bestDistance = Infinity;
 	for (let i = 0; i < 72; i++) {
@@ -109,6 +117,7 @@ const clearanceTarget = (state: MatchState, p: PlayerLive, spot: Vec2, clearance
 		const r = radiusOf(candidate);
 		if (r < state.rs.cinderRadiusM + 0.5 || r > state.rs.pitchRadiusM - 0.5) continue;
 		if ([...state.players.values()].some((o) => o.onPitch && o.id !== p.id && dist(o.pos, candidate) < 1)) continue;
+		if (Object.entries(taken).some(([id, t]) => id !== p.id && dist(t, candidate) < 1)) continue;
 		const d = dist(p.pos, candidate);
 		if (d < bestDistance) { best = candidate; bestDistance = d; }
 	}
@@ -132,7 +141,7 @@ export const freePass = (state: MatchState, sink: EventSink, side: Side, at: Vec
 		const d = dist(o.pos, spot);
 		const clearance = o.side === side ? 1 : FREE_PASS_CLEARANCE;
 		if (d < clearance + SETUP_ARRIVAL_M) {
-			targets[o.id] = clearanceTarget(state, o, spot, clearance);
+			targets[o.id] = clearanceTarget(state, o, spot, clearance, targets);
 		}
 	}
 	const before = sampleBall(state);
@@ -206,7 +215,7 @@ export const advanceProcedure = (state: MatchState, sink: EventSink, rng: Rng, d
 	if (procedure.kind === "freePass" && procedure.ballTo) {
 		for (const p of onPitchPlayers(state, otherSide(procedure.side!))) {
 			if (!procedure.targets[p.id] && dist(p.pos, procedure.ballTo) < FREE_PASS_CLEARANCE + SETUP_ARRIVAL_M * 2) {
-				procedure.targets[p.id] = clearanceTarget(state, p, procedure.ballTo, FREE_PASS_CLEARANCE);
+				procedure.targets[p.id] = clearanceTarget(state, p, procedure.ballTo, FREE_PASS_CLEARANCE, procedure.targets);
 			}
 		}
 	}

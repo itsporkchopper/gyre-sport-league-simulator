@@ -188,8 +188,10 @@ export const LIVENESS: Readonly<Record<LivenessKey, { band: Band; source: string
 	// before the marking layer made the gate live. Loose balls are the wider
 	// gate: the flight resolver legitimately took them from ~120 to ~190 when a
 	// missed shot started rebounding, so this bounds drift, not design.
-	"loose balls": { band: [140, 250], source: "liveness: measured 191.2 at n=200, 2026-09-07; TDD 3.4" },
-	releases: { band: [1, 30], source: "liveness: measured 13.5 at n=200, 2026-09-07; the unpriced hatch ran at 50.7 and fails this; TDD 3.4" },
+	"loose balls": { band: [80, 200], source: "liveness: measured 126.2 at n=200, 2026-12-24, down from 191.2 when carriers stopped throwing up poor shots (94 attempts a match to 60) and poor passes; TDD 3.4" },
+	// Re-centred 2026-12-24: a release gives the ball away 36% of the time and is now priced at that, so it is the
+	// way out of a dying possession (1.0 a match) and not a habit. The lower bound still says the law is alive.
+	releases: { band: [0.3, 30], source: "liveness: measured 1.0 at n=300, 2026-12-24, down from 13.5; the unpriced hatch ran at 50.7 and fails this; TDD 3.4" },
 	"wall passes": { band: [8, 80], source: "liveness: measured 54.6 on the variable-dt loop and 55.3 at the fixed step, 400 matches, 2026-09-06 (an earlier 25.7 predates the AI 2 revision); TDD 3.3 the coping rebound" },
 };
 

@@ -34,6 +34,7 @@ import {
 	CATCH_STRETCH,
 	CATCH_STRIDE_SPEED,
 	CATCH_TWO_HAND,
+	CONTEST_SPREAD,
 	HAND_LATE_SD,
 	HAND_SD,
 	HAND_SD_SWING,
@@ -84,10 +85,10 @@ type Attrs = Pick<GyreAttributes, "shotAccuracy" | "shotRange" | "jabShot" | "lo
 export const comfortableRange = (attrs: Pick<GyreAttributes, "shotRange">): number => RANGE_BASE + RANGE_GAIN * (attrs.shotRange / 100);
 
 /** The release spread of a shot from `distanceM`; night form and clutch composure tighten it as they did the old aim sd. */
-export const shotError = (attrs: Attrs, fatigue: number, distanceM: number, ctx: { nightForm: number; clutchAdj: number }): LaunchError => {
+export const shotError = (attrs: Attrs, fatigue: number, distanceM: number, ctx: { nightForm: number; clutchAdj: number; contest?: number }): LaunchError => {
 	const fx = fatigueEffects(fatigue);
 	const beyond = Math.max(0, distanceM - comfortableRange(attrs));
-	const form = Math.max(0.5, 1 - ctx.nightForm - ctx.clutchAdj);
+	const form = Math.max(0.5, 1 - ctx.nightForm - ctx.clutchAdj) * (1 + CONTEST_SPREAD * (ctx.contest ?? 0));
 	const vertical = distanceM <= 6 ? attrs.jabShot : attrs.lobShot;
 	const verticalCentre = distanceM <= 6 ? centerOf("jabShot") : centerOf("lobShot");
 	return {

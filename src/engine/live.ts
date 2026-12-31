@@ -128,9 +128,10 @@ const DUTY_RISE_SEC = 0.3;
  * when it stops -- where the speed threshold they replace changed twice a stride and
  * meant nothing either time.
  *
- * A stride past the tolerance the integrator stops inside (ARRIVE_TOL): nearer than
- * this he is on his point, and shuffling along the arc under the Keep's rotation is not
- * a break.
+ * A stride past the arrival tolerance (ARRIVE_TOL): nearer than this he is on his
+ * point, and walking along the arc under the Keep's rotation is not a break. The
+ * integrator tracks a drifting point ARRIVE_SETTLE_M + speed * ARRIVE_EASE_SEC behind
+ * it, well inside this at any walk.
  */
 const BREAK_M = ARRIVE_TOL + STEP_LENGTH;
 /** Daylight past the stand-off before a marker whose man is breaking, and losing ground to

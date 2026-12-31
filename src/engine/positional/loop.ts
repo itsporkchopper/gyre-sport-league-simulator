@@ -68,9 +68,7 @@ import {
 	PASS_VERGE_BAND,
 	LEAD_COMP,
 	LEAD_COMP_SWING,
-	REACT_BASE,
 	REACT_BLOCK_OTHER,
-	REACT_GAIN,
 	RELEASE_STEAL_P,
 	REORGANISE_LEAD_SEC,
 	REORGANISE_POSSESSIONS,
@@ -84,16 +82,17 @@ import {
 	WALL_TANGENT,
 	WARDEN_SET_RANGE,
 } from "./constants";
-import { contestFoulP, groundContest, stripHazard } from "./contest";
+import { contestFoulP, groundContest, laneBlocker, releaseContest, stripHazard } from "./contest";
 import { exclusionLength, recordFoul, removeFromPitch, rulingContext } from "./fouls";
 import { markerOf, refreshMarks } from "./marks";
-import { assignTargets, integrateMovement, placeAt, startGateTransition } from "./movement";
+import { assignTargets, foresee, integrateMovement, placeAt, startGateTransition } from "./movement";
 import { observePossessionEnd, observeTick, observeTurnEnd } from "./observe";
 import { carrierPlay, type CarrierPlay } from "./play";
 import { advanceProcedure, finishStillShot, freePass, nearestOf, reenter, spin, startInterval, stillShot, stillShooter } from "./restarts";
 import { TURN_INTERVAL_SEC } from "./procedureConstants";
 import { rosterTick, shootoutNominees } from "./roster";
 import { decide, type Decision } from "./select";
+import { breaking, reactionSec } from "./values";
 import {
 	carrier,
 	dist,
@@ -143,8 +142,6 @@ const syncSink = (state: MatchState, sink: EventSink): void => {
 	sink.heading = state.heading;
 	sink.score = [state.score[0], state.score[1]];
 };
-
-const reactionSec = (p: PlayerLive): number => Math.max(0.15, REACT_BASE - REACT_GAIN * (p.attrs.decision / 100));
 
 /** Mean possession length used to turn clock into possessions, s (a first-turn prior; the fold measures the truth). */
 export const POSSESSION_SEC_PRIOR = 24;
@@ -313,6 +310,11 @@ export class MatchLoop {
 		// Benches change between Turns 1 and 2 only (1.3).
 		s.teams.home.gateBearing = turn === 1 ? 0 : 180;
 		s.teams.away.gateBearing = turn === 1 ? 180 : 0;
+		// The bench goes with its gate: whoever is off walks across in the interval rather than round the coping when called.
+		for (const p of s.players.values()) {
+			const gate = s.teams[p.side].gateBearing;
+			if (!p.onPitch && !p.transition && Math.abs(signedDelta(polarOf(p.pos).bearing, gate)) > 90) placeAt(p, radiusOf(p.pos), gate);
+		}
 		for (const side of ["home", "away"] as const) {
 			const team = s.teams[side];
 			team.nextSubCheckT = s.t + 30;
@@ -771,7 +773,7 @@ export class MatchLoop {
 		if (wall) wall = { ...wall, point: vecOf({ r: s.rs.pitchRadiusM - BALL_RADIUS, bearing: wall.bearing }) };
 		const legs = wall ? wall.legs : null;
 		const flightGuess = legs ? legs[0] / PASS_SPEED + legs[1] / (PASS_SPEED * BALL_COR) : dist(c.pos, to.pos) / PASS_SPEED;
-		let target = { x: to.pos.x + to.vel.x * flightGuess, y: to.pos.y + to.vel.y * flightGuess };
+		let target = foresee(s, to, flightGuess);
 		const targetRadius = radiusOf(target);
 		if (targetRadius > s.rs.pitchRadiusM - 0.6) target = vecOf({ r: s.rs.pitchRadiusM - 0.6, bearing: polarOf(target).bearing });
 		const distanceM = legs ? legs[0] + legs[1] : dist(c.pos, target);
@@ -819,19 +821,8 @@ export class MatchLoop {
 		const cp = polarOf(c.pos);
 		const offset = offsetFromHeading(cp.bearing, s.heading, s.dir);
 		const w = wardenOf(s, otherSide(c.side));
-		// Nearest other defender to the shot line within range of the shooter (for the price the telemetry records).
-		let other: { attrs: PlayerLive["attrs"]; perpM: number; id: string } | null = null;
-		const ux = -c.pos.x / Math.max(1e-6, cp.r);
-		const uy = -c.pos.y / Math.max(1e-6, cp.r);
-		for (const d of onPitchPlayers(s, otherSide(c.side))) {
-			if (d.isWarden) continue;
-			const px = d.pos.x - c.pos.x;
-			const py = d.pos.y - c.pos.y;
-			const along = px * ux + py * uy;
-			if (along < 0 || along > 2.5) continue;
-			const perp = Math.abs(px * uy - py * ux);
-			if (perp <= BLOCK_OTHER_RANGE && (!other || perp < other.perpM)) other = { attrs: d.attrs, perpM: perp, id: d.id };
-		}
+		const other = laneBlocker(s, c, c.pos);
+		const contest = releaseContest(s, c, c.pos);
 		const team = s.teams[c.side];
 		const clutch = isClutch(s, CLUTCH_SECONDS, CLUTCH_MARGIN) ? CLUTCH_SWING * 0.2 * z50(c.attrs.composure, centerOf("composure")) : 0;
 		const nightForm = nightFormOf(team.nightForm, c.id);
@@ -847,7 +838,7 @@ export class MatchLoop {
 				rotationDegPerSec: s.keepStopped ? 0 : s.rs.rotationDegPerSec,
 			},
 			s.rs,
-			{ nightForm, clutchAdj: clutch },
+			{ nightForm, clutchAdj: clutch, contest },
 		);
 		const wardenOnAxis = !!w && Math.abs(signedDelta(polarOf(w.pos).bearing, s.heading)) <= 15 && probs.wardenInReach;
 		if (w && wardenOnAxis) w.line.wardenOnAxisShotsFaced += 1;
@@ -859,7 +850,7 @@ export class MatchLoop {
 		const compensation = LEAD_COMP + LEAD_COMP_SWING * z50(c.attrs.windowTiming, centerOf("windowTiming"));
 		const aimHeading = s.keepStopped ? s.heading : s.heading + s.omega * flightSec * compensation;
 		const aim = windowPoint(aimHeading, s.rs.throatDepthM / 2);
-		const err = shotError(c.attrs, c.fatigue, cp.r, { nightForm, clutchAdj: clutch });
+		const err = shotError(c.attrs, c.fatigue, cp.r, { nightForm, clutchAdj: clutch, contest });
 		const ideal = solveLaunch(c.pos, HAND_HEIGHT, aim, WINDOW_SILL_M + WINDOW_HEIGHT_M / 2, speed, s.rs.gravityMps2) ?? flatThrow(c.pos, aim, speed);
 		const v = perturbLaunch(ideal, { yaw: this.rng.gauss(0, err.yawSd), pitch: this.rng.gauss(0, err.pitchSd), speedFrac: this.rng.gauss(0, err.speedSdFrac) });
 		const toFloor = timeToHeight(HAND_HEIGHT, v.z, BALL_RADIUS, s.rs.gravityMps2) ?? 0.5;
@@ -1262,7 +1253,7 @@ export class MatchLoop {
 		const durationSec = (caught?.grade === "bobble" ? CATCH_BOBBLE_GATHER : BALL_GATHER_SECONDS) + (caught ? CATCH_STRETCH_GATHER * caught.extension : 0);
 		s.ball = { kind: "held", by: p.id, heldSinceT: s.t, steps: 0, releaseUsed: false, actionEndT: null, action: null,
 			...(contact.pos ? { gather: { from: contact.pos, height: contact.height, startedT: s.t, durationSec, ...(caught ? { catch: caught } : {}) } } : {}) };
-		p.reactUntilT = s.t + Math.max(durationSec, reactionSec(p));
+		p.reactUntilT = s.t + Math.max(durationSec, reactionSec(p, breaking(s, p)));
 		p.mode = "formation";
 		p.target = null;
 		if (s.possession.side !== p.side) this.startPossession(p.side);
@@ -1312,7 +1303,11 @@ export class MatchLoop {
 		refreshMarks(s, side);
 		refreshMarks(s, otherSide(side));
 		team.helpSinceT = -1;
+		team.runs = [];
+		opp.runs = [];
 		opp.helpSinceT = -1;
+		team.closerId = null;
+		opp.closerId = null;
 	}
 
 	/**

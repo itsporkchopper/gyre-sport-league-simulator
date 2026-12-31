@@ -18,7 +18,7 @@ import { catchQuality, interceptQuality, laneHandSd, laneReactionSec, passError 
 import { solveWallAim } from "../../physics/launch";
 import { reachOf } from "../../physics/reach";
 import { HAND_HEIGHT } from "../ballMotion";
-import { BALL_GRAVITY, FINGER_R, HAND_SPEED, HAND_UP_M, PALM_R, PASS_SPEED, WALL_TANGENT } from "../constants";
+import { BALL_GRAVITY, FINGER_R, HAND_SPEED, HAND_UP_M, PALM_R, PASS_SPEED, WALL_BOUNCE_P, WALL_TANGENT } from "../constants";
 import { vmaxOf } from "../movement";
 import type { PlayerLive, Vec2 } from "../state";
 import { hypot } from "../../../geometry/angles";
@@ -89,7 +89,8 @@ export const passProbabilities = (
 	const arriveZ = opts.wall ? (wallAim ? wallAim.arriveZ : 0) : HAND_HEIGHT;
 	const flightSec = wallAim ? wallAim.legSec[0] + wallAim.legSec[1] : opts.wall && opts.legs ? opts.legs[0] / PASS_SPEED + opts.legs[1] / (PASS_SPEED * BALL_COR) : d / PASS_SPEED;
 	const sigmaZ = Math.max(0.05, hypot(d * err.pitchSd, ((gravity * d * d) / (PASS_SPEED * PASS_SPEED)) * err.speedSdFrac));
-	const pZ = pBetween(0.3, reach.heightM, arriveZ, sigmaZ);
+	// A wall pass that meets the floor short of the receiver is not dead: it bounces on (`PASS_BOUNCES`) and is often still caught.
+	const pZ = Math.max(opts.wall ? WALL_BOUNCE_P : 0, pBetween(0.3, reach.heightM, arriveZ, sigmaZ));
 	// The catch itself, in the posture the passer expects: the ball at the hands (no
 	// extension), from the lane's direction against the receiver's run (blind), in the
 	// traffic that stands at the target now.

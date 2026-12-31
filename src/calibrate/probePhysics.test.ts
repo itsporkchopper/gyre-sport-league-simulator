@@ -41,16 +41,23 @@ describe("probe:physics", () => {
 		near(pass.pComplete, pass.estComplete);
 	});
 
-	it("the price overstates a shot the Warden can reach, by about the fingertip it ignores", () => {
-		// `shotProbabilities` subtracts the palm and not the tip, so it prices a
-		// contested shot high by roughly `pTip`: measured 21 points at 4 m and 7
-		// at 9 m on 2026-09-06. Asserted, not accepted: the fix is to carry the
-		// deflected flight into the lateral gate, and it re-opens the calibration.
+	it("the price tracks the physics on a shot the Warden can reach, fingertip and all", () => {
+		// Until 2026-12-24 the price subtracted the palm and not the tip and read 21
+		// points high at 4 m. A tipped ball is priced through the same two gates now,
+		// with the deflection added to the spread over the run that is left.
 		const jab = shot(4, true);
-		expect(jab.estScore - jab.pScore).toBeGreaterThan(0.1);
-		expect(jab.estScore - jab.pScore).toBeLessThan(0.32);
+		near(jab.pScore, jab.estScore);
 		const shelf = shot(9, true);
-		expect(shelf.estScore).toBeGreaterThan(shelf.pScore);
+		near(shelf.pScore, shelf.estScore);
+	});
+
+	it("a marker in the shooter's face costs the shot, and the price knows it", () => {
+		const cell = (markerM?: number) => probeShots({ distanceM: 9, offsetDeg: 0, wardenGapDeg: 0, warden: false, ...(markerM === undefined ? {} : { markerM }) }, 400, `pin:marked:${markerM}`);
+		const open = cell();
+		const marked = cell(1.1);
+		expect(marked.pScore).toBeLessThan(open.pScore - 0.05);
+		near(open.pScore, open.estScore);
+		near(marked.pScore, marked.estScore);
 	});
 
 	it("the grids cover the postures the design names", () => {

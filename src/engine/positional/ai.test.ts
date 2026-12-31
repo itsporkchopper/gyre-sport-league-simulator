@@ -8,15 +8,15 @@ import { createEventSink } from "../events";
 import { resolveRuleset } from "../ruleset";
 import { buildPlayCall } from "../../tactics/playbook";
 import { shotProbabilities } from "./actions/shot";
-import { HELP_REACT_SEC, MARK_STANDOFF, REACQUIRE_SEC } from "./constants";
+import { HELP_REACT_SEC, LOOK_KEEP, LOOK_STEP_SEC, MARK_STANDOFF, REACQUIRE_SEC } from "./constants";
 import { contestDamp } from "./contest";
 import { believedPosition, refreshMarks } from "./marks";
 import { assignTargets, placeAt } from "./movement";
 import { rosterTick } from "./roster";
-import { decide } from "./select";
+import { decide, type Decision } from "./select";
 import { createMatchState } from "./setup";
 import { player, polarOf, radiusOf, type MatchState, type PlayerLive } from "./state";
-import { locationValue, receiverValue } from "./values";
+import { ballValue, pScoreFrom, receiverValue, shotValue } from "./values";
 
 const rs = resolveRuleset(undefined);
 const flat = deriveAttributes(makeComposites(50));
@@ -91,6 +91,82 @@ describe("marking in the loop", () => {
 	});
 });
 
+describe("what the carrier does with a look", () => {
+	/** `n` decisions by the home S1 at `at`, the rest of his side parked in the empty half and the defence out of the play. */
+	const choices = (n: number, set: (state: MatchState, c: PlayerLive) => void): Decision[] => {
+		const out: Decision[] = [];
+		for (let i = 0; i < n; i++) {
+			const state = scene("look");
+			const c = slotOf(state, "home", "S1");
+			state.teams.home.onPitch.forEach((id, k) => placeAt(player(state, id), 11, 150 + k * 12));
+			state.teams.away.onPitch.forEach((id, k) => placeAt(player(state, id), 16, 100 + k * 25));
+			// The defending Warden is beaten: across the Ring from the Window.
+			placeAt(slotOf(state, "away", "W"), 2.2, 180);
+			hold(state, c);
+			set(state, c);
+			out.push(decide(state, c, new Rng(`look:${i}`)));
+		}
+		return out;
+	};
+	const share = (ds: Decision[], f: (d: Decision) => boolean): number => ds.filter(f).length / ds.length;
+
+	it("takes an open shot with the Warden beaten, from the Cinder and from the shelf", () => {
+		for (const r of [3.5, 5, 9]) {
+			const ds = choices(100, (_, c) => placeAt(c, r, 0));
+			expect(share(ds, (d) => d.kind === "shot"), `from ${r} m`).toBeGreaterThan(0.7);
+		}
+	});
+
+	it("does not throw from the shelf with the Window gone: he finds the man who has the look", () => {
+		let open = "";
+		const ds = choices(100, (state, c) => {
+			placeAt(c, 9.5, bearingFromOffset(0, 1, -75));
+			const mate = slotOf(state, "home", "P1");
+			placeAt(mate, 5.5, bearingFromOffset(0, 1, 5));
+			open = mate.id;
+		});
+		expect(share(ds, (d) => d.kind === "shot")).toBe(0);
+		expect(share(ds, (d) => d.kind === "pass" && d.to.id === open)).toBeGreaterThan(0.6);
+	});
+
+	it("does not hand the ball straight back when nothing has changed", () => {
+		// Two men level with each other and the Window away: the one it came from is the worse pass.
+		const back = (from: boolean): number => {
+			let mate = "";
+			const ds = choices(200, (state, c) => {
+				placeAt(c, 11, 150);
+				const m = slotOf(state, "home", "S2");
+				placeAt(m, 11, 125);
+				mate = m.id;
+				// Late in the hold, when a swing pass is what he is looking for: on the catch he throws none and there is nothing to compare.
+				if (state.ball.kind === "held") state.ball.heldSinceT = state.t - 2.4;
+				if (from) state.lastPasser = { id: m.id, t: state.t, wall: false };
+			});
+			return share(ds, (d) => d.kind === "pass" && d.to.id === mate);
+		};
+		expect(back(true)).toBeLessThan(back(false));
+	});
+
+	it("a pass is dear on the catch and cheap at the deadline", () => {
+		const passes = (heldSec: number): number =>
+			share(choices(200, (state, c) => {
+				placeAt(c, 11, 150);
+				if (state.ball.kind === "held") state.ball.heldSinceT = state.t - heldSec;
+			}), (d) => d.kind === "pass");
+		expect(passes(2.4)).toBeGreaterThan(passes(0.4) + 0.2);
+	});
+
+	it("prices a shot now and the same shot a moment later alike", () => {
+		const state = scene();
+		const c = slotOf(state, "home", "S1");
+		placeAt(slotOf(state, "away", "W"), 2.2, 180);
+		placeAt(c, 5, 0);
+		hold(state, c);
+		const now = shotValue(state, c.pos, pScoreFrom(state, c, c.pos));
+		expect(now).toBeGreaterThan(ballValue(state, c, c.pos, LOOK_STEP_SEC, 2, LOOK_KEEP));
+	});
+});
+
 describe("the carrier's second beat", () => {
 	it("values a receiver by his best next pass when he is not open himself", () => {
 		const state = scene();
@@ -98,11 +174,11 @@ describe("the carrier's second beat", () => {
 		placeAt(carrier, 12, 200);
 		hold(state, carrier);
 		const relay = slotOf(state, "away", "R");
-		placeAt(relay, 11, bearingFromOffset(0, 1, -70));
+		placeAt(relay, 11, bearingFromOffset(0, 1, 75));
 		const shooter = slotOf(state, "away", "S1");
-		placeAt(shooter, 9.5, 0);
+		placeAt(shooter, 9.5, bearingFromOffset(0, 1, 20)); // where the Window will be when two passes have been thrown
 		for (const id of state.teams.home.onPitch) placeAt(player(state, id), 14, 120);
-		const now = locationValue(state, relay, relay.pos);
+		const now = ballValue(state, relay, relay.pos, 0);
 		const ahead = receiverValue(state, carrier, relay, relay.pos);
 		expect(ahead).toBeGreaterThan(now);
 	});
@@ -112,11 +188,12 @@ describe("the carrier's second beat", () => {
 		const carrier = slotOf(state, "away", "A");
 		placeAt(carrier, 12, 200);
 		hold(state, carrier);
+		placeAt(slotOf(state, "home", "W"), 2.2, 180); // a real look to lose: the Warden is beaten
 		const s = slotOf(state, "away", "S1");
 		placeAt(s, 9.5, bearingFromOffset(0, 1, -10));
-		const open = locationValue(state, s, s.pos);
+		const open = ballValue(state, s, s.pos, 1);
 		placeAt(s, 9.5, bearingFromOffset(0, 1, -29));
-		const closing = locationValue(state, s, s.pos);
+		const closing = ballValue(state, s, s.pos, 1);
 		expect(closing).toBeLessThan(open);
 	});
 });

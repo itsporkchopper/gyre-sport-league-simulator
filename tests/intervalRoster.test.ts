@@ -59,3 +59,27 @@ it.each(["walking", "entering"] as const)("completes a %s substitution during th
 	expect(injected).toBe(true);
 	expect(verified).toBe(true);
 });
+
+it("a band switch finished in the interval leaves neither man still making for the hand-off", () => {
+	// Nothing else gives them a target until play restarts. The incoming Warden used to hold the spot against anyone sent through it:
+	// gyre-calib:21 stalled for good when the outgoing one was substituted next.
+	const request = fixtureRequest("interval-band", { ruleset: { turnSeconds: 1, suddenTurnMaxSeconds: 1 } });
+	const rng = new Rng("interval-band");
+	const state = createMatchState(request, resolveRuleset(request.ruleset), rng);
+	const team = state.teams.home;
+	const out = team.bandHolder!;
+	const inc = team.slots.P1!;
+	let injected = false;
+	let checked = false;
+	new MatchLoop(state, { sink: createEventSink(), rng, onFrame(s) {
+		if (!injected && s.turn === 1 && s.clock === 0) {
+			injected = true;
+			team.band = { out, in: inc, phase: "waiting", startedT: s.elapsedSec, phaseT: s.elapsedSec, reason: "fatigue" };
+		} else if (injected && !checked && s.phase === "interval" && !s.stoppage && team.band === null) {
+			checked = true;
+			expect(team.bandHolder).toBe(inc);
+			expect([s.players.get(out)!.target, s.players.get(inc)!.target]).toEqual([null, null]);
+		}
+	} }, request.matchId).run();
+	expect(checked).toBe(true);
+});

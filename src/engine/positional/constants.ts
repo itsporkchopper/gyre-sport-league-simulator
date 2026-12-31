@@ -68,8 +68,22 @@ export const ACCEL_GAIN = 4;
 /** Lateral cap inside the Ring, m/s: RING_SPEED_BASE + RING_SPEED_GAIN * lateral/100. */
 export const RING_SPEED_BASE = 2.5;
 export const RING_SPEED_GAIN = 2.0;
-/** Arrival tolerance, m. */
+/** Arrival tolerance, m: nearer than this an athlete is on his point (the presentation's `show`/`mark` words key on it). The integrator no longer stops at it; see ARRIVE_SETTLE_M. */
 export const ARRIVE_TOL = 0.3;
+/**
+ * The arrival, made continuous. The integrator used to want nothing inside ARRIVE_TOL
+ * and sqrt(amax * ARRIVE_TOL), about 1.2 m/s, just outside it: a step, at the one
+ * distance every drifting point and every yielding neighbour holds an athlete at. A
+ * formation point moving with the Keep could only be followed by stopping and lunging,
+ * and two bodies whose points sat within the yielding range lurched every half second.
+ * Measured on a match floor: 10 reversals of direction per player-minute, two in five of
+ * them at that edge. Now the wanted speed rises from zero at ARRIVE_SETTLE_M, a gap of
+ * a hand's width an athlete simply stands in, along gap / ARRIVE_EASE_SEC until the
+ * braking curve takes over (2 * amax * ARRIVE_EASE_SEC^2, about 0.6 m out). A point
+ * moving at u is tracked at u, ARRIVE_SETTLE_M + u * ARRIVE_EASE_SEC behind it.
+ */
+export const ARRIVE_SETTLE_M = 0.08;
+export const ARRIVE_EASE_SEC = 0.25;
 /** Carrier walking speed while in possession (steps are a resource, 3.3), m/s. */
 export const CARRY_SPEED_MULT = 0.75;
 /** Metres per step for the four-step count (3.3). */
@@ -127,20 +141,20 @@ export const CLOSE_LEAD_RANGE_M = 3;
 export const REACT_BASE = 0.55;
 export const REACT_GAIN = 0.3;
 /** Softmax temperature terms (design 12.4). */
-export const TEMP_BASE = 0.16;
-export const TEMP_COMPOSURE = 0.3;
-export const TEMP_FATIGUE = 0.25;
-export const TEMP_CLOCK = 0.6;
-export const TEMP_DEFICIT = 0.22;
-export const TEMP_MIN = 0.12;
-export const TEMP_MAX = 1.8;
+export const TEMP_BASE = 0.015;
+export const TEMP_COMPOSURE = 0.035;
+export const TEMP_FATIGUE = 0.05;
+export const TEMP_CLOCK = 0.06;
+export const TEMP_DEFICIT = 0.04;
+export const TEMP_MIN = 0.015;
+export const TEMP_MAX = 0.3;
 /** Subjective probability noise sd at windowTiming 0. */
-export const P_EST_NOISE = 0.2;
+export const P_EST_NOISE = 0.06;
 /** Openness of a location decays from 1 (open now) to this at OPENNESS_HORIZON seconds. */
 export const OPENNESS_FLOOR = 0.35;
 export const OPENNESS_HORIZON = 20;
-/** Cost of a turnover in EV units: minus the measured opponent points per possession. */
-export const PPR_ANCHOR = 0.8; // MEASURED: false
+/** Cost of a turnover, points: the ball is worth to them what `KEEP_BASE` and the looks make it worth to us. */
+export const PPR_ANCHOR = 0.4;
 /** Hold duration when the carrier waits for the cone, s. */
 export const HOLD_STEP = 0.8;
 /** Below this many seconds left in the possession only releasing actions remain. */
@@ -151,9 +165,9 @@ export const TEMPO_EARLY_EV = 0.06;
 /** Value scale of a shot in EV units per point. */
 export const EV_PER_POINT = 1.0;
 /** EV penalty per unit of risk at riskPosture 1. */
-export const RISK_UNIT = 0.35;
+export const RISK_UNIT = 0.08;
 /** Bias toward releasing early so possessions do not all run to the four-second limit. */
-export const HOLD_EV_PENALTY = 0.06;
+export const HOLD_EV_PENALTY = 0.01;
 /** Probability a carrier at the forced-release point freezes and takes the seconds violation, at decision centre. */
 export const FREEZE_P = 0.12;
 /** Chance a defender within a metre takes a released ball before its owner recovers it (3.4), at security centre. */
@@ -190,23 +204,120 @@ export const GROUNDBALL_CHASE = 1.6;
 export const CHASE_MULT_BASE = 0.9;
 export const CHASE_MULT_MIN = 0.68;
 export const CHASE_MULT_MAX = 1.0;
-/** Fixed EV cost of any pass: a pass is a risk and a beat, not free. */
-export const PASS_EV_COST = 0.35;
+/** Cost of a pass on the catch: it spends the seconds he had left to find something better. */
+export const PASS_EV_COST = 0.15;
+/** The pass cost fades over this many seconds before the deadline. */
+export const PASS_COST_FADE_SEC = 1;
+/** A ball worth more than KEEP_CEILING is worth it for the shot, so the pass that finds it spends no beat: the cost is gone this far above, points. */
+export const PASS_LOOK_SPAN = 0.1;
 /** Ground-contest pushing foul probability at discipline centre. */
 export const GROUND_FOUL_P = 0.01;
 /** EV penalty on a wall pass outside a Wall-and-go call. */
-export const WALL_PASS_EV_PENALTY = 0.15;
+export const WALL_PASS_EV_PENALTY = 0.03;
 /**
  * Share of deliberate releases (3.4) the releasing side gets back.
  *
- * MEASURED: 53.8% over 10 matches, seed "gyre", 2026-09-07 -- a released ball is
+ * MEASURED: 64% (330 of 516 over 36 matches), 2026-12-24; it was 53.8% on 2026-09-07 -- a released ball is
  * a loose ball and the floor does not care who put it there. The option was
  * priced at a flat -0.05, which is what it costs to bend down, not what it costs
  * to lose the ball half the time. Before AI 2 gave every carrier an assigned
  * marker the gate (`nearestDef < 1.2`) almost never opened and the price never
  * mattered: 1.4 releases a match at a326b33 against 50.7 now.
  */
-export const RELEASE_KEEP_P = 0.54;
+export const RELEASE_KEEP_P = 0.64;
+
+// --- Movement off the ball (runs.ts) ----------------------------------------------------
+/** Where a break may end: radii for a Pivot and for everyone else, m, and offsets from the heading at arrival, degrees. Nobody but the three inside may enter the Cinder (6.3). */
+export const RUN_RADII_IN: readonly number[] = [3.8, 4.8, 5.8];
+export const RUN_RADII_OUT: readonly number[] = [8.3, 9.5];
+export const RUN_OFFSETS_DEG: readonly number[] = [-20, -10, 0, 10, 20];
+/** A break is on when the shot at the end of it is worth this, points, and beats the shot he has where he stands by RUN_GAIN_MIN. */
+export const RUN_LOOK_MIN = 0.2;
+export const RUN_GAIN_MIN = 0.1;
+/**
+ * A break moves a defender as well as a man. Onto the side's own Warden it costs this, points, and off him it earns it, scaled by how much
+ * nearer or farther than CONTEST_RANGE_M the defender ends up. MEASURED: until breaks were charged for it, a side whose Pivots broke inside
+ * scored 1.5 +/- 0.8 points a match fewer than the same side when they did not (64 matches, 2026-12-24): each brought his man to the Ring's edge.
+ */
+export const RUN_DRAG = 0.25;
+/** A break the defence has met is given up when it is worth less than this, points. */
+export const RUN_DROP = 0.15;
+/** A man on a break changes his mind for a spot better than the one he is going to by this, points. */
+export const RUN_TURN_GAIN = 0.1;
+/** A man who broke for the ball is set for it: his beat after the catch is this share of another man's. */
+export const BREAK_READY = 0.5;
+/** What the called play's receiver lean adds to a man's break, points per unit of lean. */
+export const RUN_CALL_LEAN = 0.15;
+/** Breaks a side may have on at once. */
+export const RUN_BREAKS = 2;
+/** The longest break worth starting, how long he waits at the end of it, the rest before the next, and how often the side looks, s. */
+export const RUN_MAX_SEC = 2.5;
+export const RUN_LINGER_SEC = 0.8;
+export const RUN_REST_SEC = 0.4;
+export const RUN_READ_SEC = 0.4;
+/** A break does not end on the carrier, m; half of it from his own Warden, who works the Ring below him. */
+export const RUN_SPACE_M = 2;
+/** Two breaks do not end within CLEAR_M of each other. A teammate whose marker is within CLEAR_MARKER_M of the end of one goes CLEAR_DEG round his arc and takes him along. */
+export const CLEAR_M = 3;
+export const CLEAR_MARKER_M = 2.5;
+export const CLEAR_DEG = 25;
+/** A carrier with a defender this near, m, or this little of his four seconds left, and no throw safer than SHOW_SAFE_P, gets a man coming to him. */
+export const SHOW_PRESS_M = 1.8;
+export const SHOW_CLOCK_SEC = 2.2;
+export const SHOW_SAFE_P = 0.85;
+/** How far from the carrier he shows, m, the longest he takes over it, s, and how far he stays off the Verge, m. */
+export const SHOW_DISTS_M: readonly number[] = [3.5, 5, 7];
+export const SHOW_SEC = 1.4;
+export const SHOW_AWAY_M = 1.2;
+/** A man breaking with nobody on him is picked up by the nearest free defender within PICKUP_M of where he is going, after this long at the lane-reading centre, s. */
+export const PICKUP_SEC = 0.5;
+export const PICKUP_SWING = 1;
+export const PICKUP_M = 6;
+
+// --- What the ball is worth -----------------------------------------------------------
+/**
+ * The value of keeping the ball, points: base, the share of the coming look, and per metre of space (`ballValue`).
+ *
+ * The shape is MEASURED: regressing the points a side went on to score in the possession on where the ball was
+ * (15 matches, about 28,000 decisions, 2026-12-24), a carrier's best look over the next few seconds carries 0.31 to
+ * 0.53, a metre of space 0.01 to 0.02, and `locationValue`, which used to set this price alone, nothing (0.002 +/- 0.023).
+ *
+ * The level is a STANDARD, not a measurement. A possession really returns about 0.2 to 0.3; at that price carriers
+ * settle for any shot and matches run to 120 points. KEEP_BASE is how good a look has to be before a side stops
+ * working for a better one (about 0.42 points here), and it is the knob that holds TDD 9.1's 24-36: +0.03 takes
+ * roughly a fifth off the score.
+ */
+export const KEEP_BASE = 0.25;
+export const KEEP_LOOK = 0.38;
+/** Past this a look is a shot, not a reason to keep the ball: without the cap a carrier's own best look raised the price of turning it down. */
+export const KEEP_LOOK_CAP = 0.3;
+export const KEEP_SPACE = 0.015;
+/** Space past this many metres is no more space. */
+export const SPACE_M = 3;
+/** The most a ball can be worth without a shot in it. */
+export const KEEP_CEILING = KEEP_BASE + KEEP_LOOK * KEEP_LOOK_CAP + KEEP_SPACE * SPACE_M;
+/** Looks are read this far apart, s; over this many steps while a receiver may hold it; and out to this many for a Window still on its way. */
+export const LOOK_STEP_SEC = 0.8;
+export const LOOK_STEPS = 3;
+export const LOOK_FAR_STEPS = 7;
+/** What a look keeps per step of waiting for it, and what a Window past the four seconds is worth against one inside them. */
+export const LOOK_KEEP = 0.9;
+export const LOOK_COMING = 0.8;
+/** The pace a carrier is assumed to walk his steps at when he prices where they leave him, m/s. */
+export const CARRY_MPS = 3;
+/**
+ * The leans (playbook, tempo, clock, vision, exploit) are written in the units of the old values, which ran near 0.6
+ * for a ball worth 0.2. This puts them on the honest scale without rewriting the playbook.
+ */
+export const LEAN_SCALE = 0.25;
+/** The share of its full written lean a called Wall and go keeps: at LEAN_SCALE the play is called and never thrown. */
+export const CALLED_WALL_LEAN = 0.55;
+/** Extra cost of a pass straight back to the man it came from. */
+export const RETURN_PASS_EV = 0.08;
+/** The choice of WHICH teammate runs at this share of the temperature: reading the floor is less of a gamble than reading the moment. */
+export const TARGET_TEMP = 0.3;
+/** Chance a wall pass that meets the floor short of its man is still at a height he can take it. MEASURED: priced at zero, these complete 35% (326 thrown, 2026-12-24) once the catch and the yaw take their share. */
+export const WALL_BOUNCE_P = 0.45;
 
 // --- Shot model (design 12.5) ------------------------------------------------------
 /**
@@ -284,8 +395,54 @@ export const REACH_BASE = 0.9;
 export const REACH_GAIN = 0.5;
 /** A defender within this distance of the shot line near the shooter is a candidate blocker. */
 export const BLOCK_OTHER_RANGE = 1.5;
+/**
+ * A contested release: how much wider a shot scatters with a defender between the shooter and the Window.
+ *
+ * MEASURED before it existed (19,394 shots, 2026-12-24): a shelf shot with a man inside 0.8 m, goal side, went in 25%
+ * of the time and one with nobody inside 3 m 28%, and sending both marking shooters to the far side of the pitch cost
+ * the defence nothing (0.560 points a possession against 0.576). Marking was worth nothing, so an open man was worth
+ * nothing to find. Full strength inside CONTEST_FULL_M, gone at CONTEST_RANGE_M; `CONTEST_SPREAD` is the extra share of
+ * every spread at full strength for a shooter and a defender at their centres.
+ */
+export const CONTEST_RANGE_M = 2.4;
+export const CONTEST_FULL_M = 0.8;
+export const CONTEST_SPREAD = 0.4;
+/** Swing of a contest with the defender's reach and of its effect with the shooter's composure. */
+export const CONTEST_REACH_SWING = 0.25;
+export const CONTEST_COMPOSURE_SWING = 0.3;
+/** How fast, and after what beat, the price expects the nearest man to close on a shot still to come; and where he stops. */
+export const CONTEST_CLOSE_MPS = 3;
+export const CONTEST_CLOSE_REACT_SEC = 0.3;
+/** Where a marker stands to a man who has the ball, m: up on him inside the Cinder, off him on the shelf, where there is a drive to give up. */
+export const BALL_STANDOFF = 1.1;
+export const SHELF_STANDOFF = 1.6;
 /** The defending Warden rests when the carrier is further than this from the heading (the accordion, 10.2). */
 export const WARDEN_REST_OFFSET_DEG = 70;
+/**
+ * The defending Warden plays two men: the ball, and the opposing Warden in the Ring with him, whom nobody else may go in
+ * and guard (6.2). He cheats this share of the way to him. He watched only the ball until 2026-12-24, and carriers who could read a look
+ * found his man alone: 35% of Warden shots came with him more than 30 degrees off the line.
+ */
+export const WARDEN_CHEAT = 0.35;
+/** The opposing Warden is a threat within this many degrees outside the cone. */
+export const WARDEN_THREAT_DEG = 25;
+/** A Pivot with nobody to close takes away the pass to that Warden (10.1): this far up the lane from him, m, while the ball is within DENY_RANGE_M of him. */
+export const DENY_M = 1.8;
+export const DENY_RANGE_M = 14;
+/**
+ * Two defensive choices were a threshold read fresh every tick, so a carrier standing
+ * on the threshold flipped the choice at the sim rate and the body under it turned round
+ * each time: the Warden resting or orbiting at WARDEN_REST_OFFSET_DEG, and the nearer
+ * Pivot closing or holding when the two Pivots were level. Each is now a band:
+ * - WARDEN_WAKE_BAND_DEG: an orbiting Warden rests only this far past the rest offset.
+ * - CLOSE_SWAP_M: the other Pivot takes the carrier over only when nearer by this, m;
+ *   CLOSE_HOLD_M: the closing Pivot lets the carrier go only this far past the Cinder band, m.
+ * (The shelf markers' switch on crossing was measured too: over 60 matches a margin on
+ * it changed nothing, so it has none.)
+ */
+export const WARDEN_WAKE_BAND_DEG = 10;
+export const CLOSE_SWAP_M = 0.75;
+export const CLOSE_HOLD_M = 0.75;
 /** The defending Warden retargets only when the wanted bearing moves by more than this. */
 export const WARDEN_TARGET_HYSTERESIS_DEG = 6;
 /** A shot below this make probability is not considered unless the carrier must release. */

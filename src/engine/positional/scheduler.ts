@@ -17,6 +17,7 @@ export const WRITE_AUTHORITY = {
 	"stoppage/keepStopped": "restarts.ts",
 	"teams.slots/bandHolder/onPitch/bench": "roster.ts",
 	"teams.attackCall/defenceCall/currentPlay": "loop.ts possession start via tactics",
+	"teams.runs/runNextT": "runs.ts, called by movement.ts; cleared at possession start by loop.ts",
 	attrs: "frozen at createMatchState",
 	telemetry: "observe.ts only",
 } as const;

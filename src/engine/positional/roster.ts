@@ -244,6 +244,12 @@ const advanceBand = (state: MatchState, sink: EventSink, side: Side, rng: Rng, h
 					team.bandHolder = inc.id;
 					out.mode = band.reason === "exclusion" ? "gate" : "formation";
 					inc.mode = "formation";
+					// In play the next tick gives them somewhere to be. In the interval nothing does, and the new Warden stood
+					// his ground on the hand-off spot against the old one walking off through it until the match gave up.
+					if (state.phase === "interval") {
+						out.target = null;
+						inc.target = null;
+					}
 					out.orbitLoadRevs = 0;
 					team.bandsMade += 1;
 					team.lastBandT = state.t;
