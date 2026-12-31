@@ -20,11 +20,12 @@ attribute vec4 aAt;     // bearing, lamps up the board, which one of its kind, -
 varying vec4 vShow; varying vec4 vAt;
 void main(){ vShow=aShow; vAt=aAt; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
 
-export const SHOW_FRAGMENT = /* glsl */`
+/** What every program for the lamps starts with: the kit, the uniforms, and how to write a number. A cosmic night has a program of its own (../cosmic/boards.ts). */
+export const SHOW_HEAD = /* glsl */`
 precision highp float;
 ${kitDefines({ sponsors: SPONSORS.length, glyphs: GLYPHS.length, glyphRowsPerSet: GLYPH_ROWS_PER_SET, glyphSets: GLYPH_SETS.length, wordRows: WORD_ROWS, spread: SDF_SPREAD })}
 ${KIT_UNIFORMS}
-uniform float uTime; uniform float uCosmic;
+uniform float uTime;
 uniform vec4 uKeep;      // heading, turning rate (rad/s, signed), how live the cone is, -
 uniform vec4 uGame;      // home, away, seconds left, side in possession (-1 none)
 uniform vec4 uMoodL;     // home, away, how much play wants the boards quiet, last seconds (-1)
@@ -55,30 +56,14 @@ vec2 clockAt(float s,vec2 p,float cx,float yb,float h,float lod){
   if(m1>.5){ o=max(o,sign1(1.,digitCode(m1),p,x+a*.5,yb,h,lod)); x+=a; }
   o=max(o,sign1(1.,digitCode(m0),p,x+a*.5,yb,h,lod)); x+=a; o=max(o,sign1(1.,38.,p,x+w*.5,yb,h,lod)); x+=w;
   o=max(o,sign1(1.,digitCode(s1),p,x+a*.5,yb,h,lod)); x+=a; return max(o,sign1(1.,digitCode(s0),p,x+a*.5,yb,h,lod)); }
-
+`;
+export const SHOW_FRAGMENT = /* glsl */`${SHOW_HEAD}
 // ---- sponsors ----
 vec3 lockupFlat(float k,vec2 q,float t,float W,float dpx){ int i=int(k+.5)*3; vec3 bg=uPal[i],fg=uPal[i+1],ac=uPal[i+2]; float h=.8*min(1.,(W-.2)/6.4); vec4 s=spon(k,step(.6,fract(t/12.)),vec2(q.x/(8.*h)+.5,(q.y-.5)/h+.5),lodFor(128.,h,dpx)); vec3 c=mix(bg*.6,bg*1.15,q.y); c+=fg*s.b*.2; c=mix(c,fg*1.1,s.r); return mix(c,ac*1.2,s.g); }
 vec3 sponsorAt(float k,vec2 q,float t,float W,float dpx,bool near){ return near?knee(spot(k,q,t,dpx,W),.8,2.2):lockupFlat(k,q,t,W,dpx); }
-// ---- cosmic night: what a bowling alley puts on its screens ----
-float czPin(vec2 p){ p.x=abs(p.x); float w=mix(.085,.150,smoothstep(.0,.30,p.y))*(1.-smoothstep(.34,.70,p.y))+.052*smoothstep(.40,.66,p.y)+.030*exp(-pow((p.y-.86)*7.5,2.)); return max(p.x-w,max(-p.y,p.y-.97)); }
-vec3 czSky(vec2 p,float t,float dpx){ vec3 c=mix(vec3(.10,.01,.16),vec3(.010,.006,.075),p.y); vec2 q=p*vec2(5.,5.); vec2 g=vec2(q.x+t*.7,q.y), i=floor(g); float r=h21(i); vec2 d=fract(g)-.5-(vec2(h21(i+7.),h21(i+13.))-.5)*.6; float l=length(d)*(dpx>40.?1.:.8); return c+mix(vec3(.5,.8,1.6),vec3(1.6,.9,.6),h21(i+3.))*step(.62,r)*exp(-l*l*160.)*(.6+.4*sin(t*2.+r*40.))*1.3; }
-/** A pin deck, a ball the length of the panel, and what one does to the other, every eight seconds. */
-vec3 czLane(vec2 q,float W,float t,float dpx){
-  float s=mod(t,8.), hit=2.9, x=q.x/W*2.; vec3 c=czSky(q,t,dpx); float z=.30; c=mix(c,mix(vec3(.05,.01,.20),vec3(.30,.03,.40),q.y/z),step(q.y,z)); c+=vec3(1.1,.08,.95)*(exp(-abs(q.y-z)*50.)+.5*step(q.y,z)*exp(-abs(fract((q.x)*1.2-t*1.4)-.5)*30.)); float a=1.5/dpx;
-  for(int i=0;i<6;i++){ float k=float(i), x0=W*.5-2.25+k*.34, dt=max(0.,s-hit-k*.045); vec2 o=vec2(x0+dt*(2.2+1.3*h21(vec2(k,1.))),.24+dt*(2.1+1.2*h21(vec2(k,2.)))-dt*dt*3.6); float an=-dt*(5.+4.*h21(vec2(k,3.))); if(s>6.6){ o=vec2(x0,.24+1.1*(1.-smoothstep(6.6,7.5,s))); an=0.; } vec2 d=q-o-vec2(0.,.31); d=vec2(d.x*cos(an)+d.y*sin(an),-d.x*sin(an)+d.y*cos(an))/.62+vec2(0.,.5); float f=czPin(d), on=1.-smoothstep(-a,a,f*.62); float neck=box1(d.y,.60,.66)+box1(d.y,.70,.75); c=mix(c,mix(vec3(1.0,1.1,1.5),vec3(1.6,.06,.35),neck),on); c+=vec3(.25,.3,.7)*exp(-max(f,0.)*14.)*.22; }
-  float bx=mix(-W*.5-.6,W*.5+3.,s/hit*.78), r=.33; vec2 d=q-vec2(bx,.24+r); float l=length(d); if(l<r+.6){ float ro=-(bx)/r; vec2 e=vec2(d.x*cos(ro)-d.y*sin(ro),d.x*sin(ro)+d.y*cos(ro)); float sw=.5+.5*sin(atan(e.y,e.x)*3.+l*16.); vec3 bc=mix(vec3(.45,1.5,.05),vec3(.02,.75,1.4),sw)*(.55+.6*sat(1.-length(d-vec2(-.1,.12))*2.6)); float hole=min(min(length(e-vec2(.09,.13)),length(e-vec2(-.05,.15))),length(e-vec2(.0,.02))); bc*=smoothstep(.030,.045,hole); c=mix(c,bc,1.-smoothstep(r-a,r+a,l)); c+=vec3(.5,1.4,.1)*exp(-max(l-r,0.)*9.)*.35*step(r,l); }
-  float st=smoothstep(3.3,3.5,s)*(1.-smoothstep(6.1,6.5,s)); c+=vec3(1.5,.5,.1)*exp(-pow((s-hit-.1)*5.,2.))*exp(-abs(q.x-W*.5+1.6)*.9)*1.4; float w=wordW(8.)*.60; if(w<W-1.){ vec2 k=words(8.,q,-w*.5-min(1.,(W-w)*.2),.24,.60,dpx); c=c*(1.-.55*st*step(abs(q.x),w*.6))+(vec3(.04,1.1,1.5)*k.x+vec3(.6,.05,.8)*k.y*.8)*st; } return c; }
-/** A sun going down behind a grid, and the night's name over it. */
-vec3 czSunset(vec2 q,float W,float t,float dpx){
-  float y=q.y, hz=.34; vec3 c=czSky(q,t,dpx); vec2 d=vec2(q.x,(y-hz)); float r=length(d), sun=(1.-smoothstep(.56,.56+2./dpx,r))*step(hz,y), cut=step(.30,fract((y-hz)*11.-t*.35)+smoothstep(.1,.5,y-hz)); c=mix(c,mix(vec3(1.6,.07,.70),vec3(1.6,1.0,.10),sat((y-hz)*1.9)),sun*cut); c+=vec3(1.2,.10,.7)*exp(-max(r-.56,0.)*3.4)*.30*step(hz,y);
-  if(y<hz){ float dep=.10/max(hz-y,.004), gx=abs(fract(q.x*dep*1.6)-.5), gz=abs(fract(dep*1.3+t*.9)-.5); float fade=sat((hz-y)*7.); c=vec3(.035,.004,.10)+vec3(.05,.9,1.4)*(smoothstep(.44,.5,gx)+smoothstep(.40,.5,gz))*fade*.8; } c+=vec3(1.4,.2,1.)*exp(-abs(y-hz)*60.);
-  float w=wordW(8.)*.52; vec2 k=words(8.,q,W*.25-w*.5+.3,.42,.52,dpx); if(W>w*1.7){ c*=1.-.6*k.y; c+=vec3(1.4,1.4,1.9)*k.x+vec3(1.2,.06,.9)*k.y*.7; } return c; }
-/** The whole ring of the fascia as one lane: planets, and a ball that takes sixteen seconds to go past. */
-vec3 czRing(vec2 p,float t,float dpx){ vec3 c=czSky(p*vec2(1.,1.),t*.6,dpx); float u=16., i=floor((p.x+t*.5)/u); vec2 q=vec2(mod(p.x+t*.5,u)-u*.5,p.y); float k=h21(vec2(i,5.)), r=.26+.12*k; vec2 d=q-vec2(-3.4+k*2.,.5); float l=length(d); vec3 hue=.5+.5*cos(TAU*(k+vec3(0.,.33,.67))); c=mix(c,hue*1.3*(.35+.9*sat(.6-dot(d,vec2(.9,-.9))))*(.75+.25*sin(d.y*46.+sin(d.x*9.)*2.)),1.-smoothstep(r-1./dpx,r+1./dpx,l)); vec2 e=vec2(d.x*.95+d.y*.31,(d.y*.95-d.x*.31)*4.2); float rg=abs(length(e)-r*1.75); c+=hue.brg*1.2*(1.-smoothstep(.03,.05,rg))*(1.-step(0.,-e.y)*step(l,r)); float w=wordW(8.)*.62; vec2 a=words(8.,q,1.6,.2,.62,dpx); c*=1.-.5*a.y; c+=vec3(.10,1.2,1.5)*a.x+vec3(1.2,.05,.9)*a.y*.6; return c; }
-/** One panel in three, and one sweep of the fascia in four, has the night on it. The rest are still paid for. */
 /** A panel's own turn: fourteen seconds each, then the lamps hand over in a scan that runs the way the Keep is turning. */
 vec3 panel(float idx,vec2 q,float W,float dpx,bool near){
-  float ph=uTime+idx*.35, cyc=floor(ph/14.), t=ph-cyc*14.; float k=mod(idx+cyc*3.,float(NSPON)), o=mod(idx+(cyc-1.)*3.+float(NSPON),float(NSPON)); vec3 c; float cz=mod(idx+cyc,3.); if(uCosmic>.5&&cz<.5) c=knee(mod(floor((idx+cyc)/3.),2.)<.5?czLane(q,W,uTime,dpx):czSunset(q,W,uTime,dpx),.8,1.6); else c=sponsorAt(k,q,t,W,dpx,near); if(t>.7) return c;
+  float ph=uTime+idx*.35, cyc=floor(ph/14.), t=ph-cyc*14.; float k=mod(idx+cyc*3.,float(NSPON)), o=mod(idx+(cyc-1.)*3.+float(NSPON),float(NSPON)); vec3 c=sponsorAt(k,q,t,W,dpx,near); if(t>.7) return c;
   float x=(q.x/W+.5); x=dirOf()>0.?x:1.-x; float e=t/.6*1.3-.15, into=step(x+(h21(floor(q*dpx*.5)+cyc)-.5)*.22,e); vec3 was=lockupFlat(o,q,0.,W,dpx); return mix(was,c,into)+AMBER*2.*exp(-abs(x-e)*36.)*(1.-sat(t/.65)); }
 
 // ---- the Window clock: at every hour of the dial, how long until the Window opens there, or how long it stays ----
@@ -114,7 +99,7 @@ vec3 factLine(vec2 p,float dpx){ float w=wordW(4.)*.7+wordW(7.)*.5+4.6, U=224./m
 vec3 roar(vec2 p,float b,float dpx){ float s=cos(b)>-.35?0.:1., m=s<.5?uMoodL.x:uMoodL.y, i=floor(p.x*4.); float l=.10+sat(m*1.1)*(.35+.65*vnoise(vec2(i*.6,uTime*7.)))*(.7+.3*sin(b*3.+uTime*2.)); float seg=step(.22,fract(p.y*7.))*step(.2,fract(p.x*4.)); vec3 c=vec3(.006,.010,.018)+club(s,0)*.10; return mix(c,mix(club(s,0)*1.25,vec3(1.3),smoothstep(.55,1.,p.y)),seg*step(p.y,l)); }
 vec3 fascia(vec2 p,float b,float dpx,bool near){
   float cyc=floor(uTime/16.), t=uTime-cyc*16., m=mod(cyc,4.); vec3 c; float tour=mod(floor(cyc/4.),3.);
-  if(uCosmic>.5&&m>.5&&m<1.5) c=knee(czRing(p,t+cyc*16.,dpx),.8,1.6); else if(m<.5||m>1.5&&m<2.5) c=uGame.z<0.?factLine(p,dpx):ticker(p,dpx); else if(m<1.5) c=near?knee(tour<.5?parade(0.,3.,p,t,dpx):tour<1.5?parade(4.,0.,p,t,dpx):parade(6.,2.,p,t,dpx),.8,2.2):lockupFlat(tour<.5?0.:tour<1.5?4.:6.,vec2(mod(p.x-t*2.,8.)-4.,p.y),t,8.,dpx); else c=mix(factLine(p,dpx),roar(p,b,dpx),step(.55,max(uMoodL.x,uMoodL.y)));
+  if(m<.5||m>1.5&&m<2.5) c=uGame.z<0.?factLine(p,dpx):ticker(p,dpx); else if(m<1.5) c=near?knee(tour<.5?parade(0.,3.,p,t,dpx):tour<1.5?parade(4.,0.,p,t,dpx):parade(6.,2.,p,t,dpx),.8,2.2):lockupFlat(tour<.5?0.:tour<1.5?4.:6.,vec2(mod(p.x-t*2.,8.)-4.,p.y),t,8.,dpx); else c=mix(factLine(p,dpx),roar(p,b,dpx),step(.55,max(uMoodL.x,uMoodL.y)));
   c*=smoothstep(0.,.35,t)*smoothstep(16.,15.65,t); if(uGame.w>-.5){ float e=step(p.y,.07); c=mix(c,club(uGame.w,0)*(.5+1.3*ppow(.5+.5*sin(p.x*TAU*28./224.-uTime*5.*dirOf()),8.)),e); } return c*mix(1.,.78,uMoodL.z); }
 
 // ---- a moment that takes the hall ----

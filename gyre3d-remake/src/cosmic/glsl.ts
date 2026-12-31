@@ -35,7 +35,7 @@ vec3 czLamps(vec3 p,vec3 n){ if(uCos.y<.002) return vec3(0.); vec3 s=czMirror(p,
  return s; }
 vec3 czOrb(vec3 p,vec3 n){ vec3 d=uOrb.xyz-p; float q=dot(d,d); if(q>30.) return vec3(0.); float l=sqrt(q); return uOrbC*uOrb.w*uCos.x*(.25+.75*max(dot(n,d/max(l,1e-3)),0.))/(1.+q*2.2)*smoothstep(30.,12.,q); }`;
 
-/** A bowling alley's carpet: one motif to a cell, each its own colour, turn and size, with crumbs of confetti between. */
+/** The carpet, for a floor nobody was meant to see in daylight: one motif to a cell, each its own colour, turn and size, with crumbs of confetti between. */
 export const CZ_CARPET = /* glsl */`
 float czSeg(vec2 p,vec2 a,vec2 b){ vec2 q=p-a,r=b-a; return length(q-r*clamp(dot(q,r)/dot(r,r),0.,1.)); }
 /** Inigo Quilez's five-pointed star. */

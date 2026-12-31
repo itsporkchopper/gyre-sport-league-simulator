@@ -21,7 +21,13 @@ export interface Show {
 	count: number;
 	shot: { k: number; from: number; u: number; side: 0 | 1 } | null; ball: { bearing: number; r: number } | null;
 	take: Take | null; fact: string;
+	/** The Turn so far as a sky. */
+	chart: Chart;
 }
+/** Every score of the Turn where it fell (0..1 through it), whose, for how many, and what it made the total; and how far through we are. */
+export interface Chart { at: number; stars: { at: number; side: 0 | 1; points: number; total: number }[] }
+/** Seconds in a Turn, and in a Sudden one. */
+const TURN_S = 900, SUDDEN_S = 600;
 /** Where the evening has got to, for the parts of it that are not film. */
 export interface House { phase: Phase; u: number }
 export interface Names { club: [string, string]; abbrev: [string, string]; who(id: string): { name: string; number: number; side: 0 | 1 } }
@@ -57,6 +63,12 @@ const walk = (u: number, N: Names): Take => { const s: 0 | 1 | -1 = u < 4 ? -1 :
 /** The house lights: down for the walk-out, half up between Turns, down again for the winners. Play is always fully lit. */
 export const houseAt = ({ phase, u }: House): number => (phase === "intro" ? 0.05 + 0.95 * smooth(10.6, 12.9, u) : phase === "break" ? 1 - 0.6 * smooth(0, 1.2, u) * (1 - smooth(10, 11.4, u)) : phase === "end" ? 1 - 0.75 * smooth(0, 2, u) : 1);
 
+export const chartAt = (F: Film, t: number): Chart => {
+	const turn = F.step(t, G.turn), long = turn > 3 ? SUDDEN_S : TURN_S, at = (x: number): number => clamp(1 - F.num(x, G.clock) / long, 0, 1), stars: Chart["stars"] = [];
+	for (const e of F.eventsBetween(-1, t)) if (e.kind === "score" && F.step(e.film, G.turn) === turn) { const side = e.side === "home" ? 0 : 1; stars.push({ at: at(e.film), side, points: e.points, total: F.step(e.film, side ? G.away : G.home) }); }
+	return { at: at(t), stars };
+};
+
 export const showAt = (F: Film, t: number, house: House, N: Names, mood: [number, number], facts: readonly string[] = []): Show => {
 	const lo = F.sceneStart(t), hi = F.sceneEnd(t), a = clamp(t - 0.4, lo, hi), b = clamp(t + 0.4, lo, hi), live = house.phase === "live", clock = t + (live ? 0 : house.u);
 	const rate = b - a > 0.1 ? ((F.num(b, G.heading) - F.num(a, G.heading)) / (b - a)) * D : 0, playing = F.step(t, G.phase) === 0, left = F.num(t, G.clock);
@@ -67,8 +79,8 @@ export const showAt = (F: Film, t: number, house: House, N: Names, mood: [number
 	return {
 		clock, heading: wrapPi(F.num(t, G.heading) * D), rate: live ? rate : 0, open: live && F.step(t, G.phase) !== 2 ? 1 : 0.35, calm: live ? calm : 0, score: [F.step(t, G.home), F.step(t, G.away)], left, turn: F.step(t, G.turn), owner, mood,
 		count: live && playing && left <= 10 && left > 0 && F.step(t, G.turn) <= 4 ? Math.ceil(left) : -1, shot, ball: live && p.visible ? { bearing: bearing(p.x, p.y), r: Math.hypot(p.x, p.y) } : null,
-		take: house.phase === "intro" ? walk(house.u, N) : house.phase === "break" ? null : house.phase === "end" ? won(F, house.u, N) : pick(F, t, N), fact: facts.length ? facts[Math.floor(clock / 16) % facts.length] : "",
+		take: house.phase === "intro" ? walk(house.u, N) : house.phase === "break" ? null : house.phase === "end" ? won(F, house.u, N) : pick(F, t, N), fact: facts.length ? facts[Math.floor(clock / 16) % facts.length] : "", chart: chartAt(F, t),
 	};
 };
 /** An empty hall between fixtures: the loop and the Window, and nobody to shout for. */
-export const idleShow = (real: number, heading: number): Show => ({ clock: real, heading: wrapPi(heading), rate: 0.105, open: 1, calm: 0, score: [0, 0], left: -1, turn: 0, owner: -1, mood: [0.12, 0.12], count: -1, shot: null, ball: null, take: null, fact: "SEVEN A SIDE, ONE WINDOW" });
+export const idleShow = (real: number, heading: number): Show => ({ clock: real, heading: wrapPi(heading), rate: 0.105, open: 1, calm: 0, score: [0, 0], left: -1, turn: 0, owner: -1, mood: [0.12, 0.12], count: -1, shot: null, ball: null, take: null, fact: "SEVEN A SIDE, ONE WINDOW", chart: { at: 0, stars: [] } });

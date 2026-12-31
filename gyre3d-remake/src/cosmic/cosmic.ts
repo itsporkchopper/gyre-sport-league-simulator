@@ -1,6 +1,5 @@
 /**
- * Cosmic night: the hall as a bowling alley leaves it after nine. House lights out, blacklight on, and everything that was
- * painted for it glowing.
+ * Cosmic night: house lights out, blacklight on, and everything in the hall that was painted for it glowing.
  *
  * It is a way of lighting a match, not a kind of match: nothing here reaches the engine, the same code and clubs play the
  * same game, and it can be thrown on in the middle of one. In daylight every part of it costs a branch.
@@ -19,13 +18,14 @@ import type { Night } from "../world";
 import { change, deskAt, MOVERS, PHRASE, type Desk, type RGB } from "./desk";
 import { Fixtures } from "./fixtures";
 import { CZ_CARPET, uvPaint } from "./glsl";
+import { CZ_GATE, gatesAt } from "./gates";
 import { GLOW_OFFICIAL, PIGMENTS } from "./palette";
 import { marksAt, Phosphor, SPAN } from "./phosphor";
 
 type U = Record<string, { value: any }>;
 const vec4 = (x = 0, y = 0, z = 0, w = 0): { value: THREE.Vector4 } => ({ value: new THREE.Vector4(x, y, z, w) }), three = (n: number): { value: THREE.Vector3[] } => ({ value: Array.from({ length: n }, () => new THREE.Vector3()) });
 /** Made before anything it lights, since the hall and its crowd are built with these in hand. */
-export const cosmicUniforms = (): U => ({ uCos: vec4(), uMir: vec4(), uMovP: three(MOVERS), uMovD: three(MOVERS), uMovC: three(MOVERS), uOrb: vec4(), uOrbC: { value: new THREE.Color(1, 1, 0.4) }, uStand: vec4(), uStandT: vec4(), uStandC: { value: [0, 1, 2, 3].map(() => new THREE.Color()) }, uStandB: vec4(0, 0, -1, -1), tStand: { value: null } });
+export const cosmicUniforms = (): U => ({ uCos: vec4(), uMir: vec4(), uMovP: three(MOVERS), uMovD: three(MOVERS), uMovC: three(MOVERS), uOrb: vec4(), uOrbC: { value: new THREE.Color(1, 1, 0.4) }, uStand: vec4(), uStandT: vec4(), uStandC: { value: [0, 1, 2, 3].map(() => new THREE.Color()) }, uStandB: vec4(0, 0, -1, -1), uGate: vec4(0, -1, 0, -1), tStand: { value: null } });
 
 const lin = (c: string): RGB => { const k = new THREE.Color(c); return [k.r, k.g, k.b]; };
 const OFFICIAL = new THREE.Color(PIGMENTS.white).multiplyScalar(0.5), BALL = new THREE.Color(PIGMENTS.lime);
@@ -64,7 +64,7 @@ export class Cosmic {
   czL=vec3(.08,.75,1.35)*kl*(.10+1.15*up)*step(.06,vO.y)*step(vO.y,1.99); czL+=vec3(1.4,.08,.95)*(1.-smoothstep(.010,.018,abs(vO.y-1.05)))*1.2+vec3(1.5,.5,.03)*(1.-smoothstep(.022,.032,abs(vO.y-.445)))*1.3; if(vO.y>1.995){ float kr=length(vO.xz); czL=vec3(.30,.10,1.2)*(1.-smoothstep(.012,.03,abs(fract(kr*5.-kt*.25)-.5)/5.))*.8; } czA*=.5;` });
 		// ---- the building ----
 		uvPaint(P.walk, U, { key: "walk", decl: CZ_CARPET, lamps: true, glow: "czF=czCarpet(czP.xz,1.05,.94)*.62;" });
-		uvPaint(P.pad, U, { key: "pad", glow: "czF=vec3(1.45,1.0,.03)*smoothstep(.25,.6,czA.r)*.62; czA*=.6;" });
+		uvPaint(P.pad, U, { key: "pad", decl: CZ_GATE, glow: "{ float g=0.; czL=czGate(czP,czA,g); outgoingLight*=mix(1.,.08,g*uCos.x); czA*=mix(.6,.05,g); }" });
 		uvPaint(P.cap, U, { key: "cap", glow: "czF=vec3(.10,.95,1.35)*.60; czA*=.5;" });
 		uvPaint(P.bowl, U, { key: "bowl", glow: "czA*=1.6; { float r=length(czP.xz); czF=vec3(.35,.06,.95)*.10*smoothstep(.3,.9,1.-abs(czN.y)); if(r<21.75&&czP.y<1.97) czF=vec3(.0); }" });
 		uvPaint(P.back, U, { key: "back", glow: "czA*=.6;" });
@@ -91,7 +91,7 @@ export class Cosmic {
 		// The walk-out is darker still, so that the sticks and the boards have it to themselves.
 		const uv = c.uv * (0.45 + 0.55 * house), F = N && t !== null && N.film.frames > 2 ? N.film : null, on = !!ball && !!F, at: V3 | null = on ? [ball!.x, ball!.y, ball!.z] : null, d = this.desk = deskAt(show, at, on ? this.behind(F!, t!) : null, this.glow, this.quiet), rig = c.rig, k = show.take;
 		U.uCos.value.set(uv, rig, d.pulse, show.clock % 7200); U.uMir.value.set(d.mirror.turn % (Math.PI * 2), d.mirror.k * rig * 1.05, c.drop, 0); d.movers.forEach((b, i) => { U.uMovP.value[i].set(...b.from); U.uMovD.value[i].set(...b.dir); U.uMovC.value[i].set(b.col[0] * b.k, b.col[1] * b.k, b.col[2] * b.k).multiplyScalar(i % 3 === 0 && on ? 0.30 : 0.85); });
-		U.uOrb.value.set(ball?.x ?? 0, ball?.y ?? -9, ball?.z ?? 0, on ? 0.75 + 0.9 * (show.shot?.k ?? 0) : 0); U.uOrbC.value.copy(BALL);
+		U.uOrb.value.set(ball?.x ?? 0, ball?.y ?? -9, ball?.z ?? 0, on ? 0.75 + 0.9 * (show.shot?.k ?? 0) : 0); U.uOrbC.value.copy(BALL); if (F) { const g = gatesAt(N!.tracks, F.players.map((p) => (p.side === 1 ? 1 : 0)), t!); U.uGate.value.set(g[0].open, g[0].side, g[1].open, g[1].side); } else U.uGate.value.set(0, -1, 0, -1);
 		U.uStand.value.set(d.look, d.u, show.heading, show.open * rig); U.uStandB.value.set(show.mood[0], show.mood[1], show.count, k?.side ?? -1); const S = U.uStandC.value as THREE.Color[]; U.uStandT.value.set(k ? 1 : 0, k?.age ?? 0, k ? Math.min(9, k.dur - k.age) : 0, k?.origin ?? 0);
 		if (k) { if (k.kind === "foul" || k.kind === "off") { S[2].setRGB(1.5, 0.03, 0.02); S[3].setRGB(1.5, 0.9, 0.8); } else if (k.side >= 0) { S[2].copy(S[k.side as 0 | 1]); S[3].setRGB(1.3, 1.3, 1.6); } else { S[2].setRGB(0.4, 0.08, 1.5); S[3].setRGB(1.6, 0.7, 0.1); } this.say(k.kind === "walk" ? (k.side < 0 ? "COSMIC" : N!.names.abbrev[k.side as 0 | 1]) : k.kind === "two" ? "TWO!" : k.kind === "score" ? "SCORE" : k.kind === "block" ? "NO!" : k.kind === "turn" ? "TURN" : k.kind === "win" ? N!.names.abbrev[k.side === 1 ? 1 : 0] : "FOUL"); }
 		const cam = this.room.stage.camera; this.fixtures.set(d, cam, this.room.stage.canvas.height, c.drop); this.room.ball.cosmic = c.uv; this.room.keep.cosmic(c.uv);

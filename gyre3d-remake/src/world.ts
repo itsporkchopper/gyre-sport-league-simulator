@@ -99,9 +99,9 @@ export class World {
 	}
 	/** Paint the boards, and first the crown's pictures if anybody can see them. They come from a camera of their own. */
 	private light(show: Show, house: number, t: number | null): void {
-		if (this.lit !== this.dressed) this.dress(this.lit); const S = this.stage, cam = S.camera, l = this.cosmic.set(this.dark, show, house, this.night, t, t !== null && this.ball.mesh.visible ? this.ballAt : null), c = this.dark > 0 ? Math.max(l.uv, 1 - l.house) : 0; house = l.house;
-		this.hall.house(house, l.uv); S.cosmic(l.uv); this.boards.cosmic = c; S.scene.environmentIntensity = 0.75 * (0.10 + 0.90 * house) * (1 - l.uv) + 0.42 * l.uv; const feed = t !== null && !!this.pictures && this.boards.pictures && this.house.phase === "live" && this.boards.sees(cam); if (feed) this.point(t);
-		this.boards.paint(show, cam, house, feed); if (feed) this.shoot();
+		if (this.lit !== this.dressed) this.dress(this.lit); const S = this.stage, cam = S.camera, l = this.cosmic.set(this.dark, show, house, this.night, t, t !== null && this.ball.mesh.visible ? this.ballAt : null); house = l.house;
+		this.hall.house(house, l.uv); S.cosmic(l.uv); this.boards.cosmic = this.dark; S.scene.environmentIntensity = 0.75 * (0.10 + 0.90 * house) * (1 - l.uv) + 0.42 * l.uv; const feed = t !== null && !!this.pictures && this.boards.pictures && this.house.phase === "live" && this.boards.sees(cam); if (feed) this.point(t);
+		const painted = this.boards.paint(show, cam, house, feed); if (feed && (!painted || this.boards.fresh)) this.shoot();
 	}
 	/** The long lens on play, and the scorer's face once a score is given. */
 	private point(t: number): void {

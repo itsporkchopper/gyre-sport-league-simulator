@@ -5,18 +5,22 @@ import { luma, type Kit } from "../athlete/look";
 import type { Club } from "../league/clubs";
 import { crestAtlas, GLYPH_SETS, GLYPHS, glyphSheet, IDENTITY, sdfTexture, sponsorAtlas, wordsAtlas } from "./kit/art.js";
 import { loadLedFonts } from "./kit/fonts.js";
+import { CALLS, COSMIC_FRAGMENT, SCENES, STARS } from "../cosmic/boards";
 import { BOARD_FRAGMENT, BOARD_VERTEX, GLOW_FRAGMENT, SHOW_FRAGMENT, SHOW_VERTEX } from "./glsl";
 import { GATE, GUTTER, KIND, LANES, layout, SHEET_W, type Seg } from "./layout";
 import { TAKE, TURN, type Show } from "./show";
 import { SPONSORS } from "./sponsors";
 
 /** Metres a second a moment travels round the hall; the whole ring is lit in under two seconds. */
+/** How many lengths a lane is painted in, and how many paintings the ones out of shot share. */
+const LENGTHS: Partial<Record<Seg["kind"], number>> = { coping: 11, fascia: 8 }, TURNS = 4;
 const WAVE = 34, FEED = [736, 320] as const;
 const ink = (c: string): string => (luma(c) > 0.35 ? "#0a1420" : "#ffffff");
 const V4 = (x = 0, y = 0, z = 0, w = 0): THREE.Vector4 => new THREE.Vector4(x, y, z, w);
-const quadGeometry = (seg: Seg): THREE.BufferGeometry => {
+/** A lane's rectangle, or the i-th of n lengths of it. */
+const quadGeometry = (seg: Seg, i = 0, n = 1): THREE.BufferGeometry => {
 	const g = new THREE.BufferGeometry(), dots = LANES[seg.kind].dots, G = GUTTER, pos: number[] = [], show: number[] = [], at: number[] = [], du = G / seg.w, dv = G / seg.h;
-	for (const v of [-dv, 1 + dv]) for (const u of [-du, 1 + du]) { pos.push(seg.x + u * seg.w, seg.y + v * seg.h, 0); show.push(seg.s0 + u * (seg.s1 - seg.s0), v, KIND[seg.kind], seg.len); at.push(seg.b0 + u * (seg.b1 - seg.b0), dots, seg.index, 0); }
+	for (const v of [-dv, 1 + dv]) for (const u of [i ? i / n : -du, i < n - 1 ? (i + 1) / n : 1 + du]) { pos.push(seg.x + u * seg.w, seg.y + v * seg.h, 0); show.push(seg.s0 + u * (seg.s1 - seg.s0), v, KIND[seg.kind], seg.len); at.push(seg.b0 + u * (seg.b1 - seg.b0), dots, seg.index, 0); }
 	g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("aShow", new THREE.Float32BufferAttribute(show, 4)); g.setAttribute("aAt", new THREE.Float32BufferAttribute(at, 4)); g.setIndex([0, 1, 2, 2, 1, 3]); return g;
 };
 /** The boards of one kind, in the hall. */
@@ -31,13 +35,16 @@ const boardGeometry = (segs: readonly Seg[], height: number): THREE.BufferGeomet
 };
 
 export class Boards {
+	/** Which of a cosmic night's scenes is up (../cosmic/boards.ts). */
+	get showing(): number { return (((Math.floor(this.painted / 16) + this.skip) % SCENES.length) + SCENES.length) % SCENES.length; }
+	private painted = -1; private turn = 0; /** The last painting was of everything, so nothing was put off. */ fresh = true; private skipped = 0;
 	readonly group = new THREE.Group(); readonly glow: { tGlow: { value: THREE.Texture }; uGlow: { value: number } }; readonly feed: THREE.WebGLRenderTarget;
 	/** Whether tonight's quality runs to solid lettering, and to pictures on the crown. */
-	solid = true; pictures = true; /** How far the hall has gone cosmic. */ cosmic = 0;
+	solid = true; pictures = true; /** How far the hall has gone cosmic. */ cosmic = 0; /** Scenes to run ahead of the clock by, for a viewer who wants the next one now. */ skip = 0;
 	/** The names on the boards tonight; changed only between fixtures. */
 	private names = { club: ["GYRE LEAGUE", "GYRE LEAGUE"], abbrev: ["GYR", "GYR"] }; private colours = ["#8fc7e8", "#0d2b47", "#0a1420", "#ef8a3a", "#0d2b47", "#0a1420"];
 	private readonly plan = layout(); private readonly sheet: THREE.WebGLRenderTarget; private readonly glowRT: THREE.WebGLRenderTarget; private readonly U: Record<string, { value: any }>; private readonly face: THREE.ShaderMaterial;
-	private readonly scene = new THREE.Scene(); private readonly cam: THREE.OrthographicCamera; private readonly quads: { mesh: THREE.Mesh; seg: Seg }[] = []; private readonly glowScene = new THREE.Scene(); private readonly flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+	private readonly scene = new THREE.Scene(); private paints!: { day: THREE.ShaderMaterial; cosmic: THREE.ShaderMaterial }; private readonly cam: THREE.OrthographicCamera; private readonly quads: { mesh: THREE.Mesh; seg: Seg; ring: THREE.Sphere | null }[] = []; private readonly glowScene = new THREE.Scene(); private readonly flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 	private readonly spon = sponsorAtlas(SPONSORS); private readonly glyphs = glyphSheet(); private readonly words = wordsAtlas(); private crests = this.crestsOf(); private kin = "";
 	private readonly frustum = new THREE.Frustum(); private readonly m4 = new THREE.Matrix4(); private readonly ball = { crown: new THREE.Sphere(new THREE.Vector3(0, 13.8, 0), 4.8), blade: new THREE.Sphere() };
 	readonly ready: Promise<void>;
@@ -49,10 +56,10 @@ export class Boards {
 		this.U = {
 			tSpon: { value: this.spon.texture }, tGlyph: { value: this.glyphs.texture }, tWords: { value: this.words.texture }, tCrest: { value: this.crests.texture }, tSponSdf: { value: sdfTexture(this.spon.canvas) }, tGlyphSdf: { value: sdfTexture(this.glyphs.canvas) },
 			uPal: { value: SPONSORS.flatMap((s) => [C(s.bg), C(s.fg), C(s.accent)]) }, uIdent: { value: SPONSORS.map((s) => IDENTITY[s.id]) }, uAdv: { value: adv }, uKin: { value: new Float32Array(20) }, uKin2: { value: new Float32Array(12) }, uKinInfo: { value: V4() }, uKin2Info: { value: V4() }, uWordW: { value: this.words.widths },
-			uTime: { value: 0 }, uKeep: { value: V4() }, uGame: { value: V4() }, uMoodL: { value: V4(0, 0, 0, -1) }, uTake: { value: V4() }, uTakeB: { value: V4() }, uTakeC: { value: [C("#fff"), C("#fff"), C("#fff")] }, uTakeL: { value: V4() }, uShot: { value: V4() }, uBall: { value: V4() }, uClub: { value: this.colours.map(C) }, uNear: { value: [1, 1, 1, 0, 0] }, tFeed: { value: this.feed.texture }, uFeed: { value: 0 }, uCosmic: { value: 0 },
+			uTime: { value: 0 }, uKeep: { value: V4() }, uGame: { value: V4() }, uMoodL: { value: V4(0, 0, 0, -1) }, uTake: { value: V4() }, uTakeB: { value: V4() }, uTakeC: { value: [C("#fff"), C("#fff"), C("#fff")] }, uTakeL: { value: V4() }, uShot: { value: V4() }, uBall: { value: V4() }, uClub: { value: this.colours.map(C) }, uNear: { value: [1, 1, 1, 0, 0] }, tFeed: { value: this.feed.texture }, uFeed: { value: 0 }, uEye: { value: new THREE.Vector3() }, uPower: { value: 1 }, uSkip: { value: 0 }, uStar: { value: Array.from({ length: STARS }, () => V4()) }, uChart: { value: new THREE.Vector2() },
 		};
-		const paint = new THREE.ShaderMaterial({ uniforms: this.U, vertexShader: SHOW_VERTEX, fragmentShader: SHOW_FRAGMENT, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
-		for (const seg of segs) { const mesh = new THREE.Mesh(quadGeometry(seg), paint); mesh.frustumCulled = false; this.scene.add(mesh); this.quads.push({ mesh, seg }); }
+		const program = (fragmentShader: string): THREE.ShaderMaterial => new THREE.ShaderMaterial({ uniforms: this.U, vertexShader: SHOW_VERTEX, fragmentShader, depthTest: false, depthWrite: false, side: THREE.DoubleSide }), paint = program(SHOW_FRAGMENT); this.paints = { day: paint, cosmic: program(COSMIC_FRAGMENT) };
+		for (const seg of segs) { const n = LENGTHS[seg.kind] ?? 1; for (let i = 0; i < n; i++) { const mesh = new THREE.Mesh(quadGeometry(seg, i, n), paint), b = seg.b0 + ((i + 0.5) / n) * (seg.b1 - seg.b0), L = LANES[seg.kind]; mesh.frustumCulled = false; this.scene.add(mesh); this.quads.push({ mesh, seg, ring: n > 1 ? new THREE.Sphere(new THREE.Vector3(Math.sin(b) * L.r, L.y + L.h / 2, -Math.cos(b) * L.r), (Math.abs(seg.b1 - seg.b0) / n) * L.r * 0.5 + L.h) : null }); } }
 		const size = new THREE.Vector2(SHEET_W, height); this.face = new THREE.ShaderMaterial({ uniforms: { tShow: { value: this.sheet.texture }, uSize: { value: size }, uBright: { value: 1.3 }, uFace: { value: 1 } }, vertexShader: BOARD_VERTEX, fragmentShader: BOARD_FRAGMENT, side: THREE.DoubleSide });
 		for (const kind of Object.keys(KIND) as Seg["kind"][]) { const o = new THREE.Mesh(boardGeometry(segs.filter((s) => s.kind === kind), height), this.face); o.name = `led-${kind}`; if (kind !== "blade") o.layers.enable(REFLECT_LAYER); this.group.add(o); }
 		const rect = (kind: Seg["kind"]): THREE.Vector4[] => segs.filter((s) => s.kind === kind).map((s) => V4(s.x, s.y, s.w, s.h)); const gm = new THREE.ShaderMaterial({ uniforms: { tShow: { value: this.sheet.texture }, uSize: { value: size }, uCop: { value: rect("coping") }, uFas: { value: rect("fascia") }, uEdge: { value: new THREE.Vector2(GATE, Math.PI - 2 * GATE) } }, vertexShader: "varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }", fragmentShader: GLOW_FRAGMENT, depthTest: false, depthWrite: false });
@@ -71,21 +78,27 @@ export class Boards {
 	sees(cam: THREE.Camera): boolean { this.look(cam); return this.frustum.intersectsSphere(this.ball.crown); }
 	private look(cam: THREE.Camera): void { cam.updateMatrixWorld(); this.frustum.setFromProjectionMatrix(this.m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); }
 	private set(s: Show): void {
-		const U = this.U, k = s.take, a = k ? (k.side === 1 ? 3 : 0) : 0, c = this.colours; U.uTime.value = s.clock % 7200; U.uCosmic.value = this.cosmic; U.uKeep.value.set(s.heading, s.rate, s.open, 0); U.uGame.value.set(s.score[0], s.score[1], s.left, s.owner); U.uMoodL.value.set(s.mood[0], s.mood[1], s.calm, s.count);
+		const cosmic = this.cosmic > 0.33; if (cosmic) { const S = s.chart.stars.slice(-STARS); this.U.uStar.value.forEach((v: THREE.Vector4, i: number) => { const e = S[i]; if (e) v.set(e.at, e.side, e.points, e.total); else v.set(0, 0, 0, 0); }); this.U.uChart.value.set(s.chart.at, Math.max(s.score[0], s.score[1])); this.U.uSkip.value = this.skip; }
+		const U = this.U, k = s.take, a = k ? (k.side === 1 ? 3 : 0) : 0, c = this.colours; U.uTime.value = s.clock % 7200; U.uKeep.value.set(s.heading, s.rate, s.open, 0); U.uGame.value.set(s.score[0], s.score[1], s.left, s.owner); U.uMoodL.value.set(s.mood[0], s.mood[1], s.calm, s.count);
 		U.uShot.value.set(s.shot?.k ?? 0, s.shot?.from ?? 0, s.shot?.u ?? 0, s.shot?.side ?? 0); const near = s.ball ? THREE.MathUtils.smoothstep(s.ball.r, 11, 17.2) : 0; U.uBall.value.set(s.ball?.bearing ?? 0, s.ball?.r ?? 0, near, 0);
 		U.uTake.value.set(k ? TAKE[k.kind] : 0, k?.age ?? 0, k ? k.dur - k.age : 0, k?.kind === "walk" ? 60 : WAVE); U.uTakeB.value.set(k?.origin ?? 0, k?.side ?? -1, 0, 0);
 		const tc = U.uTakeC.value as THREE.Color[]; if (k && k.side >= 0) tc.forEach((q, i) => q.set(c[a + i])); else { tc[0].set("#ef6a12"); tc[1].set("#8cc6e7"); tc[2].set("#ffffff"); }
-		this.words.draw([{ text: this.names.club[0], font: "kanit" }, { text: this.names.club[1], font: "kanit" }, { text: this.names.abbrev[0], font: "kanit" }, { text: this.names.abbrev[1], font: "kanit" }, { text: s.fact, font: "teko" }, k?.top ? { text: k.top } : null, k?.foot ? { text: k.foot } : null, { text: "GYRE LEAGUE", font: "syncopate" }, { text: "COSMIC NIGHT", font: "monoton" }, s.turn ? { text: TURN(s.turn) } : null]);
-		const hero = k?.hero ?? "", set = k?.kind === "foul" || k?.kind === "off" ? 3 : k?.kind === "turn" ? 2 : 0, key = `${set}${hero}`; if (key !== this.kin) { this.kin = key; const codes = this.glyphs.codes(hero).slice(0, 20), arr = U.uKin.value as Float32Array; arr.fill(0); codes.forEach((v, i) => { arr[i] = v; }); U.uKinInfo.value.set(codes.length, set, this.glyphs.width(hero.slice(0, 20), set), 0); }
+		this.words.draw([{ text: this.names.club[0], font: "kanit" }, { text: this.names.club[1], font: "kanit" }, { text: this.names.abbrev[0], font: "kanit" }, { text: this.names.abbrev[1], font: "kanit" }, { text: s.fact, font: "teko" }, k?.top ? { text: k.top } : null, k?.foot ? { text: k.foot } : null, { text: "GYRE LEAGUE", font: "syncopate" }, cosmic ? { text: "COSMIC NIGHT", font: "monoton" } : null, s.turn ? { text: TURN(s.turn) } : null]);
+		const hero = (cosmic && k ? CALLS[k.kind] : undefined) ?? k?.hero ?? "", set = cosmic ? (k?.kind === "foul" || k?.kind === "off" ? 3 : 2) : k?.kind === "foul" || k?.kind === "off" ? 3 : k?.kind === "turn" ? 2 : 0, key = `${set}${hero}`; if (key !== this.kin) { this.kin = key; const codes = this.glyphs.codes(hero).slice(0, 20), arr = U.uKin.value as Float32Array; arr.fill(0); codes.forEach((v, i) => { arr[i] = v; }); U.uKinInfo.value.set(codes.length, set, this.glyphs.width(hero.slice(0, 20), set), 0); }
 		const w = U.uKinInfo.value.z * 0.76 + 0.2, at = 0.5 + w + 0.6; U.uTakeL.value.set(w, at, at + Math.max(this.words.widths[5], this.words.widths[6]) * 0.4 + 1.6, 0);
 	}
 	/** Paint what this camera can see, and the glow. `house` is how high the hall's own lights are. */
-	paint(s: Show, cam: THREE.Camera, house: number, pictures: boolean): void {
-		this.set(s); this.look(cam); const crown = this.frustum.intersectsSphere(this.ball.crown), R = this.renderer, was = R.getRenderTarget(), auto = R.autoClear, U = this.U; U.uFeed.value = pictures ? 1 : 0; for (let i = 0; i < 3; i++) U.uNear.value[i] = this.solid ? 1 : 0;
-		// The coping and the fascia light the room whether or not they are in shot, so they are always painted.
-		for (const { mesh, seg } of this.quads) { if (seg.kind === "crown" || seg.kind === "oculus") mesh.visible = crown; else if (seg.kind === "blade") { const b = (seg.b0 + seg.b1) / 2, L = LANES.blade; this.ball.blade.center.set(Math.sin(b) * L.r, L.y + L.h / 2, -Math.cos(b) * L.r); this.ball.blade.radius = 2.4; mesh.visible = this.frustum.intersectsSphere(this.ball.blade); } }
-		R.autoClear = false; R.setRenderTarget(this.sheet); R.render(this.scene, this.cam); R.setRenderTarget(this.glowRT); R.render(this.glowScene, this.flat); R.setRenderTarget(was); R.autoClear = auto;
+	/**
+	 * Paint them for this instant. A cosmic night asks more of every lamp, so there they are painted on alternate frames, as
+	 * a real board is slower than the camera on it, and false means this was the other one: time to take the crown's pictures.
+	 */
+	paint(s: Show, cam: THREE.Camera, house: number, pictures: boolean): boolean {
+		this.set(s); this.look(cam); const paint = this.cosmic > 0.33 ? this.paints.cosmic : this.paints.day; const changed = this.quads[0].mesh.material !== paint || this.U.uSkip.value !== this.skipped; this.skipped = this.U.uSkip.value; if (changed) for (const q of this.quads) q.mesh.material = paint; this.U.uEye.value.setFromMatrixPosition(cam.matrixWorld); this.U.uPower.value = this.cosmic >= 1 ? 1 : THREE.MathUtils.smoothstep(this.cosmic, 0.4, 0.62); const crown = this.frustum.intersectsSphere(this.ball.crown), R = this.renderer, was = R.getRenderTarget(), auto = R.autoClear, U = this.U; U.uFeed.value = pictures ? 1 : 0; for (let i = 0; i < 3; i++) U.uNear.value[i] = this.solid ? 1 : 0;
+		// The coping and the fascia light the room whether or not they are in shot, so they are always painted. On a cosmic night the lengths behind the lens take turns.
+		const dt = s.clock - this.painted, all = this.cosmic <= 0.33 || changed || dt < 0 || dt > 0.12, go = all || ++this.turn % 2 === 0; this.painted = s.clock; let i = 0;
+		for (const { mesh, seg, ring } of this.quads) { i++; if (ring) mesh.visible = all || i % TURNS === (this.turn >> 1) % TURNS || this.frustum.intersectsSphere(ring); else if (seg.kind === "crown" || seg.kind === "oculus") mesh.visible = crown; else if (seg.kind === "blade") { const b = (seg.b0 + seg.b1) / 2, L = LANES.blade; this.ball.blade.center.set(Math.sin(b) * L.r, L.y + L.h / 2, -Math.cos(b) * L.r); this.ball.blade.radius = 2.4; mesh.visible = this.frustum.intersectsSphere(this.ball.blade); } }
+		if (go) { R.autoClear = false; R.setRenderTarget(this.sheet); R.render(this.scene, this.cam); R.setRenderTarget(this.glowRT); R.render(this.glowScene, this.flat); R.setRenderTarget(was); R.autoClear = auto; }
 		// With the house down the eye opens: the same lamps carry further.
-		this.glow.uGlow.value = 2.3 - 1.3 * house - 0.9 * this.cosmic; this.face.uniforms.uBright.value = 1.3 - 0.35 * this.cosmic; this.face.uniforms.uFace.value = 0.2 + 0.8 * house;
+		this.glow.uGlow.value = 2.3 - 1.3 * house - 0.9 * this.cosmic; this.face.uniforms.uBright.value = 1.3 - 0.35 * this.cosmic; this.face.uniforms.uFace.value = 0.2 + 0.8 * house; this.fresh = all; return go;
 	}
 }

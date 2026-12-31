@@ -11,14 +11,15 @@ npm test
 npm run build && npm run preview
 ```
 
-It needs WebGL 2. `?seed=gyre&home=0&away=1` opens a match directly; `&q=high|medium|low` fixes the picture quality, which otherwise adapts to the frame rate. `?reel` opens the tour of the LED boards. `&cosmic` turns the house lights off, and `?reel=cosmic` opens the cosmic tour.
+It needs WebGL 2. `?seed=gyre&home=0&away=1` opens a match directly; `&q=high|medium|low` fixes the picture quality, which otherwise adapts to the frame rate. `?reel` opens the tour of the LED boards. `&cosmic` turns the house lights off, and `?reel=cosmic` opens the cosmic tour. `&t=151.8&free=x,y,z,yaw,pitch,roll,fov` opens a match paused there, through the free camera.
 
 ## What is here
 
 - **A match.** Pick two clubs, a hall condition (standard, lunar gravity, double-speed Keep, raised Spout) and a match code. The same code and clubs always play the same match. Watch all of it, or only the key moments.
 - **A broadcast.** A director cuts between a gantry, a cable camera, a tight lens and player close-ups, and shows scores again in slow motion from the coping and from inside the Keep. Score bug with the Window's heading on its dial, line-ups, captions, player lower thirds, Turn-break and full-time stats.
 - **LED boards.** The coping, the fascia, the crown over the Keep and 24 blades between the ribs are one canvas, a texel to a lamp. "See the boards" on the front page is a tour of them that runs itself (arrows to move on, Esc to leave).
-- **Cosmic night.** House lights off, blacklight on, and a band. Choose it under Lights on the front page, or press L in the middle of a match; it changes how a match looks and nothing about how it goes.
+- **Cosmic night.** House lights off, blacklight on, and a band. Choose it under Lights on the front page, or press L in the middle of a match; it changes how a match looks and nothing about how it goes. The boards, the gates and the score bug have art of their own for it, and nothing on them is for sale.
+- **A free camera.** Press 9 and fly anywhere in the hall, in play, in a replay or with the match paused. A program can fly it too.
 - **A season.** Run a club: starting seven, tactics, trades, draft, contracts, free agency. Watch your own fixtures live. Saves stay in the browser.
 
 Your watched fixture is solved by the full engine. Every other fixture uses the engine's quick model, so a round takes seconds.
@@ -32,14 +33,41 @@ Your watched fixture is solved by the full engine. Every other fixture uses the 
 | Up, Down | Speed |
 | R | Show that again |
 | 1 to 8 | Cameras |
+| 9 | Free camera, and back |
 | [ ] | Follow the previous or next player |
 | S, C, G | Stats, captions, graphics |
 | M, V | Sound, spoken commentary |
 | L, B | Cosmic night, its music |
+| N | On a cosmic night, the next scene on the boards |
 | F | Full screen |
 | Esc | Leave |
 
 Click a player for their card.
+
+### The free camera
+
+It starts from whatever shot was up. Its keys are on screen while it is; H hides them.
+
+| | |
+|---|---|
+| W A S D, E, Q | Fly, up, down |
+| Shift, Option (Alt) | Four times as fast, a fifth |
+| -, = | Set the speed |
+| Drag, right drag, wheel | Look, slide, zoom |
+| Enter | Look without holding the button |
+| Z, X, 0 | Roll, level again |
+| T, Y | Hold on the ball or the player you clicked, travel with them. While holding, the same keys go round them |
+| O | Depth of field |
+| comma, full stop | One frame back, on |
+| P | Copy a link to this view |
+
+One finger looks and two slide and move in. A gamepad works: sticks, triggers for height, bumpers to zoom.
+
+To fly it from code, use `G.free` in the console; `G.free.help()` lists it. Every call answers with where the camera is, the score and clock, and what is in shot and where. From a terminal, with the dev server running:
+
+```
+node tools/fly.mjs --cosmic "free.events('score').slice(0, 3)" "free.at(251.4)" "free.orbit('ball', { r: 5 })" shot.png
+```
 
 ## How it works
 
@@ -52,7 +80,7 @@ Click a player for their card.
 | `venue`, `render` | Hall, Keep, floor, crowd, ball; the picture chain |
 | `led` | The boards: where they hang, what is on them at second `t`, the shaders, the tour |
 | `cosmic` | Cosmic night: inks, lighting desk, lasers and mirror ball, the floor that remembers, the band, its tour |
-| `camera`, `play.ts` | Lenses, director, transport |
+| `camera`, `play.ts` | Lenses, director, free camera, transport |
 | `league`, `ui`, `audio` | Season worker and saves, graphics and screens, synthesised sound |
 
 ### The boards
@@ -72,11 +100,14 @@ The hall's own two lamps turn violet and every surface says what it gives back u
 
 - **The desk** (`cosmic/desk.ts`) reads the same show as the boards, so lasers, spots, light sticks and band share a clock: 120 to the minute, sixteen seconds to a phrase. A shot brings the floor's lasers to the ball. A test holds every laser off the seats.
 - **The floor** (`cosmic/phosphor.ts`) keeps footprints for five seconds. They are the film's planned steps, drawn afresh each frame, so they are right after a scrub and in a replay.
+- **The boards** (`cosmic/boards.ts`) run a second program over the same canvas. Five sets of three scenes (`SETS`) take sixteen seconds each: deep space, deep water, an arcade, a signal and a melt. They are drawn behind the glass from where the camera is, so they shift as it moves, and the crown is a tank seen from all round and below. Every moment has its own version (`CALLS`), and the crown charts the Turn's scores as stars.
+- **The gates** (`cosmic/gates.ts`) are airlocks that open for somebody going over the wall. **The score bug** (`ui/ledbug.ts`) is drawn a lamp at a time and wears whichever set is on.
+- Those boards are painted on alternate frames, and the crown's live pictures on the others.
 - **Inks** (`cosmic/palette.ts`) give each pairing two colours that stay apart in the dark. Amber is still only the Window.
 - **The band** (`cosmic/band.ts`) is synthesised. In a replay or at another speed the drums drop out and the chords go on.
 - With "reduce motion" set on the machine, the lights hold still.
 
-Tools, against a running dev server: `tools/shots.mjs` (contact set), `tools/strip.mjs` (motion strips), `tools/framing.mjs` (how often the ball is in shot), `tools/perf.mjs` (frame cost). Without a server: `npx tsx tools/motion.mts` prints joint speeds, knee bend and the worst snaps. `tools/bake.sh <folder>` rebuilds `public/athlete.bin` with Blender from the two sources below.
+Tools, against a running dev server: `tools/shots.mjs` (contact set), `tools/strip.mjs` (motion strips), `tools/framing.mjs` (how often the ball is in shot), `tools/perf.mjs` (frame cost), `tools/fly.mjs` (the free camera). Without a server: `npx tsx tools/motion.mts` prints joint speeds, knee bend and the worst snaps. `tools/bake.sh <folder>` rebuilds `public/athlete.bin` with Blender from the two sources below.
 
 ## Credits
 
