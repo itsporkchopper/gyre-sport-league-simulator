@@ -76,8 +76,8 @@ and can use substantial memory; use the live API when history is unnecessary.
 
 The engine owns acceleration, braking, body spacing, routes around the central
 apparatus, reachable catches/blocks, projectile motion, wall/Keep rebounds,
-Window entry, gathering, and physical restart/gate procedures. A `gyre3d` layer
-would supply the arena, meshes, skeletal animation, hand placement, cameras,
+Window entry, gathering, and physical restart/gate procedures. `gyre3d-remake`
+supplies the arena, meshes, skeletal animation, hand placement, cameras,
 lighting, and sound. The feed is not skeletal motion capture or a finished 3D
 renderer; referee ball returns are an abstract timed transfer.
 
@@ -279,47 +279,26 @@ result must not be treated as current validation.
 - `docs/design/01-infrastructure.md`, `02-engine.md`, `03-attributes-tactics.md`: the engine design.
 - `docs/design/04-visual-match-contract.md`: physical playback contract and verification scope.
 
-## Franchise web app
+## 3D web app
 
-Run `npm run web` and open the local URL printed by Vite. Install the viewer
-workspace dependencies first with `npm --prefix gyre3d install` if needed.
-`npm run web -- --port 5178` selects another port; `npm run web:build` creates
-static production files in `gyre3d/dist`.
+`gyre3d-remake` is the 3D app: a televised match, and a season to play it in.
 
-The home page is Gyre Franchise: manage any of the 16 clubs, or observe the
-entire league. It includes roster and lineup management, tactics, player
-scouting and comparison, contracts, trade proposals, draft and free-agency
-decisions, fixtures, box scores, standings, playoff brackets, performance
-charts, news, career history and records. Dedicated Team Stats, Player Stats and
-League Leaders pages provide sortable categories, regular-season/playoff splits,
-season filters, totals/per-game views and club/role/player filters. Historical
-player totals remain available; older team detail depends on box-score retention.
-During the playoffs, the overview switches to series coverage. The Playoffs hub
-shows the bracket, seeds, series scores, elimination games, next-game broadcasts,
-box scores, playoff statistics and the championship result. Waiting or eliminated
-managers can follow the remaining league games one matchday at a time. The separate exhibition broadcast
-remains available at `/broadcast.html`.
+```
+npm --prefix gyre3d-remake install    # once
+npm run web                           # http://localhost:5199
+npm run web:build                     # static files in gyre3d-remake/dist
+```
 
-Watch any current matchday fixture in 3D with pause, speed controls, cameras,
-instant replay and commentary. The watched result is ingested into the league
-once. Unwatched games can use fast simulation or the full positional engine;
-full games take more CPU time. Fast simulations include box scores but no
-possession commentary. Tactics affect full and watched simulations.
+It needs WebGL 2. `npm run web -- --port 5178` selects another port.
 
-Progress autosaves in IndexedDB on this browser/device. The start page names
-the league this browser is holding -- season, stage and your club -- and asks
-whether to continue it or start a new one; creating or importing a league over
-it asks first and offers an export. League settings offer JSON import/export
-and a role switch between manager and observer. Imports are checked before
-replacing the current save. Cancelling an active simulation restores the last
-committed league state. Pending club decisions must be resolved before changing
-ownership.
+- **Watch a match.** Pick two clubs, a hall condition and a match code. A director cuts between the cameras, with replays, captions, commentary and full match statistics.
+- **Cosmic night.** House lights off, blacklight on, with a band: under Lights on the front page, or press L during a match.
+- **Run a club.** Starting seven, tactics, trades, draft, contracts and free agency, with your own fixtures played live by the full engine. Saves stay in the browser.
 
-Verification: `npm test`, `npm run typecheck`, `npm --prefix gyre3d test`,
-`npm run web:build`. With the app running at `http://127.0.0.1:5178`, run
-`npm --prefix gyre3d run test:franchise` for browser checks and screenshots
-under `gyre3d/artifacts/franchise`. Set `GYRE_TEST_URL` to test another server,
-including a production preview.
+Verification: `npm test`, `npm run typecheck`, `npm --prefix gyre3d-remake test`, `npm run web:build`.
 
-Statistics browser checks: with a production preview on port 4178 and the franchise
-fixtures generated, run `node gyre3d/tests/statistics-browser.mjs`.
+Controls, how it works, and its tools are in `gyre3d-remake/README.md`.
+
+### The earlier app
+
+`gyre3d` is the version this replaced. It is kept for reference and is no longer what `npm run web` starts; `npm run web:old` runs it, after `npm --prefix gyre3d install`.
