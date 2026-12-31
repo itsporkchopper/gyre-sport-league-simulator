@@ -27,6 +27,12 @@ export const partsAt = (step: number, energy: number): Part => {
 	};
 };
 
+/**
+ * How far into its three seconds of noise a step starts. The band counts from before nought in a walk-out, and there a
+ * plain remainder is negative, which the browser refuses: it took the whole picture down with it.
+ */
+export const grainAt = (step: number): number => (((step * 0.37) % 3) + 3) % 3;
+
 export class Band {
 	private readonly bus: GainNode; private readonly tone: BiquadFilterNode; private readonly duck: GainNode; private readonly echo: DelayNode; private readonly drums: GainNode; private anchor = NaN; private next = 0; private loose = 0; private last = 0; private lp = 0; private up = false;
 	constructor(private readonly c: AudioContext, private readonly noise: AudioBuffer, out: AudioNode, hall: AudioNode) {
@@ -56,7 +62,7 @@ export class Band {
 	}
 	private env(t: number, dur: number, peak: number, to: AudioNode): GainNode { const g = this.c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0004, t + dur); g.connect(to); return g; }
 	private kick(t: number, k: number): void { const o = this.c.createOscillator(); o.frequency.setValueAtTime(165, t); o.frequency.exponentialRampToValueAtTime(47, t + 0.09); o.connect(this.env(t, 0.32, 0.95 * k, this.drums)); o.start(t); o.stop(t + 0.34); this.hiss(t, 0.012, 3000, 0.5, 0.25 * k, "highpass"); }
-	private hiss(t: number, dur: number, f: number, q: number, k: number, type: BiquadFilterType): void { const s = this.c.createBufferSource(), b = this.c.createBiquadFilter(); s.buffer = this.noise; b.type = type; b.frequency.value = f; b.Q.value = q; s.connect(b).connect(this.env(t, dur, k * 3, this.drums)); s.start(t, (this.next * 0.37) % 3, dur + 0.05); }
+	private hiss(t: number, dur: number, f: number, q: number, k: number, type: BiquadFilterType): void { const s = this.c.createBufferSource(), b = this.c.createBiquadFilter(); s.buffer = this.noise; b.type = type; b.frequency.value = f; b.Q.value = q; s.connect(b).connect(this.env(t, dur, k * 3, this.drums)); s.start(t, grainAt(this.next), dur + 0.05); }
 	private rise(t: number): void { const s = this.c.createBufferSource(), b = this.c.createBiquadFilter(), g = this.c.createGain(), D = BAR * 2; s.buffer = this.noise; s.loop = true; s.loopEnd = 3.9; b.type = "bandpass"; b.Q.value = 1.4; b.frequency.setValueAtTime(300, t); b.frequency.exponentialRampToValueAtTime(7000, t + D); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.22, t + D * 0.97); g.gain.linearRampToValueAtTime(0, t + D); s.connect(b).connect(g).connect(this.drums); s.start(t); s.stop(t + D + 0.05); }
 	private pluck(t: number, f: number, dur: number, k: number, type: OscillatorType, cut: number, q: number, to: AudioNode, wet = false): void { const o = this.c.createOscillator(), b = this.c.createBiquadFilter(), e = this.env(t, dur, k, to); if (wet) e.connect(this.echo); o.type = type; o.frequency.value = f; b.type = "lowpass"; b.Q.value = q; b.frequency.setValueAtTime(cut * 2.4, t); b.frequency.exponentialRampToValueAtTime(Math.max(80, cut * 0.5), t + dur); o.connect(b).connect(e); o.start(t); o.stop(t + dur + 0.02); }
 	private pad(t: number, chord: readonly number[]): void { const g = this.c.createGain(), b = this.c.createBiquadFilter(); b.type = "lowpass"; b.frequency.setValueAtTime(700, t); b.frequency.linearRampToValueAtTime(1500, t + BAR * 0.6); b.frequency.linearRampToValueAtTime(800, t + BAR); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.05, t + 0.12); g.gain.setValueAtTime(0.05, t + BAR - 0.05); g.gain.linearRampToValueAtTime(0.0001, t + BAR + 0.25); b.connect(g).connect(this.duck); for (const n of chord) for (const d of [-7, 6]) { const o = this.c.createOscillator(); o.type = "sawtooth"; o.frequency.value = hz(n); o.detune.value = d; o.connect(b); o.start(t); o.stop(t + BAR + 0.3); } }
