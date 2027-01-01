@@ -298,7 +298,3 @@ It needs WebGL 2. `npm run web -- --port 5178` selects another port.
 Verification: `npm test`, `npm run typecheck`, `npm --prefix gyre3d-remake test`, `npm run web:build`.
 
 Controls, how it works, and its tools are in `gyre3d-remake/README.md`.
-
-### The earlier app
-
-`gyre3d` is the version this replaced. It is kept for reference and is no longer what `npm run web` starts; `npm run web:old` runs it, after `npm --prefix gyre3d install`.

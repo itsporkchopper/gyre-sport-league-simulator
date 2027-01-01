@@ -1,6 +1,6 @@
 # gyre3d-remake
 
-Gyre as televised sport: a 3D match broadcast and a season to play it in, over the headless engine in `../src`. It changes nothing in the engine and takes nothing from `../gyre3d`.
+Gyre as televised sport: a 3D match broadcast and a season to play it in, over the headless engine in `../src`. It changes nothing in the engine.
 
 ## Run
 

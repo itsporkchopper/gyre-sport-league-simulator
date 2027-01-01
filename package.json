@@ -25,7 +25,6 @@
 		"gm": "tsx --no-cache src/cli/gm.ts",
 		"web": "npm --prefix gyre3d-remake run dev --",
 		"web:build": "npm --prefix gyre3d-remake run build",
-		"web:old": "npm --prefix gyre3d run dev --",
 		"probe:standings": "tsx --no-cache src/calibrate/probeStandings.ts",
 		"probe:roleValue": "tsx --no-cache src/calibrate/probeRoleValue.ts"
 	},
